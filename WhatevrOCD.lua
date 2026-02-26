@@ -53,34 +53,46 @@ local featureOrder = {
   "totalSoldAuctionAmount",
 }
 
+local function addHeader(category, text)
+  if SettingsPanel and SettingsPanel.GetLayout and type(CreateSettingsListSectionHeaderInitializer) == "function" then
+    local layout = SettingsPanel:GetLayout(category)
+    layout:AddInitializer(CreateSettingsListSectionHeaderInitializer(text))
+  end
+end
+
 local function createSettingsPanel()
-  local panel = CreateFrame("Frame", "WhatevrOCDSettingsPanel", UIParent)
-  panel.name = "WhatevrOCD"
-
-  local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-  title:SetPoint("TOPLEFT", 16, -16)
-  title:SetText("WhatevrOCD")
-
-  local subtitle = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-  subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
-  subtitle:SetText("Enable or disable individual features. Reload UI is required after changes.")
-
-  local yOffset = -48
-  for i, featureKey in ipairs(featureOrder) do
-    local check = CreateFrame("CheckButton", "WhatevrOCDFeatureCheck" .. i, panel, "UICheckButtonTemplate")
-    check:SetPoint("TOPLEFT", 16, yOffset)
-    _G[check:GetName() .. "Text"]:SetText(featureLabels[featureKey])
-    check:SetChecked(WhatevrOCDDB.features[featureKey])
-    check:SetScript("OnClick", function(self)
-      WhatevrOCDDB.features[featureKey] = self:GetChecked() and true or false
-      if StaticPopup_Show then
-        StaticPopup_Show("CONFIG_RL")
-      end
-    end)
-    yOffset = yOffset - 30
+  if not Settings
+    or not Settings.RegisterVerticalLayoutCategory
+    or not Settings.RegisterProxySetting
+    or not Settings.CreateCheckbox then
+    return
   end
 
-  local category = Settings.RegisterCanvasLayoutCategory(panel, "WhatevrOCD")
+  local category = Settings.RegisterVerticalLayoutCategory("WhatevrOCD")
+  addHeader(category, "Features")
+
+  for _, featureKey in ipairs(featureOrder) do
+    local settingID = "WHATEVROCD_FEATURE_" .. featureKey:upper()
+    local defaultValue = defaults.features[featureKey] == true and Settings.Default.True or Settings.Default.False
+    local setting = Settings.RegisterProxySetting(
+      category,
+      settingID,
+      Settings.VarType.Boolean,
+      featureLabels[featureKey],
+      defaultValue,
+      function()
+        return WhatevrOCDDB.features[featureKey] == true
+      end,
+      function(value)
+        WhatevrOCDDB.features[featureKey] = (value == true)
+        if StaticPopup_Show then
+          StaticPopup_Show("CONFIG_RL")
+        end
+      end
+    )
+    Settings.CreateCheckbox(category, setting, "Requires reload to fully apply.")
+  end
+
   Settings.RegisterAddOnCategory(category)
 end
 
