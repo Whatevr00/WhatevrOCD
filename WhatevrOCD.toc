@@ -1,0 +1,8 @@
+## Interface: 120001
+## Title: WhatevrOCD
+## Notes: Combined addon suite with toggleable features.
+## Author: Jeremy Batten
+## Version: 1.0.0
+## SavedVariables: WhatevrOCDDB
+
+WhatevrOCD.lua
