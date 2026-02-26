@@ -1,0 +1,90 @@
+name: Release (WowUp)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to (re)build, e.g. v1.1.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+
+      - name: Build zip
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Derive addon name from the .toc file (expects exactly one).
+          shopt -s nullglob
+          toc_files=( *.toc )
+          if [[ ${#toc_files[@]} -ne 1 ]]; then
+            echo "Expected exactly one .toc at repo root; found: ${toc_files[*]:-<none>}" >&2
+            exit 1
+          fi
+
+          TOC_FILE="${toc_files[0]}"
+          ADDON_NAME="${TOC_FILE%.toc}"
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          ASSET_NAME="${ADDON_NAME}-${TAG}.zip"
+
+          echo "ADDON_NAME=${ADDON_NAME}" >> "${GITHUB_ENV}"
+          echo "ASSET_NAME=${ASSET_NAME}" >> "${GITHUB_ENV}"
+
+          rm -rf dist
+          mkdir -p "dist/${ADDON_NAME}"
+
+          # Always include the toc itself.
+          install -m 0644 "${TOC_FILE}" "dist/${ADDON_NAME}/${TOC_FILE}"
+
+          # Copy files listed in the toc (non-comment, non-metadata lines), preserving subfolders.
+          # This naturally includes libs/ or other asset folders if referenced.
+          while IFS= read -r raw_line || [[ -n "${raw_line}" ]]; do
+            line="${raw_line%$'\r'}"
+
+            # Trim leading/trailing whitespace.
+            line="${line#"${line%%[![:space:]]*}"}"
+            line="${line%"${line##*[![:space:]]}"}"
+
+            [[ -z "${line}" ]] && continue
+            [[ "${line}" == \#* ]] && continue
+            [[ "${line}" == "##"* ]] && continue
+
+            # Defensive: ignore toc self-reference if present.
+            [[ "${line}" == "${TOC_FILE}" ]] && continue
+
+            if [[ ! -e "${line}" ]]; then
+              echo "Missing file referenced by ${TOC_FILE}: ${line}" >&2
+              exit 1
+            fi
+
+            mkdir -p "dist/${ADDON_NAME}/$(dirname "${line}")"
+            cp -a "${line}" "dist/${ADDON_NAME}/${line}"
+          done < "${TOC_FILE}"
+
+          # Remove Finder cruft if it exists anywhere in the package.
+          find "dist/${ADDON_NAME}" -name ".DS_Store" -type f -delete
+
+          # Produce a single-asset zip with one top-level folder: <AddonName>/
+          (cd dist && zip -r "../${ASSET_NAME}" "${ADDON_NAME}")
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          files: ${{ env.ASSET_NAME }}
+          generate_release_notes: true
+
