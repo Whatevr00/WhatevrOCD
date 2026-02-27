@@ -53,6 +53,120 @@ local featureOrder = {
   "totalSoldAuctionAmount",
 }
 
+local function getQualityLabel(itemQuality)
+  local text = _G["ITEM_QUALITY" .. itemQuality .. "_DESC"] or ("Quality " .. tostring(itemQuality))
+  if C_Item and C_Item.GetItemQualityColor then
+    local _, _, _, hex = C_Item.GetItemQualityColor(itemQuality)
+    if hex then
+      return "|c" .. hex .. text .. "|r"
+    end
+  end
+  return text
+end
+
+local function getAuctionFilterEntries()
+  local enum = Enum and Enum.AuctionHouseFilter
+  local quality = Enum and Enum.ItemQuality
+  if not enum then
+    return {}
+  end
+
+  local entries = {}
+  local function add(id, label, defaultValue)
+    if id ~= nil then
+      entries[#entries + 1] = { id = id, label = label, defaultValue = defaultValue }
+    end
+  end
+
+  add(enum.UncollectedOnly, AUCTION_HOUSE_FILTER_UNCOLLECTED_ONLY or "Uncollected only", false)
+  add(enum.UsableOnly, AUCTION_HOUSE_FILTER_USABLE_ONLY or "Usable only", false)
+  add(enum.CurrentExpansionOnly, AUCTION_HOUSE_FILTER_CURRENTEXPANSION_ONLY or "Current expansion only", false)
+  add(enum.UpgradesOnly, AUCTION_HOUSE_FILTER_UPGRADES_ONLY or "Upgrades only", false)
+  add(enum.PoorQuality, getQualityLabel((quality and quality.Poor) or 0), true)
+  add(enum.CommonQuality, getQualityLabel((quality and quality.Common) or 1), true)
+  add(enum.UncommonQuality, getQualityLabel((quality and quality.Uncommon) or 2), true)
+  add(enum.RareQuality, getQualityLabel((quality and quality.Rare) or 3), true)
+  add(enum.EpicQuality, getQualityLabel((quality and quality.Epic) or 4), true)
+  add(enum.LegendaryQuality, getQualityLabel((quality and quality.Legendary) or 5), true)
+  add(enum.ArtifactQuality, getQualityLabel((quality and quality.Artifact) or 6), true)
+  add(enum.LegendaryCraftedItemOnly, AUCTION_HOUSE_FILTER_RUNECARVING or "Legendary crafted only", false)
+
+  return entries
+end
+
+local function getAuctionFilterGroups()
+  local enum = Enum and Enum.AuctionHouseFilter
+  if not enum then
+    return {}
+  end
+
+  return {
+    {
+      category = nil,
+      items = {
+        enum.UncollectedOnly,
+        enum.UsableOnly,
+        enum.CurrentExpansionOnly,
+      },
+    },
+    {
+      category = AUCTION_HOUSE_FILTER_CATEGORY_EQUIPMENT or "Equipment",
+      items = {
+        enum.UpgradesOnly,
+      },
+    },
+    {
+      category = AUCTION_HOUSE_FILTER_CATEGORY_RARITY or "Rarity",
+      items = {
+        enum.PoorQuality,
+        enum.CommonQuality,
+        enum.UncommonQuality,
+        enum.RareQuality,
+        enum.EpicQuality,
+        enum.LegendaryQuality,
+        enum.ArtifactQuality,
+        enum.LegendaryCraftedItemOnly,
+      },
+    },
+  }
+end
+
+local function ensureAuctionFilterDefaults()
+  local entries = getAuctionFilterEntries()
+  WhatevrOCDDB.auctionHouseFilterDefaults = type(WhatevrOCDDB.auctionHouseFilterDefaults) == "table" and WhatevrOCDDB.auctionHouseFilterDefaults or {}
+
+  local db = WhatevrOCDDB.auctionHouseFilterDefaults
+  local valid = {}
+  for _, entry in ipairs(entries) do
+    valid[entry.id] = true
+    if type(db[entry.id]) ~= "boolean" then
+      db[entry.id] = entry.defaultValue
+    end
+  end
+
+  for index, value in pairs(db) do
+    if type(index) ~= "number" or type(value) ~= "boolean" or not valid[index] then
+      db[index] = nil
+    end
+  end
+end
+
+local function applyAuctionFilters()
+  if not isFeatureEnabled("auctionHouseFilterDefaults") then
+    return
+  end
+
+  ensureAuctionFilterDefaults()
+  if type(AUCTION_HOUSE_DEFAULT_FILTERS) ~= "table" then
+    AUCTION_HOUSE_DEFAULT_FILTERS = {}
+  end
+
+  wipe(AUCTION_HOUSE_DEFAULT_FILTERS)
+  for index, value in pairs(WhatevrOCDDB.auctionHouseFilterDefaults) do
+    AUCTION_HOUSE_DEFAULT_FILTERS[index] = value
+  end
+end
+
 local function addHeader(category, text)
   if SettingsPanel and SettingsPanel.GetLayout and type(CreateSettingsListSectionHeaderInitializer) == "function" then
     local layout = SettingsPanel:GetLayout(category)
@@ -64,11 +178,12 @@ local function createSettingsPanel()
   if not Settings
     or not Settings.RegisterVerticalLayoutCategory
     or not Settings.RegisterProxySetting
+    or not Settings.RegisterAddOnSetting
     or not Settings.CreateCheckbox then
     return
   end
 
-  local category = Settings.RegisterVerticalLayoutCategory("WhatevrOCD")
+  local category, layout = Settings.RegisterVerticalLayoutCategory("WhatevrOCD")
   addHeader(category, "Features")
 
   for _, featureKey in ipairs(featureOrder) do
@@ -91,6 +206,38 @@ local function createSettingsPanel()
       end
     )
     Settings.CreateCheckbox(category, setting, "Requires reload to fully apply.")
+  end
+
+  local auctionEntries = getAuctionFilterEntries()
+  local auctionLabelsByID = {}
+  local auctionDefaultsByID = {}
+  for _, entry in ipairs(auctionEntries) do
+    auctionLabelsByID[entry.id] = entry.label
+    auctionDefaultsByID[entry.id] = entry.defaultValue
+  end
+
+  if #auctionEntries > 0 then
+    ensureAuctionFilterDefaults()
+    addHeader(category, "Auction House Filter Defaults")
+    for _, group in ipairs(getAuctionFilterGroups()) do
+      if group.category and layout and type(CreateSettingsListSectionHeaderInitializer) == "function" then
+        layout:AddInitializer(CreateSettingsListSectionHeaderInitializer(group.category))
+      end
+      for _, id in ipairs(group.items) do
+        if auctionLabelsByID[id] ~= nil and auctionDefaultsByID[id] ~= nil then
+          local setting = Settings.RegisterAddOnSetting(
+            category,
+            "filters" .. tostring(id),
+            id,
+            WhatevrOCDDB.auctionHouseFilterDefaults,
+            "boolean",
+            auctionLabelsByID[id],
+            auctionDefaultsByID[id]
+          )
+          Settings.CreateCheckbox(category, setting, "Default state when opening Auction House.")
+        end
+      end
+    end
   end
 
   Settings.RegisterAddOnCategory(category)
@@ -151,67 +298,14 @@ local function initAuctionHouseFilterDefaults()
     return
   end
 
-  local defaultsAH = {
-    [Enum.AuctionHouseFilter.UncollectedOnly] = false,
-    [Enum.AuctionHouseFilter.UsableOnly] = false,
-    [Enum.AuctionHouseFilter.CurrentExpansionOnly] = false,
-    [Enum.AuctionHouseFilter.UpgradesOnly] = false,
-    [Enum.AuctionHouseFilter.PoorQuality] = true,
-    [Enum.AuctionHouseFilter.CommonQuality] = true,
-    [Enum.AuctionHouseFilter.UncommonQuality] = true,
-    [Enum.AuctionHouseFilter.RareQuality] = true,
-    [Enum.AuctionHouseFilter.EpicQuality] = true,
-    [Enum.AuctionHouseFilter.LegendaryQuality] = true,
-    [Enum.AuctionHouseFilter.ArtifactQuality] = true,
-  }
-
-  local function resetToDefaults()
-    WhatevrOCDDB.auctionHouseFilterDefaults = {}
-    for index, value in pairs(defaultsAH) do
-      WhatevrOCDDB.auctionHouseFilterDefaults[index] = value
-    end
-  end
-
-  local function hasInvalidData(tab)
-    for index, value in pairs(tab) do
-      if type(index) ~= "number" or type(value) ~= "boolean" then
-        return true
-      end
-    end
-
-    for index in pairs(defaultsAH) do
-      if tab[index] == nil then
-        return true
-      end
-    end
-
-    return false
-  end
-
-  local function applyAuctionFilters()
-    if type(WhatevrOCDDB.auctionHouseFilterDefaults) ~= "table" then
-      return
-    end
-
-    if type(AUCTION_HOUSE_DEFAULT_FILTERS) ~= "table" then
-      AUCTION_HOUSE_DEFAULT_FILTERS = {}
-    else
-      wipe(AUCTION_HOUSE_DEFAULT_FILTERS)
-    end
-
-    for index, value in pairs(WhatevrOCDDB.auctionHouseFilterDefaults) do
-      AUCTION_HOUSE_DEFAULT_FILTERS[index] = value
-    end
-  end
+  ensureAuctionFilterDefaults()
 
   local frame = CreateFrame("Frame")
   frame:RegisterEvent("PLAYER_LOGIN")
   frame:RegisterEvent("ADDON_LOADED")
   frame:SetScript("OnEvent", function(_, event, arg1)
     if event == "PLAYER_LOGIN" then
-      if type(WhatevrOCDDB.auctionHouseFilterDefaults) ~= "table" or hasInvalidData(WhatevrOCDDB.auctionHouseFilterDefaults) then
-        resetToDefaults()
-      end
+      ensureAuctionFilterDefaults()
 
       if C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("Blizzard_AuctionHouseUI") then
         applyAuctionFilters()
@@ -220,6 +314,7 @@ local function initAuctionHouseFilterDefaults()
     end
 
     if event == "ADDON_LOADED" and arg1 == "Blizzard_AuctionHouseUI" then
+      AUCTION_HOUSE_DEFAULT_FILTERS = WhatevrOCDDB.auctionHouseFilterDefaults
       applyAuctionFilters()
     end
   end)
