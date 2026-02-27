@@ -150,12 +150,18 @@ end
 
 local function applyAuctionFilters()
   ensureAuctionFilterDefaults()
+  local source = WhatevrOCDDB.auctionHouseFilterDefaults
+
   if type(AUCTION_HOUSE_DEFAULT_FILTERS) ~= "table" then
     AUCTION_HOUSE_DEFAULT_FILTERS = {}
   end
 
+  if AUCTION_HOUSE_DEFAULT_FILTERS == source then
+    return
+  end
+
   wipe(AUCTION_HOUSE_DEFAULT_FILTERS)
-  for index, value in pairs(WhatevrOCDDB.auctionHouseFilterDefaults) do
+  for index, value in pairs(source) do
     AUCTION_HOUSE_DEFAULT_FILTERS[index] = value
   end
 end
@@ -309,7 +315,6 @@ local function initAuctionHouseFilterDefaults()
     end
 
     if event == "ADDON_LOADED" and arg1 == "Blizzard_AuctionHouseUI" then
-      AUCTION_HOUSE_DEFAULT_FILTERS = WhatevrOCDDB.auctionHouseFilterDefaults
       applyAuctionFilters()
     end
   end)
