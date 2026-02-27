@@ -3,7 +3,6 @@ local addonName = ...
 local defaults = {
   features = {
     rightClickModifier = true,
-    auctionHouseFilterDefaults = true,
     achievementsBackButton = true,
     totalSoldAuctionAmount = true,
   },
@@ -41,14 +40,12 @@ end
 
 local featureLabels = {
   rightClickModifier = "Right Click Modifier",
-  auctionHouseFilterDefaults = "Auction House Filter Defaults",
   achievementsBackButton = "Achievements Back Button",
   totalSoldAuctionAmount = "Total Sold Auction Amount",
 }
 
 local featureOrder = {
   "rightClickModifier",
-  "auctionHouseFilterDefaults",
   "achievementsBackButton",
   "totalSoldAuctionAmount",
 }
@@ -152,10 +149,6 @@ local function ensureAuctionFilterDefaults()
 end
 
 local function applyAuctionFilters()
-  if not isFeatureEnabled("auctionHouseFilterDefaults") then
-    return
-  end
-
   ensureAuctionFilterDefaults()
   if type(AUCTION_HOUSE_DEFAULT_FILTERS) ~= "table" then
     AUCTION_HOUSE_DEFAULT_FILTERS = {}
@@ -177,13 +170,14 @@ end
 local function createSettingsPanel()
   if not Settings
     or not Settings.RegisterVerticalLayoutCategory
+    or not Settings.RegisterVerticalLayoutSubcategory
     or not Settings.RegisterProxySetting
     or not Settings.RegisterAddOnSetting
     or not Settings.CreateCheckbox then
     return
   end
 
-  local category, layout = Settings.RegisterVerticalLayoutCategory("WhatevrOCD")
+  local category = Settings.RegisterVerticalLayoutCategory("WhatevrOCD")
   addHeader(category, "Features")
 
   for _, featureKey in ipairs(featureOrder) do
@@ -208,6 +202,8 @@ local function createSettingsPanel()
     Settings.CreateCheckbox(category, setting, "Requires reload to fully apply.")
   end
 
+  Settings.RegisterAddOnCategory(category)
+
   local auctionEntries = getAuctionFilterEntries()
   local auctionLabelsByID = {}
   local auctionDefaultsByID = {}
@@ -218,15 +214,18 @@ local function createSettingsPanel()
 
   if #auctionEntries > 0 then
     ensureAuctionFilterDefaults()
-    addHeader(category, "Auction House Filter Defaults")
+
+    local ahCategory = Settings.RegisterVerticalLayoutSubcategory(category, "Auction House Filter Defaults")
+    addHeader(ahCategory, "Auction House Filter Defaults")
+
     for _, group in ipairs(getAuctionFilterGroups()) do
-      if group.category and layout and type(CreateSettingsListSectionHeaderInitializer) == "function" then
-        layout:AddInitializer(CreateSettingsListSectionHeaderInitializer(group.category))
+      if group.category then
+        addHeader(ahCategory, group.category)
       end
       for _, id in ipairs(group.items) do
         if auctionLabelsByID[id] ~= nil and auctionDefaultsByID[id] ~= nil then
           local setting = Settings.RegisterAddOnSetting(
-            category,
+            ahCategory,
             "filters" .. tostring(id),
             id,
             WhatevrOCDDB.auctionHouseFilterDefaults,
@@ -234,13 +233,13 @@ local function createSettingsPanel()
             auctionLabelsByID[id],
             auctionDefaultsByID[id]
           )
-          Settings.CreateCheckbox(category, setting, "Default state when opening Auction House.")
+          Settings.CreateCheckbox(ahCategory, setting, "Default state when opening Auction House.")
         end
       end
     end
-  end
 
-  Settings.RegisterAddOnCategory(category)
+    Settings.RegisterAddOnCategory(ahCategory)
+  end
 end
 
 local function initRightClickModifier()
@@ -294,10 +293,6 @@ local function initRightClickModifier()
 end
 
 local function initAuctionHouseFilterDefaults()
-  if not isFeatureEnabled("auctionHouseFilterDefaults") then
-    return
-  end
-
   ensureAuctionFilterDefaults()
 
   local frame = CreateFrame("Frame")
