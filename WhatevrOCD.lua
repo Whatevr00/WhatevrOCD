@@ -188,39 +188,21 @@ local function initAuctionHouseFilterDefaults()
     return false
   end
 
-  local function applyAuctionFilters()
-    if type(WhatevrOCDDB.auctionHouseFilterDefaults) ~= "table" then
-      return
-    end
-
-    if type(AUCTION_HOUSE_DEFAULT_FILTERS) ~= "table" then
-      AUCTION_HOUSE_DEFAULT_FILTERS = {}
-    else
-      wipe(AUCTION_HOUSE_DEFAULT_FILTERS)
-    end
-
-    for index, value in pairs(WhatevrOCDDB.auctionHouseFilterDefaults) do
-      AUCTION_HOUSE_DEFAULT_FILTERS[index] = value
-    end
-  end
-
-  local frame = CreateFrame("Frame")
-  frame:RegisterEvent("PLAYER_LOGIN")
-  frame:RegisterEvent("ADDON_LOADED")
-  frame:SetScript("OnEvent", function(_, event, arg1)
-    if event == "PLAYER_LOGIN" then
-      if type(WhatevrOCDDB.auctionHouseFilterDefaults) ~= "table" or hasInvalidData(WhatevrOCDDB.auctionHouseFilterDefaults) then
-        resetToDefaults()
+  local addonLoadedFrame = CreateFrame("Frame")
+  addonLoadedFrame:RegisterEvent("ADDON_LOADED")
+  addonLoadedFrame:SetScript("OnEvent", function(_, _, name)
+    if name == "Blizzard_AuctionHouseUI" then
+      if AUCTION_HOUSE_DEFAULT_FILTERS and WhatevrOCDDB.auctionHouseFilterDefaults then
+        AUCTION_HOUSE_DEFAULT_FILTERS = WhatevrOCDDB.auctionHouseFilterDefaults
       end
-
-      if C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("Blizzard_AuctionHouseUI") then
-        applyAuctionFilters()
-      end
-      return
     end
+  end)
 
-    if event == "ADDON_LOADED" and arg1 == "Blizzard_AuctionHouseUI" then
-      applyAuctionFilters()
+  local loginFrame = CreateFrame("Frame")
+  loginFrame:RegisterEvent("PLAYER_LOGIN")
+  loginFrame:SetScript("OnEvent", function()
+    if type(WhatevrOCDDB.auctionHouseFilterDefaults) ~= "table" or hasInvalidData(WhatevrOCDDB.auctionHouseFilterDefaults) then
+      resetToDefaults()
     end
   end)
 end
