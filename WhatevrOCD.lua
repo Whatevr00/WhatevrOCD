@@ -302,6 +302,15 @@ local function initAuctionHouseFilterDefaults()
   ensureAuctionFilterDefaults()
 
   local frame = CreateFrame("Frame")
+  local function hookAuctionHouseOnShow()
+    if AuctionHouseFrame and not frame._whatevrOCDHookedOnShow then
+      AuctionHouseFrame:HookScript("OnShow", function()
+        applyAuctionFilters()
+      end)
+      frame._whatevrOCDHookedOnShow = true
+    end
+  end
+
   frame:RegisterEvent("PLAYER_LOGIN")
   frame:RegisterEvent("ADDON_LOADED")
   frame:SetScript("OnEvent", function(_, event, arg1)
@@ -309,12 +318,14 @@ local function initAuctionHouseFilterDefaults()
       ensureAuctionFilterDefaults()
 
       if C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("Blizzard_AuctionHouseUI") then
+        hookAuctionHouseOnShow()
         applyAuctionFilters()
       end
       return
     end
 
     if event == "ADDON_LOADED" and arg1 == "Blizzard_AuctionHouseUI" then
+      hookAuctionHouseOnShow()
       applyAuctionFilters()
     end
   end)
