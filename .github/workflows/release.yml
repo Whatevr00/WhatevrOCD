@@ -75,6 +75,12 @@ jobs:
             cp -a "${line}" "dist/${ADDON_NAME}/${line}"
           done < "${TOC_FILE}"
 
+          # Include static assets that may not be listed in the TOC.
+          if [[ -d "Textures" ]]; then
+            mkdir -p "dist/${ADDON_NAME}/Textures"
+            cp -a "Textures/." "dist/${ADDON_NAME}/Textures/"
+          fi
+
           # Remove Finder cruft if it exists anywhere in the package.
           find "dist/${ADDON_NAME}" -name ".DS_Store" -type f -delete
 
@@ -87,4 +93,3 @@ jobs:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           files: ${{ env.ASSET_NAME }}
           generate_release_notes: true
-
