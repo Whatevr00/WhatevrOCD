@@ -5,6 +5,7 @@ local defaults = {
     rightClickModifier = true,
     achievementsBackButton = true,
     totalSoldAuctionAmount = true,
+    useFriendNotesAsNames = false,
   },
   rightClickModifier = {
     rcmri = false,
@@ -42,12 +43,14 @@ local featureLabels = {
   rightClickModifier = "Right Click Modifier",
   achievementsBackButton = "Achievements Back Button",
   totalSoldAuctionAmount = "Total Sold Auction Amount",
+  useFriendNotesAsNames = "Use Friend Notes as Names",
 }
 
 local featureOrder = {
   "rightClickModifier",
   "achievementsBackButton",
   "totalSoldAuctionAmount",
+  "useFriendNotesAsNames",
 }
 
 local function getQualityLabel(itemQuality)
@@ -188,7 +191,6 @@ local function createSettingsPanel()
   end
 
   local category = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "General")
-  addHeader(category, "General")
   addHeader(category, "Features")
 
   for _, featureKey in ipairs(featureOrder) do
@@ -226,8 +228,8 @@ local function createSettingsPanel()
   if #auctionEntries > 0 then
     ensureAuctionFilterDefaults()
 
-    local ahCategory = Settings.RegisterVerticalLayoutSubcategory(category, "Auction House Filter Defaults")
-    addHeader(ahCategory, "Auction House Filter Defaults")
+    local ahCategory = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "Auction House Default Filters")
+    addHeader(ahCategory, "Auction House Default Filters")
 
     for _, group in ipairs(getAuctionFilterGroups()) do
       if group.category then
@@ -663,6 +665,341 @@ local function initTotalSoldAuctionAmount()
   end)
 end
 
+local function initUseFriendNotesAsNames()
+  if not isFeatureEnabled("useFriendNotesAsNames") then
+    return
+  end
+
+  local eventFrame = CreateFrame("Frame")
+  eventFrame:RegisterEvent("PLAYER_LOGIN")
+  eventFrame:RegisterEvent("FRIENDLIST_UPDATE")
+  eventFrame:RegisterEvent("BN_FRIEND_INFO_CHANGED")
+  eventFrame:RegisterEvent("BN_FRIEND_ACCOUNT_ONLINE")
+  eventFrame:RegisterEvent("BN_FRIEND_ACCOUNT_OFFLINE")
+
+  local WOW = _G.FRIENDS_BUTTON_TYPE_WOW
+  local BNET = _G.FRIENDS_BUTTON_TYPE_BNET
+  local STAR_OFFSET_X, STAR_OFFSET_Y = 0, -14
+
+  local function getButtonNameFS(button)
+    return button and (button.Name or button.name)
+  end
+
+  local function getRowTypeAndId(button)
+    if not button then
+      return nil, nil
+    end
+    local btype = button.buttonType or button.FriendType or button.type
+    local id = button.id or button.index
+    local ed = button.elementData
+    if ed then
+      btype = btype or ed.buttonType
+      id = id or ed.id
+    end
+    return btype, id
+  end
+
+  local function getNoteNameFav(btype, id)
+    if not (btype and id) then
+      return nil, nil, nil
+    end
+    if btype == WOW then
+      if C_FriendList and C_FriendList.GetFriendInfoByIndex then
+        local info = C_FriendList.GetFriendInfoByIndex(id)
+        if info then
+          return (info.notes or info.note), info.name, info.isFavorite == true
+        end
+      end
+    elseif btype == BNET then
+      if C_BattleNet and C_BattleNet.GetFriendAccountInfo then
+        local acc = C_BattleNet.GetFriendAccountInfo(id)
+        if acc then
+          return acc.note, (acc.accountName or acc.battleTag), acc.isFavorite == true
+        end
+      elseif BNGetFriendInfo then
+        local presenceName, _, battleTag, _, _, _, _, _, _, _, _, _, _, _, _, noteText = BNGetFriendInfo(id)
+        return noteText, (presenceName or battleTag), false
+      end
+    end
+    return nil, nil, nil
+  end
+
+  local function findFavoriteTexture(button)
+    if not button then
+      return nil
+    end
+    local fav = button.Favorite or button.FavoriteIcon or button.FavoriteStar or button.FavoriteIconTexture
+    if fav and fav.GetObjectType and fav:GetObjectType() == "Texture" then
+      return fav
+    end
+
+    local i, region = 1
+    while true do
+      region = select(i, button:GetRegions())
+      if not region then
+        break
+      end
+      if region.GetObjectType and region:GetObjectType() == "Texture" then
+        local atlas = region.GetAtlas and region:GetAtlas()
+        local name = region.GetName and region:GetName()
+        if (atlas and atlas:lower():find("favorite")) or (name and name:lower():find("favorite")) then
+          return region
+        end
+      end
+      i = i + 1
+    end
+    return nil
+  end
+
+  local function repositionFavoriteStar(button, nameFS, isFavorite)
+    local star = findFavoriteTexture(button)
+    if not star then
+      return
+    end
+
+    if not isFavorite then
+      if star.Hide then
+        star:Hide()
+      end
+      return
+    end
+
+    if star.Show then
+      star:Show()
+    end
+    if star.ClearAllPoints then
+      star:ClearAllPoints()
+    end
+
+    if nameFS then
+      star:SetPoint("RIGHT", nameFS, "LEFT", STAR_OFFSET_X, STAR_OFFSET_Y)
+    else
+      star:SetPoint("LEFT", button, "LEFT", 6 + STAR_OFFSET_X, STAR_OFFSET_Y)
+    end
+
+    if star.SetDrawLayer then
+      star:SetDrawLayer("ARTWORK")
+    end
+  end
+
+  local function applyNoteToButton(button)
+    if not button or not button.IsShown or not button:IsShown() then
+      return
+    end
+
+    if button.gameAccountInfo then
+      repositionFavoriteStar(button, getButtonNameFS(button), false)
+      return
+    end
+
+    local nameFS = getButtonNameFS(button)
+    if not nameFS or not nameFS.SetText then
+      return
+    end
+
+    local btype, id = getRowTypeAndId(button)
+    if not (btype and id and (btype == WOW or btype == BNET)) then
+      repositionFavoriteStar(button, nameFS, false)
+      return
+    end
+
+    local note, defaultName, isFavorite = getNoteNameFav(btype, id)
+    if note and note ~= "" then
+      nameFS:SetText(note)
+    elseif defaultName and defaultName ~= "" then
+      nameFS:SetText(defaultName)
+    end
+
+    repositionFavoriteStar(button, nameFS, isFavorite == true)
+  end
+
+  local function refreshVisibleButtons()
+    if _G.FriendsListFrame and _G.FriendsListFrame.ScrollBox and _G.FriendsListFrame.ScrollBox.ForEachFrame then
+      _G.FriendsListFrame.ScrollBox:ForEachFrame(applyNoteToButton)
+    end
+
+    local sf = _G.FriendsFrameFriendsScrollFrame
+    if sf and sf.buttons then
+      for _, button in ipairs(sf.buttons) do
+        applyNoteToButton(button)
+      end
+    end
+  end
+
+  local function hookFriendsUI()
+    if eventFrame.__hooked then
+      return
+    end
+    eventFrame.__hooked = true
+
+    if type(_G.FriendsFrame_UpdateFriends) == "function" then
+      hooksecurefunc("FriendsFrame_UpdateFriends", refreshVisibleButtons)
+    end
+
+    if _G.FriendsListFrame and _G.FriendsListFrame.ScrollBox and _G.FriendsListFrame.ScrollBox.RegisterCallback then
+      local sb = _G.FriendsListFrame.ScrollBox
+      sb:RegisterCallback(_G.ScrollBoxListMixin.Event.OnDataRangeChanged, refreshVisibleButtons, addonName)
+      sb:RegisterCallback(_G.ScrollBoxListMixin.Event.OnUpdate, refreshVisibleButtons, addonName)
+    end
+
+    local container = _G.FriendsListFrame or _G.FriendsFrame
+    if container and container.HookScript then
+      container:HookScript("OnShow", refreshVisibleButtons)
+    end
+  end
+
+  eventFrame:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_LOGIN" then
+      hookFriendsUI()
+      refreshVisibleButtons()
+    else
+      refreshVisibleButtons()
+    end
+  end)
+end
+
+local function initMasqueSkins()
+  local MSQ = LibStub and LibStub("Masque", true)
+  if not MSQ then
+    return
+  end
+
+  local addonVersion = "1.0.0"
+  if C_AddOns and C_AddOns.GetAddOnMetadata then
+    addonVersion = C_AddOns.GetAddOnMetadata(addonName, "Version") or addonVersion
+  end
+
+  MSQ:AddSkin("Cooldown Manager", {
+    Shape = "Blizzard",
+    API_VERSION = 110210,
+    Description = "Replicates Blizzard's cooldown manager",
+    Version = addonVersion,
+    Author = "Felicific",
+    Mask = {
+      Atlas = "UI-HUD-CoolDownManager-Mask",
+      SetAllPoints = true,
+    },
+    Icon = {
+      Width = 36,
+      Height = 36,
+      UseMask = true,
+    },
+    Normal = {
+      Atlas = "UI-HUD-CoolDownManager-IconOverlay",
+      Width = 48,
+      Height = 48,
+    },
+    Cooldown = {
+      Texture = [[Interface\HUD\UI-HUD-CoolDownManager-Icon-Swipe]],
+      Color = { 0, 0, 0, 0.7 },
+      SetAllPoints = true,
+      EdgeTexture = [[Interface\Cooldown\UI-HUD-ActionBar-SecondaryCooldown]],
+    },
+  })
+
+  local baseTexturePath = [[Interface\AddOns\WhatevrOCD\Textures\]]
+  MSQ:AddSkin("Kenzo", {
+    Author = "icw82",
+    Version = "2.0.0",
+    Masque_Version = 60000,
+    Shape = "Square",
+    Icon = {
+      Width = 32,
+      Height = 32,
+      TexCoords = { 0.06, 0.94, 0.06, 0.94 },
+    },
+    Backdrop = {
+      Width = 64,
+      Height = 64,
+      BlendMode = "BLEND",
+      Color = { 50, 50, 50, 1 },
+      Texture = baseTexturePath .. "Backdrop",
+    },
+    Normal = {
+      Width = 64,
+      Height = 64,
+      Static = true,
+      BlendMode = "BLEND",
+      Texture = baseTexturePath .. "Normal",
+    },
+    Gloss = {
+      Width = 64,
+      Height = 64,
+      Color = { 1, 1, 1, 0.3 },
+      Texture = baseTexturePath .. "Gloss",
+    },
+    Highlight = {
+      Width = 64,
+      Height = 64,
+      Color = { 0, 0.5, 1, 1 },
+      Texture = baseTexturePath .. "Highlight",
+    },
+    Checked = {
+      Width = 64,
+      Height = 64,
+      BlendMode = "ADD",
+      Color = { 1, 0.8, 0.2, 1 },
+      Texture = baseTexturePath .. "Checked",
+    },
+    Border = {
+      Width = 64,
+      Height = 64,
+      BlendMode = "ADD",
+      Color = { 1, 1, 1, 0.5 },
+      Texture = baseTexturePath .. "Highlight",
+    },
+    Pushed = {
+      Width = 64,
+      Height = 64,
+      Color = { 0, 0, 0, 1 },
+      Texture = baseTexturePath .. "Pushed",
+    },
+    Cooldown = {
+      Width = 32,
+      Height = 32,
+    },
+    AutoCastable = {
+      Width = 64,
+      Height = 64,
+      Texture = baseTexturePath .. "AutoCastable",
+    },
+    Flash = {
+      Width = 64,
+      Height = 64,
+      Color = { 1, 0, 0, 1 },
+    },
+    Disabled = {
+      Width = 64,
+      Height = 64,
+      Static = true,
+      Color = { 1, 1, 1, 0.5 },
+    },
+    Name = {
+      Width = 32,
+      Height = 10,
+      OffsetY = 3,
+    },
+    Count = {
+      Width = 32,
+      Height = 10,
+      OffsetX = -2,
+      OffsetY = 3,
+    },
+    HotKey = {
+      Width = 32,
+      Height = 10,
+      OffsetX = -1,
+      OffsetY = -4,
+    },
+    AutoCast = {
+      Width = 32,
+      Height = 32,
+      OffsetX = 0.5,
+      OffsetY = -0.5,
+    },
+  }, true)
+end
+
 local module = {
   id = "general",
   name = "General",
@@ -676,6 +1013,8 @@ function module:OnEnable()
   initAuctionHouseFilterDefaults()
   initAchievementsBackButton()
   initTotalSoldAuctionAmount()
+  initUseFriendNotesAsNames()
+  initMasqueSkins()
 end
 
 if core and type(core.RegisterModule) == "function" then
