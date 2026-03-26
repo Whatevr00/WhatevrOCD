@@ -6,6 +6,7 @@ local defaults = {
     achievementsBackButton = true,
     totalSoldAuctionAmount = true,
     useFriendNotesAsNames = false,
+    hideDmgMeterWhenNotInInstance = false,
   },
   rightClickModifier = {
     rcmri = false,
@@ -44,6 +45,7 @@ local featureLabels = {
   achievementsBackButton = "Achievements Back Button",
   totalSoldAuctionAmount = "Total Sold Auction Amount",
   useFriendNotesAsNames = "Use Friend Notes as Names",
+  hideDmgMeterWhenNotInInstance = "Hide Dmg Meter when not in instance",
 }
 
 local featureOrder = {
@@ -51,6 +53,7 @@ local featureOrder = {
   "achievementsBackButton",
   "totalSoldAuctionAmount",
   "useFriendNotesAsNames",
+  "hideDmgMeterWhenNotInInstance",
 }
 
 local function getQualityLabel(itemQuality)
@@ -1000,6 +1003,38 @@ local function initMasqueSkins()
   }, true)
 end
 
+local function initHideDmgMeterWhenNotInInstance()
+  if not isFeatureEnabled("hideDmgMeterWhenNotInInstance") then
+    return
+  end
+
+  local frame = CreateFrame("Frame")
+
+  local function updateDamageMeterVisibility()
+    local damageMeter = _G.DamageMeter
+    if not damageMeter then
+      return
+    end
+
+    local inInstance = IsInInstance()
+    if inInstance then
+      if damageMeter.Show then
+        damageMeter:Show()
+      end
+    else
+      if damageMeter.Hide then
+        damageMeter:Hide()
+      end
+    end
+  end
+
+  frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+  frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+  frame:SetScript("OnEvent", function()
+    updateDamageMeterVisibility()
+  end)
+end
+
 local module = {
   id = "general",
   name = "General",
@@ -1015,6 +1050,7 @@ function module:OnEnable()
   initTotalSoldAuctionAmount()
   initUseFriendNotesAsNames()
   initMasqueSkins()
+  initHideDmgMeterWhenNotInInstance()
 end
 
 if core and type(core.RegisterModule) == "function" then
