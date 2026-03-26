@@ -1030,6 +1030,8 @@ local function initHideDmgMeterWhenNotInInstance()
 
   frame:RegisterEvent("PLAYER_ENTERING_WORLD")
   frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+  frame:RegisterEvent("SCENARIO_UPDATE")
+  frame:RegisterEvent("CHALLENGE_MODE_START")
   frame:SetScript("OnEvent", function()
     updateDamageMeterVisibility()
   end)
