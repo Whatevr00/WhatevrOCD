@@ -1010,8 +1010,12 @@ local function initHideDmgMeterWhenNotInInstance()
 
   local frame = CreateFrame("Frame")
 
+  local function getDamageMeter()
+    return _G.DamageMeter
+  end
+
   local function updateDamageMeterVisibility()
-    local damageMeter = _G.DamageMeter
+    local damageMeter = getDamageMeter()
     if not damageMeter then
       return
     end
@@ -1028,6 +1032,28 @@ local function initHideDmgMeterWhenNotInInstance()
     end
   end
 
+  SLASH_WHATEVROCDDMGMETER1 = "/dmgmeter"
+  SLASH_WHATEVROCDDMGMETER2 = "/dmgtoggle"
+  SlashCmdList.WHATEVROCDDMGMETER = function()
+    local damageMeter = getDamageMeter()
+    if not damageMeter then
+      print("|cff80c0ffWhatevrOCD|r: DamageMeter not found.")
+      return
+    end
+
+    if damageMeter.IsShown and damageMeter:IsShown() then
+      if damageMeter.Hide then
+        damageMeter:Hide()
+      end
+      print("|cff80c0ffWhatevrOCD|r: Damage meter hidden.")
+    else
+      if damageMeter.Show then
+        damageMeter:Show()
+      end
+      print("|cff80c0ffWhatevrOCD|r: Damage meter shown.")
+    end
+  end
+
   frame:RegisterEvent("PLAYER_ENTERING_WORLD")
   frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
   frame:RegisterEvent("SCENARIO_UPDATE")
@@ -1041,6 +1067,7 @@ local module = {
   id = "general",
   name = "General",
   defaultEnabled = true,
+  showInModules = false,
 }
 
 function module:OnEnable()

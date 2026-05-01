@@ -17,6 +17,9 @@ function core:RegisterModule(moduleID, moduleDef)
   if moduleDef.defaultEnabled == nil then
     moduleDef.defaultEnabled = true
   end
+  if moduleDef.showInModules == nil then
+    moduleDef.showInModules = true
+  end
 
   if WhatevrOCDDB and WhatevrOCDDB.core and WhatevrOCDDB.core.modulesEnabled and WhatevrOCDDB.core.modulesEnabled[moduleID] == nil then
     WhatevrOCDDB.core.modulesEnabled[moduleID] = moduleDef.defaultEnabled == true
@@ -64,8 +67,10 @@ local function createCoreSettingsPage()
   addHeader(category, "Modules")
 
   local moduleIDs = {}
-  for moduleID in pairs(core.modules) do
-    moduleIDs[#moduleIDs + 1] = moduleID
+  for moduleID, moduleDef in pairs(core.modules) do
+    if moduleDef.showInModules ~= false then
+      moduleIDs[#moduleIDs + 1] = moduleID
+    end
   end
   table.sort(moduleIDs)
 
