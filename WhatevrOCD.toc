@@ -1,4 +1,4 @@
-## Interface: 120007
+## Interface: 120100, 120007
 ## Title: WhatevrOCD
 ## Notes: Core addon with module pages.
 ## Author: Jeremy Batten
@@ -8,3 +8,4 @@
 WhatevrOCD.lua
 WhatevrGeneral.lua
 WhatevrTooltipID.lua
+WhatevrAutoQuestTurnIn.lua
