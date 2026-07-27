@@ -2,12 +2,25 @@ local addonName, core = ...
 
 local defaults = {
   enabled = true,
-  autoDepositEarmarked = false,
+  warbandEnabled = true,
   items = {},
+  warbandItems = {},
 }
 
 local settingsPanel
 local bankOpen = false
+
+local function normalizeItemSet(items)
+  for itemID, selected in pairs(items) do
+    local numericID = tonumber(itemID)
+    if not numericID or numericID < 1 or selected ~= true then
+      items[itemID] = nil
+    elseif numericID ~= itemID then
+      items[itemID] = nil
+      items[numericID] = true
+    end
+  end
+end
 
 local function ensureDB()
   WhatevrOCDDB = WhatevrOCDDB or {}
@@ -17,21 +30,21 @@ local function ensureDB()
   if type(db.enabled) ~= "boolean" then
     db.enabled = defaults.enabled
   end
-  if type(db.autoDepositEarmarked) ~= "boolean" then
-    db.autoDepositEarmarked = defaults.autoDepositEarmarked
+  if type(db.warbandEnabled) ~= "boolean" then
+    db.warbandEnabled = defaults.warbandEnabled
   end
   if type(db.items) ~= "table" then
     db.items = {}
   end
+  if type(db.warbandItems) ~= "table" then
+    db.warbandItems = {}
+  end
 
-  for itemID, selected in pairs(db.items) do
-    local numericID = tonumber(itemID)
-    if not numericID or numericID < 1 or selected ~= true then
-      db.items[itemID] = nil
-    elseif numericID ~= itemID then
-      db.items[itemID] = nil
-      db.items[numericID] = true
-    end
+  db.autoDepositEarmarked = nil
+  normalizeItemSet(db.items)
+  normalizeItemSet(db.warbandItems)
+  for itemID in pairs(db.warbandItems) do
+    db.items[itemID] = nil
   end
 
   return db
@@ -63,14 +76,20 @@ local function refreshSettingsPanel()
   end
 end
 
-local function addItem(itemID)
+local function addItem(itemID, destination)
   itemID = getItemID(itemID)
   if not itemID then
     return false
   end
 
   local db = ensureDB()
-  db.items[itemID] = true
+  if destination == "warband" then
+    db.items[itemID] = nil
+    db.warbandItems[itemID] = true
+  else
+    db.warbandItems[itemID] = nil
+    db.items[itemID] = true
+  end
 
   if C_Item and C_Item.RequestLoadItemDataByID then
     C_Item.RequestLoadItemDataByID(itemID)
@@ -102,34 +121,30 @@ local function createSettingsPanel()
   description:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
   description:SetPoint("RIGHT", panel, "RIGHT", -24, 0)
   description:SetJustifyH("LEFT")
-  description:SetText("Items on this list are moved from your bags into your personal bank when you open it.")
+  description:SetText("Assign specific items to your personal bank or warband bank. Matching items move automatically when you open the bank.")
 
   local enabled = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
   enabled:SetPoint("TOPLEFT", description, "BOTTOMLEFT", -3, -14)
-  enabled.Text:SetText("Auto-deposit items from the custom list")
+  enabled.Text:SetText("Auto-deposit personal bank items")
   enabled:SetScript("OnClick", function(self)
     ensureDB().enabled = self:GetChecked() == true
   end)
   panel.enabledCheck = enabled
 
-  local earmarked = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
-  earmarked:SetPoint("TOPLEFT", enabled, "BOTTOMLEFT", 0, -8)
-  earmarked.Text:SetText("Auto-deposit earmarked items")
-  earmarked:SetScript("OnClick", function(self)
-    ensureDB().autoDepositEarmarked = self:GetChecked() == true
+  local warbandEnabled = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+  warbandEnabled:SetPoint("TOPLEFT", enabled, "BOTTOMLEFT", 0, -8)
+  warbandEnabled.Text:SetText("Auto-deposit warband bank items")
+  warbandEnabled:SetScript("OnClick", function(self)
+    ensureDB().warbandEnabled = self:GetChecked() == true
   end)
-  panel.earmarkedCheck = earmarked
-
-  local earmarkedHint = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-  earmarkedHint:SetPoint("TOPLEFT", earmarked.Text, "BOTTOMLEFT", 0, -3)
-  earmarkedHint:SetText("Uses your character bank tab deposit assignments.")
+  panel.warbandEnabledCheck = warbandEnabled
 
   local inputLabel = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-  inputLabel:SetPoint("TOPLEFT", earmarkedHint, "BOTTOMLEFT", 0, -18)
+  inputLabel:SetPoint("TOPLEFT", warbandEnabled, "BOTTOMLEFT", 3, -18)
   inputLabel:SetText("Add an item")
 
   local input = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
-  input:SetSize(300, 30)
+  input:SetSize(260, 30)
   input:SetPoint("TOPLEFT", inputLabel, "BOTTOMLEFT", 4, -5)
   input:SetAutoFocus(false)
   input:SetMaxLetters(255)
@@ -139,44 +154,73 @@ local function createSettingsPanel()
   end)
   panel.input = input
 
-  local addButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-  addButton:SetSize(82, 24)
-  addButton:SetPoint("LEFT", input, "RIGHT", 8, 0)
-  addButton:SetText("Add")
-  panel.addButton = addButton
+  local personalButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+  personalButton:SetSize(90, 24)
+  personalButton:SetPoint("LEFT", input, "RIGHT", 8, 0)
+  personalButton:SetText("Personal")
+  panel.personalButton = personalButton
+
+  local warbandButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+  warbandButton:SetSize(90, 24)
+  warbandButton:SetPoint("LEFT", personalButton, "RIGHT", 6, 0)
+  warbandButton:SetText("Warband")
+  panel.warbandButton = warbandButton
 
   local hint = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
   hint:SetPoint("TOPLEFT", input, "BOTTOMLEFT", 0, -5)
-  hint:SetText("Enter an item ID, paste an item link, or drag an item here.")
+  hint:SetText("Enter an item ID or link, then choose its destination. You can also drag an item onto either button.")
 
   local feedback = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-  feedback:SetPoint("LEFT", addButton, "RIGHT", 10, 0)
+  feedback:SetPoint("TOPLEFT", hint, "BOTTOMLEFT", 0, -4)
   feedback:SetJustifyH("LEFT")
+  feedback:SetText(" ")
   panel.feedback = feedback
 
-  local function submitItem()
-    if addItem(input:GetText()) then
+  local function submitItem(destination)
+    if addItem(input:GetText(), destination) then
       input:SetText("")
       input:ClearFocus()
-      feedback:SetText("")
+      feedback:SetText(destination == "warband" and "|cff80c0ffAssigned to warband bank.|r" or "|cff80ff80Assigned to personal bank.|r")
     else
       feedback:SetText("|cffff6060Enter a valid item ID or item link.|r")
     end
   end
 
-  input:SetScript("OnEnterPressed", submitItem)
-  input:SetScript("OnReceiveDrag", function()
+  local function receiveDraggedItem(destination)
     local cursorType, itemID, itemLink = GetCursorInfo()
-    if cursorType == "item" and addItem(itemLink or itemID) then
+    if cursorType == "item" and addItem(itemLink or itemID, destination) then
       ClearCursor()
       input:SetText("")
-      feedback:SetText("")
+      feedback:SetText(destination == "warband" and "|cff80c0ffAssigned to warband bank.|r" or "|cff80ff80Assigned to personal bank.|r")
+    end
+  end
+
+  input:SetScript("OnEnterPressed", function()
+    submitItem("personal")
+  end)
+  input:SetScript("OnReceiveDrag", function()
+    local cursorType, itemID, itemLink = GetCursorInfo()
+    if cursorType == "item" then
+      input:SetText(itemLink or tostring(itemID))
+      ClearCursor()
+      feedback:SetText("Choose Personal or Warband.")
     end
   end)
-  addButton:SetScript("OnClick", submitItem)
+  personalButton:SetScript("OnClick", function()
+    submitItem("personal")
+  end)
+  personalButton:SetScript("OnReceiveDrag", function()
+    receiveDraggedItem("personal")
+  end)
+  warbandButton:SetScript("OnClick", function()
+    submitItem("warband")
+  end)
+  warbandButton:SetScript("OnReceiveDrag", function()
+    receiveDraggedItem("warband")
+  end)
 
   local listTitle = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-  listTitle:SetPoint("TOPLEFT", hint, "BOTTOMLEFT", 0, -20)
+  listTitle:SetPoint("TOPLEFT", feedback, "BOTTOMLEFT", 0, -14)
   listTitle:SetText("Items to deposit")
 
   local scroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
@@ -231,30 +275,50 @@ local function createSettingsPanel()
   function panel:RefreshItems()
     local db = ensureDB()
     enabled:SetChecked(db.enabled)
-    earmarked:SetChecked(db.autoDepositEarmarked)
+    warbandEnabled:SetChecked(db.warbandEnabled)
 
-    local itemIDs = {}
+    local entries = {}
     for itemID, selected in pairs(db.items) do
       if selected == true then
-        itemIDs[#itemIDs + 1] = itemID
+        entries[#entries + 1] = { itemID = itemID, destination = "personal" }
       end
     end
-    table.sort(itemIDs)
+    for itemID, selected in pairs(db.warbandItems) do
+      if selected == true then
+        entries[#entries + 1] = { itemID = itemID, destination = "warband" }
+      end
+    end
+    table.sort(entries, function(left, right)
+      if left.destination ~= right.destination then
+        return left.destination == "personal"
+      end
+      return left.itemID < right.itemID
+    end)
 
     for index, row in ipairs(self.rows) do
       row:Hide()
     end
 
-    emptyText:SetShown(#itemIDs == 0)
-    list:SetHeight(math.max(1, #itemIDs * 38))
-    for index, itemID in ipairs(itemIDs) do
+    emptyText:SetShown(#entries == 0)
+    list:SetHeight(math.max(1, #entries * 38))
+    for index, entry in ipairs(entries) do
+      local itemID = entry.itemID
+      local destination = entry.destination
       local row = acquireRow(index)
       local name, icon = getItemDisplay(itemID)
+      local destinationText = destination == "warband"
+        and "|cff80c0ffWarband bank|r"
+        or "|cff80ff80Personal bank|r"
       row:SetPoint("TOP", 0, -((index - 1) * 38))
       row.icon:SetTexture(icon)
-      row.name:SetText(name .. "  |cff888888(" .. itemID .. ")|r")
+      row.name:SetText(name .. "  |cff888888(" .. itemID .. ")|r  -  " .. destinationText)
       row.remove:SetScript("OnClick", function()
-        ensureDB().items[itemID] = nil
+        local currentDB = ensureDB()
+        if destination == "warband" then
+          currentDB.warbandItems[itemID] = nil
+        else
+          currentDB.items[itemID] = nil
+        end
         panel:RefreshItems()
       end)
       row:Show()
@@ -277,65 +341,95 @@ local function createSettingsPanel()
   Settings.RegisterAddOnCategory(category)
 end
 
-local function depositEarmarkedItems()
-  local db = ensureDB()
-  local bankType = Enum and Enum.BankType and Enum.BankType.Character
-  if not db.autoDepositEarmarked
-    or not bankOpen
-    or not bankType
-    or not C_Bank
-    or not C_Bank.AutoDepositItemsIntoBank then
-    return false
-  end
-
-  if C_Bank.DoesBankTypeSupportAutoDeposit
-    and not C_Bank.DoesBankTypeSupportAutoDeposit(bankType) then
-    return false
-  end
-
-  C_Bank.AutoDepositItemsIntoBank(bankType)
-  return true
-end
-
-local function depositConfiguredItems()
-  local db = ensureDB()
-  if not db.enabled
-    or not bankOpen
-    or InCombatLockdown()
-    or not C_Container
-    or not C_Container.GetContainerNumSlots then
-    return
-  end
-
+local function getSourceBags()
   local sourceBags = {}
+  local seen = {}
   for bag = 0, (NUM_BAG_SLOTS or 4) do
     sourceBags[#sourceBags + 1] = bag
+    seen[bag] = true
   end
-  if Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag then
-    sourceBags[#sourceBags + 1] = Enum.BagIndex.ReagentBag
+  local reagentBag = Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag
+  if reagentBag and not seen[reagentBag] then
+    sourceBags[#sourceBags + 1] = reagentBag
+  end
+  return sourceBags
+end
+
+local function getBankBags(bankType)
+  local bankBags = {}
+  if not (Enum and Enum.BagIndex and Enum.BankType) then
+    return bankBags
   end
 
-  local bankBags = {}
-  if Enum and Enum.BagIndex and Enum.BagIndex.CharacterBankTab_1 then
+  if bankType == Enum.BankType.Account and Enum.BagIndex.AccountBankTab_1 then
+    for index = 1, 5 do
+      local bag = Enum.BagIndex["AccountBankTab_" .. index]
+      if bag then
+        bankBags[#bankBags + 1] = bag
+      end
+    end
+  elseif bankType == Enum.BankType.Character and Enum.BagIndex.CharacterBankTab_1 then
     for index = 1, 6 do
       local bag = Enum.BagIndex["CharacterBankTab_" .. index]
       if bag then
         bankBags[#bankBags + 1] = bag
       end
     end
-  elseif Enum and Enum.BagIndex and Enum.BagIndex.Bank then
+  elseif bankType == Enum.BankType.Character and Enum.BagIndex.Bank then
     bankBags[1] = Enum.BagIndex.Bank
   end
+  return bankBags
+end
 
+local function isItemAllowedInBank(bankType, bag, slot)
+  if not C_Bank
+    or not C_Bank.IsItemAllowedInBankType
+    or not ItemLocation
+    or not ItemLocation.CreateFromBagAndSlot then
+    return true
+  end
+
+  local location = ItemLocation:CreateFromBagAndSlot(bag, slot)
+  local succeeded, allowed = pcall(C_Bank.IsItemAllowedInBankType, bankType, location)
+  return not succeeded or allowed == true
+end
+
+local function depositConfiguredItems(itemSet, bankType, bankLabel, onComplete)
+  local function finish()
+    if onComplete then
+      onComplete()
+    end
+  end
+
+  if not bankOpen
+    or InCombatLockdown()
+    or not bankType
+    or not C_Container
+    or not C_Container.GetContainerNumSlots then
+    finish()
+    return
+  end
+
+  if C_Bank and C_Bank.FetchBankLockedReason and C_Bank.FetchBankLockedReason(bankType) then
+    UIErrorsFrame:AddMessage("Auto Bank Deposit skipped: " .. bankLabel .. " is unavailable.", 1, 0.1, 0.1, 1)
+    finish()
+    return
+  end
+
+  local bankBags = getBankBags(bankType)
   if #bankBags == 0 then
+    finish()
     return
   end
 
   local queuedSlots = {}
-  for _, bag in ipairs(sourceBags) do
+  for _, bag in ipairs(getSourceBags()) do
     for slot = 1, C_Container.GetContainerNumSlots(bag) do
       local info = C_Container.GetContainerItemInfo(bag, slot)
-      if info and info.itemID and db.items[info.itemID] then
+      if info
+        and info.itemID
+        and itemSet[info.itemID]
+        and isItemAllowedInBank(bankType, bag, slot) then
         queuedSlots[#queuedSlots + 1] = { bag = bag, slot = slot, itemID = info.itemID }
       end
     end
@@ -366,16 +460,18 @@ local function depositConfiguredItems()
   local transferRetries = 0
   local function depositNext()
     if not bankOpen then
+      finish()
       return
     end
 
     local queued = queuedSlots[index]
     if not queued then
+      finish()
       return
     end
 
     local info = C_Container.GetContainerItemInfo(queued.bag, queued.slot)
-    if info and info.itemID == queued.itemID and db.items[info.itemID] then
+    if info and info.itemID == queued.itemID and itemSet[info.itemID] then
       if info.isLocked then
         lockedRetries = lockedRetries + 1
         if lockedRetries <= 20 then
@@ -394,7 +490,8 @@ local function depositConfiguredItems()
             return
           end
         else
-          UIErrorsFrame:AddMessage("Auto Bank Deposit stopped: your character bank is full.", 1, 0.1, 0.1, 1)
+          UIErrorsFrame:AddMessage("Auto Bank Deposit stopped: " .. bankLabel .. " is full.", 1, 0.1, 0.1, 1)
+          finish()
           return
         end
       end
@@ -409,6 +506,38 @@ local function depositConfiguredItems()
   depositNext()
 end
 
+local function runConfiguredDeposits()
+  local db = ensureDB()
+  local tasks = {}
+  local characterBank = Enum and Enum.BankType and Enum.BankType.Character
+  local warbandBank = Enum and Enum.BankType and Enum.BankType.Account
+
+  if db.enabled and next(db.items) then
+    tasks[#tasks + 1] = {
+      itemSet = db.items,
+      bankType = characterBank,
+      label = "your personal bank",
+    }
+  end
+  if db.warbandEnabled and next(db.warbandItems) then
+    tasks[#tasks + 1] = {
+      itemSet = db.warbandItems,
+      bankType = warbandBank,
+      label = "your warband bank",
+    }
+  end
+
+  local index = 0
+  local function runNext()
+    index = index + 1
+    local task = tasks[index]
+    if task then
+      depositConfiguredItems(task.itemSet, task.bankType, task.label, runNext)
+    end
+  end
+  runNext()
+end
+
 local function enableAutoDeposit()
   local eventFrame = CreateFrame("Frame")
   eventFrame:RegisterEvent("BANKFRAME_OPENED")
@@ -416,10 +545,7 @@ local function enableAutoDeposit()
   eventFrame:SetScript("OnEvent", function(_, event)
     bankOpen = event == "BANKFRAME_OPENED"
     if bankOpen then
-      C_Timer.After(0.1, function()
-        local depositedEarmarked = depositEarmarkedItems()
-        C_Timer.After(depositedEarmarked and 0.5 or 0, depositConfiguredItems)
-      end)
+      C_Timer.After(0.1, runConfiguredDeposits)
     end
   end)
 end
@@ -427,7 +553,7 @@ end
 local module = {
   id = "autoBankDeposit",
   name = "Auto Bank Deposit",
-  description = "Moves selected items from your bags into your personal bank when it opens.",
+  description = "Moves selected items from your bags into your personal or warband bank when it opens.",
   defaultEnabled = true,
 }
 
