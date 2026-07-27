@@ -2,6 +2,7 @@ local addonName, core = ...
 
 local defaults = {
   enabled = true,
+  autoDepositEarmarked = false,
   items = {},
 }
 
@@ -15,6 +16,9 @@ local function ensureDB()
   local db = WhatevrOCDDB.autoBankDeposit
   if type(db.enabled) ~= "boolean" then
     db.enabled = defaults.enabled
+  end
+  if type(db.autoDepositEarmarked) ~= "boolean" then
+    db.autoDepositEarmarked = defaults.autoDepositEarmarked
   end
   if type(db.items) ~= "table" then
     db.items = {}
@@ -102,14 +106,26 @@ local function createSettingsPanel()
 
   local enabled = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
   enabled:SetPoint("TOPLEFT", description, "BOTTOMLEFT", -3, -14)
-  enabled.Text:SetText("Enable automatic deposits")
+  enabled.Text:SetText("Auto-deposit items from the custom list")
   enabled:SetScript("OnClick", function(self)
     ensureDB().enabled = self:GetChecked() == true
   end)
   panel.enabledCheck = enabled
 
+  local earmarked = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+  earmarked:SetPoint("TOPLEFT", enabled, "BOTTOMLEFT", 0, -8)
+  earmarked.Text:SetText("Auto-deposit earmarked items")
+  earmarked:SetScript("OnClick", function(self)
+    ensureDB().autoDepositEarmarked = self:GetChecked() == true
+  end)
+  panel.earmarkedCheck = earmarked
+
+  local earmarkedHint = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+  earmarkedHint:SetPoint("TOPLEFT", earmarked.Text, "BOTTOMLEFT", 0, -3)
+  earmarkedHint:SetText("Uses your character bank tab deposit assignments.")
+
   local inputLabel = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-  inputLabel:SetPoint("TOPLEFT", enabled, "BOTTOMLEFT", 3, -18)
+  inputLabel:SetPoint("TOPLEFT", earmarkedHint, "BOTTOMLEFT", 0, -18)
   inputLabel:SetText("Add an item")
 
   local input = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
@@ -215,6 +231,7 @@ local function createSettingsPanel()
   function panel:RefreshItems()
     local db = ensureDB()
     enabled:SetChecked(db.enabled)
+    earmarked:SetChecked(db.autoDepositEarmarked)
 
     local itemIDs = {}
     for itemID, selected in pairs(db.items) do
@@ -258,6 +275,26 @@ local function createSettingsPanel()
 
   local category = Settings.RegisterCanvasLayoutSubcategory(rootCategory, panel, "Auto Bank Deposit")
   Settings.RegisterAddOnCategory(category)
+end
+
+local function depositEarmarkedItems()
+  local db = ensureDB()
+  local bankType = Enum and Enum.BankType and Enum.BankType.Character
+  if not db.autoDepositEarmarked
+    or not bankOpen
+    or not bankType
+    or not C_Bank
+    or not C_Bank.AutoDepositItemsIntoBank then
+    return false
+  end
+
+  if C_Bank.DoesBankTypeSupportAutoDeposit
+    and not C_Bank.DoesBankTypeSupportAutoDeposit(bankType) then
+    return false
+  end
+
+  C_Bank.AutoDepositItemsIntoBank(bankType)
+  return true
 end
 
 local function depositConfiguredItems()
@@ -379,7 +416,10 @@ local function enableAutoDeposit()
   eventFrame:SetScript("OnEvent", function(_, event)
     bankOpen = event == "BANKFRAME_OPENED"
     if bankOpen then
-      C_Timer.After(0.1, depositConfiguredItems)
+      C_Timer.After(0.1, function()
+        local depositedEarmarked = depositEarmarkedItems()
+        C_Timer.After(depositedEarmarked and 0.5 or 0, depositConfiguredItems)
+      end)
     end
   end)
 end
