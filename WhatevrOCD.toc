@@ -9,3 +9,4 @@ WhatevrOCD.lua
 WhatevrGeneral.lua
 WhatevrTooltipID.lua
 WhatevrAutoQuestTurnIn.lua
+WhatevrAutoBankDeposit.lua
