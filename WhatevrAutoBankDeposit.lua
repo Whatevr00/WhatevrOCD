@@ -7,7 +7,7 @@ local defaults = {
   warbandItems = {},
 }
 
-local settingsPanel
+local warbankManager
 local bankOpen = false
 
 local function normalizeItemSet(items)
@@ -71,8 +71,8 @@ local function getItemDisplay(itemID)
 end
 
 local function refreshSettingsPanel()
-  if settingsPanel and settingsPanel.RefreshItems then
-    settingsPanel:RefreshItems()
+  if warbankManager and warbankManager.Refresh then
+    warbankManager:Refresh()
   end
 end
 
@@ -98,9 +98,225 @@ local function addItem(itemID, destination)
   return true
 end
 
+local function addHeader(category, text)
+  if SettingsPanel and SettingsPanel.GetLayout and type(CreateSettingsListSectionHeaderInitializer) == "function" then
+    SettingsPanel:GetLayout(category):AddInitializer(CreateSettingsListSectionHeaderInitializer(text))
+  end
+end
+
+local function createBankItemList(parent, titleText, destination, leftAnchor)
+  local holder = CreateFrame("Frame", nil, parent)
+  holder:SetPoint("TOPLEFT", leftAnchor, "BOTTOMLEFT", 0, -22)
+  holder:SetSize(330, 330)
+
+  local title = holder:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+  title:SetPoint("TOPLEFT")
+  title:SetText(titleText)
+
+  local input = CreateFrame("EditBox", nil, holder, "InputBoxTemplate")
+  input:SetSize(220, 28)
+  input:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 5, -7)
+  input:SetAutoFocus(false)
+  input:SetMaxLetters(255)
+  input:SetTextInsets(6, 6, 0, 0)
+  input:SetScript("OnEscapePressed", function(self)
+    self:ClearFocus()
+  end)
+
+  local addButton = CreateFrame("Button", nil, holder, "UIPanelButtonTemplate")
+  addButton:SetSize(82, 24)
+  addButton:SetPoint("LEFT", input, "RIGHT", 8, 0)
+  addButton:SetText("Add Item")
+
+  local feedback = holder:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+  feedback:SetPoint("TOPLEFT", input, "BOTTOMLEFT", -4, -3)
+  feedback:SetText("Drag an item here or enter an item ID/link.")
+
+  local scroll = CreateFrame("ScrollFrame", nil, holder, "UIPanelScrollFrameTemplate")
+  scroll:SetPoint("TOPLEFT", feedback, "BOTTOMLEFT", 0, -8)
+  scroll:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", -26, 0)
+
+  local list = CreateFrame("Frame", nil, scroll)
+  list:SetSize(1, 1)
+  scroll:SetScrollChild(list)
+  scroll:SetScript("OnSizeChanged", function(_, width)
+    list:SetWidth(math.max(1, width))
+  end)
+
+  local rows = {}
+  local emptyText = list:CreateFontString(nil, "ARTWORK", "GameFontDisable")
+  emptyText:SetPoint("TOPLEFT", 4, -4)
+  emptyText:SetText("No items assigned.")
+
+  local function submit(value)
+    if addItem(value, destination) then
+      input:SetText("")
+      input:ClearFocus()
+      feedback:SetText("|cff80ff80Item assigned.|r")
+    else
+      feedback:SetText("|cffff6060Enter a valid item ID or item link.|r")
+    end
+  end
+
+  local function receiveItem()
+    local cursorType, itemID, itemLink = GetCursorInfo()
+    if cursorType == "item" and addItem(itemLink or itemID, destination) then
+      ClearCursor()
+      input:SetText("")
+      feedback:SetText("|cff80ff80Item assigned.|r")
+    end
+  end
+
+  input:SetScript("OnEnterPressed", function(self)
+    submit(self:GetText())
+  end)
+  input:SetScript("OnReceiveDrag", receiveItem)
+  addButton:SetScript("OnClick", function()
+    submit(input:GetText())
+  end)
+  addButton:SetScript("OnReceiveDrag", receiveItem)
+
+  local function acquireRow(index)
+    if rows[index] then
+      return rows[index]
+    end
+
+    local row = CreateFrame("Frame", nil, list)
+    row:SetHeight(34)
+    row:SetPoint("LEFT")
+    row:SetPoint("RIGHT")
+
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(28, 28)
+    row.icon:SetPoint("LEFT", 2, 0)
+
+    row.name = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    row.name:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
+    row.name:SetJustifyH("LEFT")
+
+    row.remove = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    row.remove:SetSize(64, 22)
+    row.remove:SetPoint("RIGHT", -2, 0)
+    row.remove:SetText("Remove")
+    row.name:SetPoint("RIGHT", row.remove, "LEFT", -6, 0)
+
+    rows[index] = row
+    return row
+  end
+
+  function holder:Refresh()
+    local db = ensureDB()
+    local source = destination == "warband" and db.warbandItems or db.items
+    local itemIDs = {}
+    for itemID, selected in pairs(source) do
+      if selected == true then
+        itemIDs[#itemIDs + 1] = itemID
+      end
+    end
+    table.sort(itemIDs, function(left, right)
+      local leftName = getItemDisplay(left)
+      local rightName = getItemDisplay(right)
+      return leftName < rightName
+    end)
+
+    for _, row in ipairs(rows) do
+      row:Hide()
+    end
+    emptyText:SetShown(#itemIDs == 0)
+    list:SetHeight(math.max(1, #itemIDs * 36))
+
+    for index, itemID in ipairs(itemIDs) do
+      local row = acquireRow(index)
+      local name, icon = getItemDisplay(itemID)
+      row:SetPoint("TOP", 0, -((index - 1) * 36))
+      row.icon:SetTexture(icon)
+      row.name:SetText(name .. " |cff888888(" .. itemID .. ")|r")
+      row.remove:SetScript("OnClick", function()
+        local db = ensureDB()
+        local currentSource = destination == "warband" and db.warbandItems or db.items
+        currentSource[itemID] = nil
+        refreshSettingsPanel()
+      end)
+      row:Show()
+    end
+  end
+
+  return holder
+end
+
+local function createWarbankManager()
+  if warbankManager then
+    return warbankManager
+  end
+
+  local frame = CreateFrame("Frame", "WhatevrOCD_WarbankManager", UIParent, "ButtonFrameTemplate")
+  warbankManager = frame
+  frame:Hide()
+  frame:SetSize(730, 500)
+  frame:SetPoint("CENTER")
+  frame:SetToplevel(true)
+  frame:SetClampedToScreen(true)
+  frame:SetMovable(true)
+  frame:EnableMouse(true)
+  frame:RegisterForDrag("LeftButton")
+  frame:SetTitle("Warbank Manager")
+
+  if ButtonFrameTemplate_HidePortrait then
+    ButtonFrameTemplate_HidePortrait(frame)
+  end
+  if ButtonFrameTemplate_HideButtonBar then
+    ButtonFrameTemplate_HideButtonBar(frame)
+  end
+  if frame.Inset then
+    frame.Inset:Hide()
+  end
+
+  frame:SetScript("OnDragStart", function(self)
+    self:StartMoving()
+  end)
+  frame:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+  end)
+  frame.CloseButton:SetScript("OnClick", function(self)
+    self:GetParent():Hide()
+  end)
+  table.insert(UISpecialFrames, frame:GetName())
+
+  local description = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+  description:SetPoint("TOPLEFT", 24, -48)
+  description:SetPoint("RIGHT", frame, "RIGHT", -24, 0)
+  description:SetJustifyH("LEFT")
+  description:SetText("Assign items to your personal bank or warband bank. Adding an item to the other list moves its destination.")
+
+  frame.personalList = createBankItemList(frame, "Personal bank items", "personal", description)
+  frame.warbandList = createBankItemList(frame, "Warband bank items", "warband", description)
+  frame.warbandList:ClearAllPoints()
+  frame.warbandList:SetPoint("TOPLEFT", frame.personalList, "TOPRIGHT", 28, 0)
+
+  function frame:Refresh()
+    self.personalList:Refresh()
+    self.warbandList:Refresh()
+  end
+
+  frame:SetScript("OnShow", function(self)
+    self:Refresh()
+  end)
+
+  return frame
+end
+
+local function showWarbankManager()
+  local frame = createWarbankManager()
+  frame:Show()
+  frame:Raise()
+end
+
 local function createSettingsPanel()
   if not Settings
-    or not Settings.RegisterCanvasLayoutSubcategory
+    or not Settings.RegisterVerticalLayoutSubcategory
+    or not Settings.RegisterProxySetting
+    or not Settings.CreateCheckbox
+    or not Settings.CreateElementInitializer
     or not Settings.RegisterAddOnCategory then
     return
   end
@@ -110,234 +326,74 @@ local function createSettingsPanel()
     return
   end
 
-  local panel = CreateFrame("Frame", "WhatevrOCD_AutoBankDepositSettings")
-  settingsPanel = panel
+  local category = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "Warbank Manager")
 
-  local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-  title:SetPoint("TOPLEFT", 16, -16)
-  title:SetText("Auto Bank Deposit")
+  addHeader(category, "Automatic Deposits")
 
-  local description = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-  description:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
-  description:SetPoint("RIGHT", panel, "RIGHT", -24, 0)
-  description:SetJustifyH("LEFT")
-  description:SetText("Assign specific items to your personal bank or warband bank. Matching items move automatically when you open the bank.")
-
-  local enabled = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
-  enabled:SetPoint("TOPLEFT", description, "BOTTOMLEFT", -3, -14)
-  enabled.Text:SetText("Auto-deposit personal bank items")
-  enabled:SetScript("OnClick", function(self)
-    ensureDB().enabled = self:GetChecked() == true
-  end)
-  panel.enabledCheck = enabled
-
-  local warbandEnabled = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
-  warbandEnabled:SetPoint("TOPLEFT", enabled, "BOTTOMLEFT", 0, -8)
-  warbandEnabled.Text:SetText("Auto-deposit warband bank items")
-  warbandEnabled:SetScript("OnClick", function(self)
-    ensureDB().warbandEnabled = self:GetChecked() == true
-  end)
-  panel.warbandEnabledCheck = warbandEnabled
-
-  local inputLabel = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-  inputLabel:SetPoint("TOPLEFT", warbandEnabled, "BOTTOMLEFT", 3, -18)
-  inputLabel:SetText("Add an item")
-
-  local input = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
-  input:SetSize(260, 30)
-  input:SetPoint("TOPLEFT", inputLabel, "BOTTOMLEFT", 4, -5)
-  input:SetAutoFocus(false)
-  input:SetMaxLetters(255)
-  input:SetTextInsets(6, 6, 0, 0)
-  input:SetScript("OnEscapePressed", function(self)
-    self:ClearFocus()
-  end)
-  panel.input = input
-
-  local personalButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-  personalButton:SetSize(90, 24)
-  personalButton:SetPoint("LEFT", input, "RIGHT", 8, 0)
-  personalButton:SetText("Personal")
-  panel.personalButton = personalButton
-
-  local warbandButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-  warbandButton:SetSize(90, 24)
-  warbandButton:SetPoint("LEFT", personalButton, "RIGHT", 6, 0)
-  warbandButton:SetText("Warband")
-  panel.warbandButton = warbandButton
-
-  local hint = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-  hint:SetPoint("TOPLEFT", input, "BOTTOMLEFT", 0, -5)
-  hint:SetText("Enter an item ID or link, then choose its destination. You can also drag an item onto either button.")
-
-  local feedback = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-  feedback:SetPoint("TOPLEFT", hint, "BOTTOMLEFT", 0, -4)
-  feedback:SetJustifyH("LEFT")
-  feedback:SetText(" ")
-  panel.feedback = feedback
-
-  local function submitItem(destination)
-    if addItem(input:GetText(), destination) then
-      input:SetText("")
-      input:ClearFocus()
-      feedback:SetText(destination == "warband" and "|cff80c0ffAssigned to warband bank.|r" or "|cff80ff80Assigned to personal bank.|r")
-    else
-      feedback:SetText("|cffff6060Enter a valid item ID or item link.|r")
+  local personalSetting = Settings.RegisterProxySetting(
+    category,
+    "WHATEVROCD_WARBANK_PERSONAL_ENABLED",
+    Settings.VarType.Boolean,
+    "Auto-deposit Personal Bank Items",
+    Settings.Default.True,
+    function()
+      return ensureDB().enabled == true
+    end,
+    function(value)
+      ensureDB().enabled = value == true
     end
+  )
+  Settings.CreateCheckbox(category, personalSetting, "Automatically deposits configured personal-bank items when the bank opens.")
+
+  local warbandSetting = Settings.RegisterProxySetting(
+    category,
+    "WHATEVROCD_WARBANK_WARBAND_ENABLED",
+    Settings.VarType.Boolean,
+    "Auto-deposit Warband Bank Items",
+    Settings.Default.True,
+    function()
+      return ensureDB().warbandEnabled == true
+    end,
+    function(value)
+      ensureDB().warbandEnabled = value == true
+    end
+  )
+  Settings.CreateCheckbox(category, warbandSetting, "Automatically deposits configured warband-bank items when the bank opens.")
+
+  addHeader(category, "Item Assignments")
+
+  local managerInitializer = Settings.CreateElementInitializer("WhatevrOCDWarbankInputSettingsTemplate", {})
+  function managerInitializer:GetExtent()
+    return 54
   end
-
-  local function receiveDraggedItem(destination)
-    local cursorType, itemID, itemLink = GetCursorInfo()
-    if cursorType == "item" and addItem(itemLink or itemID, destination) then
-      ClearCursor()
-      input:SetText("")
-      feedback:SetText(destination == "warband" and "|cff80c0ffAssigned to warband bank.|r" or "|cff80ff80Assigned to personal bank.|r")
+  function managerInitializer:InitFrame(frame)
+    if frame.__whatevrOCDManagerInitialized then
+      return
     end
+    frame.__whatevrOCDManagerInitialized = true
+
+    local manageButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    manageButton:SetSize(180, 24)
+    manageButton:SetPoint("TOPLEFT", 16, -4)
+    manageButton:SetText("Manage Bank Items")
+    manageButton:SetScript("OnClick", showWarbankManager)
+
+    local hint = frame:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    hint:SetPoint("LEFT", manageButton, "RIGHT", 12, 0)
+    hint:SetText("You can also open the item manager with /what warbank.")
   end
+  SettingsPanel:GetLayout(category):AddInitializer(managerInitializer)
 
-  input:SetScript("OnEnterPressed", function()
-    submitItem("personal")
-  end)
-  input:SetScript("OnReceiveDrag", function()
-    local cursorType, itemID, itemLink = GetCursorInfo()
-    if cursorType == "item" then
-      input:SetText(itemLink or tostring(itemID))
-      ClearCursor()
-      feedback:SetText("Choose Personal or Warband.")
-    end
-  end)
-  personalButton:SetScript("OnClick", function()
-    submitItem("personal")
-  end)
-  personalButton:SetScript("OnReceiveDrag", function()
-    receiveDraggedItem("personal")
-  end)
-  warbandButton:SetScript("OnClick", function()
-    submitItem("warband")
-  end)
-  warbandButton:SetScript("OnReceiveDrag", function()
-    receiveDraggedItem("warband")
-  end)
-
-  local listTitle = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-  listTitle:SetPoint("TOPLEFT", feedback, "BOTTOMLEFT", 0, -14)
-  listTitle:SetText("Items to deposit")
-
-  local scroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
-  scroll:SetPoint("TOPLEFT", listTitle, "BOTTOMLEFT", 0, -8)
-  scroll:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -48, 18)
-
-  local list = CreateFrame("Frame", nil, scroll)
-  list:SetSize(1, 1)
-  scroll:SetScrollChild(list)
-  scroll:SetScript("OnSizeChanged", function(_, width)
-    list:SetWidth(math.max(1, width))
-  end)
-
-  panel.itemScroll = scroll
-  panel.itemList = list
-  panel.rows = {}
-
-  local emptyText = list:CreateFontString(nil, "ARTWORK", "GameFontDisable")
-  emptyText:SetPoint("TOPLEFT", 4, -4)
-  emptyText:SetText("No items have been added.")
-  panel.emptyText = emptyText
-
-  local function acquireRow(index)
-    local row = panel.rows[index]
-    if row then
-      return row
-    end
-
-    row = CreateFrame("Frame", nil, list)
-    row:SetHeight(36)
-    row:SetPoint("LEFT")
-    row:SetPoint("RIGHT")
-
-    row.icon = row:CreateTexture(nil, "ARTWORK")
-    row.icon:SetSize(30, 30)
-    row.icon:SetPoint("LEFT", 2, 0)
-
-    row.name = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    row.name:SetPoint("LEFT", row.icon, "RIGHT", 9, 0)
-    row.name:SetJustifyH("LEFT")
-
-    row.remove = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    row.remove:SetSize(70, 22)
-    row.remove:SetPoint("RIGHT", -2, 0)
-    row.remove:SetText("Remove")
-    row.name:SetPoint("RIGHT", row.remove, "LEFT", -8, 0)
-
-    panel.rows[index] = row
-    return row
-  end
-
-  function panel:RefreshItems()
-    local db = ensureDB()
-    enabled:SetChecked(db.enabled)
-    warbandEnabled:SetChecked(db.warbandEnabled)
-
-    local entries = {}
-    for itemID, selected in pairs(db.items) do
-      if selected == true then
-        entries[#entries + 1] = { itemID = itemID, destination = "personal" }
-      end
-    end
-    for itemID, selected in pairs(db.warbandItems) do
-      if selected == true then
-        entries[#entries + 1] = { itemID = itemID, destination = "warband" }
-      end
-    end
-    table.sort(entries, function(left, right)
-      if left.destination ~= right.destination then
-        return left.destination == "personal"
-      end
-      return left.itemID < right.itemID
-    end)
-
-    for index, row in ipairs(self.rows) do
-      row:Hide()
-    end
-
-    emptyText:SetShown(#entries == 0)
-    list:SetHeight(math.max(1, #entries * 38))
-    for index, entry in ipairs(entries) do
-      local itemID = entry.itemID
-      local destination = entry.destination
-      local row = acquireRow(index)
-      local name, icon = getItemDisplay(itemID)
-      local destinationText = destination == "warband"
-        and "|cff80c0ffWarband bank|r"
-        or "|cff80ff80Personal bank|r"
-      row:SetPoint("TOP", 0, -((index - 1) * 38))
-      row.icon:SetTexture(icon)
-      row.name:SetText(name .. "  |cff888888(" .. itemID .. ")|r  -  " .. destinationText)
-      row.remove:SetScript("OnClick", function()
-        local currentDB = ensureDB()
-        if destination == "warband" then
-          currentDB.warbandItems[itemID] = nil
-        else
-          currentDB.items[itemID] = nil
-        end
-        panel:RefreshItems()
-      end)
-      row:Show()
-    end
-  end
-
-  panel:SetScript("OnShow", function(self)
-    self:RefreshItems()
-  end)
+  -- Item assignments are managed in the dedicated /what warbank window.
 
   local itemDataFrame = CreateFrame("Frame")
   itemDataFrame:RegisterEvent("ITEM_DATA_LOAD_RESULT")
   itemDataFrame:SetScript("OnEvent", function()
-    if panel:IsShown() then
-      panel:RefreshItems()
+    if warbankManager and warbankManager:IsShown() then
+      warbankManager:Refresh()
     end
   end)
 
-  local category = Settings.RegisterCanvasLayoutSubcategory(rootCategory, panel, "Auto Bank Deposit")
   Settings.RegisterAddOnCategory(category)
 end
 
@@ -411,7 +467,7 @@ local function depositConfiguredItems(itemSet, bankType, bankLabel, onComplete)
   end
 
   if C_Bank and C_Bank.FetchBankLockedReason and C_Bank.FetchBankLockedReason(bankType) then
-    UIErrorsFrame:AddMessage("Auto Bank Deposit skipped: " .. bankLabel .. " is unavailable.", 1, 0.1, 0.1, 1)
+    UIErrorsFrame:AddMessage("Warbank Manager skipped: " .. bankLabel .. " is unavailable.", 1, 0.1, 0.1, 1)
     finish()
     return
   end
@@ -490,7 +546,7 @@ local function depositConfiguredItems(itemSet, bankType, bankLabel, onComplete)
             return
           end
         else
-          UIErrorsFrame:AddMessage("Auto Bank Deposit stopped: " .. bankLabel .. " is full.", 1, 0.1, 0.1, 1)
+          UIErrorsFrame:AddMessage("Warbank Manager stopped: " .. bankLabel .. " is full.", 1, 0.1, 0.1, 1)
           finish()
           return
         end
@@ -552,7 +608,7 @@ end
 
 local module = {
   id = "autoBankDeposit",
-  name = "Auto Bank Deposit",
+  name = "Warbank Manager",
   description = "Moves selected items from your bags into your personal or warband bank when it opens.",
   defaultEnabled = true,
 }
@@ -561,6 +617,9 @@ function module:OnEnable()
   ensureDB()
   createSettingsPanel()
   enableAutoDeposit()
+  if core and type(core.RegisterSlashSubcommand) == "function" then
+    core:RegisterSlashSubcommand("warbank", showWarbankManager)
+  end
 end
 
 if core and type(core.RegisterModule) == "function" then

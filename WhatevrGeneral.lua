@@ -6,6 +6,7 @@ local defaults = {
     totalSoldAuctionAmount = true,
     useFriendNotesAsNames = false,
     hideDmgMeterWhenNotInInstance = false,
+    worldQuestsInQuestLog = true,
   },
   rightClickModifier = {
     rcmri = false,
@@ -14,7 +15,14 @@ local defaults = {
     rcmdo = true,
     rcmtf = 0.2,
   },
-  auctionHouseFilterDefaults = {},
+  autoQuestTurnIn = {
+    enabled = false,
+    point = "CENTER",
+    relativePoint = "CENTER",
+    x = 0,
+    y = -180,
+  },
+  auctionHouseCurrentExpansionOnly = false,
 }
 
 local function copyDefaults(dst, src)
@@ -32,6 +40,16 @@ end
 
 local function ensureDB()
   WhatevrOCDDB = WhatevrOCDDB or {}
+
+  local legacyAuctionFilters = WhatevrOCDDB.auctionHouseFilterDefaults
+  local currentExpansionFilter = Enum and Enum.AuctionHouseFilter and Enum.AuctionHouseFilter.CurrentExpansionOnly
+  if WhatevrOCDDB.auctionHouseCurrentExpansionOnly == nil
+    and type(legacyAuctionFilters) == "table"
+    and currentExpansionFilter ~= nil then
+    WhatevrOCDDB.auctionHouseCurrentExpansionOnly = legacyAuctionFilters[currentExpansionFilter] == true
+  end
+  WhatevrOCDDB.auctionHouseFilterDefaults = nil
+
   copyDefaults(WhatevrOCDDB, defaults)
 end
 
@@ -43,130 +61,24 @@ local featureLabels = {
   rightClickModifier = "Right Click Modifier",
   totalSoldAuctionAmount = "Total Sold Auction Amount",
   useFriendNotesAsNames = "Use Friend Notes as Names",
-  hideDmgMeterWhenNotInInstance = "Hide Dmg Meter when not in instance",
+  worldQuestsInQuestLog = "World Quests listed in Quest Log.",
 }
 
 local featureOrder = {
   "rightClickModifier",
   "totalSoldAuctionAmount",
   "useFriendNotesAsNames",
-  "hideDmgMeterWhenNotInInstance",
+  "worldQuestsInQuestLog",
 }
 
-local function getQualityLabel(itemQuality)
-  local text = _G["ITEM_QUALITY" .. itemQuality .. "_DESC"] or ("Quality " .. tostring(itemQuality))
-  if C_Item and C_Item.GetItemQualityColor then
-    local _, _, _, hex = C_Item.GetItemQualityColor(itemQuality)
-    if hex then
-      return "|c" .. hex .. text .. "|r"
-    end
-  end
-  return text
-end
-
-local function getAuctionFilterEntries()
-  local enum = Enum and Enum.AuctionHouseFilter
-  local quality = Enum and Enum.ItemQuality
-  if not enum then
-    return {}
-  end
-
-  local entries = {}
-  local function add(id, label, defaultValue)
-    if id ~= nil then
-      entries[#entries + 1] = { id = id, label = label, defaultValue = defaultValue }
-    end
-  end
-
-  add(enum.UncollectedOnly, AUCTION_HOUSE_FILTER_UNCOLLECTED_ONLY or "Uncollected only", false)
-  add(enum.UsableOnly, AUCTION_HOUSE_FILTER_USABLE_ONLY or "Usable only", false)
-  add(enum.CurrentExpansionOnly, AUCTION_HOUSE_FILTER_CURRENTEXPANSION_ONLY or "Current expansion only", false)
-  add(enum.UpgradesOnly, AUCTION_HOUSE_FILTER_UPGRADES_ONLY or "Upgrades only", false)
-  add(enum.PoorQuality, getQualityLabel((quality and quality.Poor) or 0), true)
-  add(enum.CommonQuality, getQualityLabel((quality and quality.Common) or 1), true)
-  add(enum.UncommonQuality, getQualityLabel((quality and quality.Uncommon) or 2), true)
-  add(enum.RareQuality, getQualityLabel((quality and quality.Rare) or 3), true)
-  add(enum.EpicQuality, getQualityLabel((quality and quality.Epic) or 4), true)
-  add(enum.LegendaryQuality, getQualityLabel((quality and quality.Legendary) or 5), true)
-  add(enum.ArtifactQuality, getQualityLabel((quality and quality.Artifact) or 6), true)
-  add(enum.LegendaryCraftedItemOnly, AUCTION_HOUSE_FILTER_RUNECARVING or "Legendary crafted only", false)
-
-  return entries
-end
-
-local function getAuctionFilterGroups()
-  local enum = Enum and Enum.AuctionHouseFilter
-  if not enum then
-    return {}
-  end
-
-  return {
-    {
-      category = nil,
-      items = {
-        enum.UncollectedOnly,
-        enum.UsableOnly,
-        enum.CurrentExpansionOnly,
-      },
-    },
-    {
-      category = AUCTION_HOUSE_FILTER_CATEGORY_EQUIPMENT or "Equipment",
-      items = {
-        enum.UpgradesOnly,
-      },
-    },
-    {
-      category = AUCTION_HOUSE_FILTER_CATEGORY_RARITY or "Rarity",
-      items = {
-        enum.PoorQuality,
-        enum.CommonQuality,
-        enum.UncommonQuality,
-        enum.RareQuality,
-        enum.EpicQuality,
-        enum.LegendaryQuality,
-        enum.ArtifactQuality,
-        enum.LegendaryCraftedItemOnly,
-      },
-    },
-  }
-end
-
-local function ensureAuctionFilterDefaults()
-  local entries = getAuctionFilterEntries()
-  WhatevrOCDDB.auctionHouseFilterDefaults = type(WhatevrOCDDB.auctionHouseFilterDefaults) == "table" and WhatevrOCDDB.auctionHouseFilterDefaults or {}
-
-  local db = WhatevrOCDDB.auctionHouseFilterDefaults
-  local valid = {}
-  for _, entry in ipairs(entries) do
-    valid[entry.id] = true
-    if type(db[entry.id]) ~= "boolean" then
-      db[entry.id] = entry.defaultValue
-    end
-  end
-
-  for index, value in pairs(db) do
-    if type(index) ~= "number" or type(value) ~= "boolean" or not valid[index] then
-      db[index] = nil
-    end
-  end
-end
-
 local function applyAuctionFilters()
-  ensureAuctionFilterDefaults()
-  local source = WhatevrOCDDB.auctionHouseFilterDefaults
-
-  if type(AUCTION_HOUSE_DEFAULT_FILTERS) ~= "table" then
-    AUCTION_HOUSE_DEFAULT_FILTERS = {}
-  end
-
-  if AUCTION_HOUSE_DEFAULT_FILTERS == source then
+  local currentExpansionFilter = Enum and Enum.AuctionHouseFilter and Enum.AuctionHouseFilter.CurrentExpansionOnly
+  if currentExpansionFilter == nil then
     return
   end
 
-  wipe(AUCTION_HOUSE_DEFAULT_FILTERS)
-  for index, value in pairs(source) do
-    AUCTION_HOUSE_DEFAULT_FILTERS[index] = value
-  end
+  AUCTION_HOUSE_DEFAULT_FILTERS = type(AUCTION_HOUSE_DEFAULT_FILTERS) == "table" and AUCTION_HOUSE_DEFAULT_FILTERS or {}
+  AUCTION_HOUSE_DEFAULT_FILTERS[currentExpansionFilter] = WhatevrOCDDB.auctionHouseCurrentExpansionOnly == true
 end
 
 local function addHeader(category, text)
@@ -193,6 +105,13 @@ local function createSettingsPanel()
   local category = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "General")
   addHeader(category, "Features")
 
+  local featureTooltips = {
+    rightClickModifier = "Adjusts right-click mouselook behavior. Requires Reload to Apply.",
+    totalSoldAuctionAmount = "Adds Total Auction Values to Bottom of Auctions Sold Page. Requires Reload to Apply.",
+    useFriendNotesAsNames = "Renames Friends as Their Note Entry. Requires Reload to Apply.",
+    worldQuestsInQuestLog = "Adds active world quests to the Quest Log. Requires Reload to Apply.",
+  }
+
   for _, featureKey in ipairs(featureOrder) do
     local settingID = "WHATEVROCD_FEATURE_" .. featureKey:upper()
     local defaultValue = defaults.features[featureKey] == true and Settings.Default.True or Settings.Default.False
@@ -212,47 +131,62 @@ local function createSettingsPanel()
         end
       end
     )
-    Settings.CreateCheckbox(category, setting, "Requires reload to fully apply.")
+    Settings.CreateCheckbox(category, setting, featureTooltips[featureKey])
   end
 
-  Settings.RegisterAddOnCategory(category)
-
-  local auctionEntries = getAuctionFilterEntries()
-  local auctionLabelsByID = {}
-  local auctionDefaultsByID = {}
-  for _, entry in ipairs(auctionEntries) do
-    auctionLabelsByID[entry.id] = entry.label
-    auctionDefaultsByID[entry.id] = entry.defaultValue
-  end
-
-  if #auctionEntries > 0 then
-    ensureAuctionFilterDefaults()
-
-    local ahCategory = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "Auction House Default Filters")
-    addHeader(ahCategory, "Auction House Default Filters")
-
-    for _, group in ipairs(getAuctionFilterGroups()) do
-      if group.category then
-        addHeader(ahCategory, group.category)
-      end
-      for _, id in ipairs(group.items) do
-        if auctionLabelsByID[id] ~= nil and auctionDefaultsByID[id] ~= nil then
-          local setting = Settings.RegisterAddOnSetting(
-            ahCategory,
-            "filters" .. tostring(id),
-            id,
-            WhatevrOCDDB.auctionHouseFilterDefaults,
-            "boolean",
-            auctionLabelsByID[id],
-            auctionDefaultsByID[id]
-          )
-          Settings.CreateCheckbox(ahCategory, setting, "Default state when opening Auction House.")
-        end
+  local autoQuestSetting = Settings.RegisterProxySetting(
+    category,
+    "WHATEVROCD_AUTO_QUEST",
+    Settings.VarType.Boolean,
+    "Auto Quest",
+    Settings.Default.False,
+    function()
+      return WhatevrOCDDB.autoQuestTurnIn.enabled == true
+    end,
+    function(value)
+      WhatevrOCDDB.autoQuestTurnIn.enabled = value == true
+      local autoQuestFrame = _G.WhatevrOCD_AutoQuestTurnInFrame
+      if autoQuestFrame and autoQuestFrame.CheckButton then
+        autoQuestFrame.CheckButton:SetChecked(value == true)
       end
     end
+  )
+  Settings.CreateCheckbox(category, autoQuestSetting, "Automatically accepts quests and turns in quests without multiple reward choices.")
 
-    Settings.RegisterAddOnCategory(ahCategory)
+  local tooltipIDModule = core and core.modules and core.modules.tooltipid
+  if tooltipIDModule then
+    local tooltipIDSetting = Settings.RegisterProxySetting(
+      category,
+      "WHATEVROCD_MODULE_TOOLTIPID",
+      Settings.VarType.Boolean,
+      tooltipIDModule.name or "Tooltip ID",
+      tooltipIDModule.defaultEnabled and Settings.Default.True or Settings.Default.False,
+      function()
+        return core:IsModuleEnabled("tooltipid")
+      end,
+      function(value)
+        WhatevrOCDDB.core.modulesEnabled.tooltipid = value == true
+        if StaticPopup_Show then
+          StaticPopup_Show("CONFIG_RL")
+        end
+      end
+    )
+    Settings.CreateCheckbox(category, tooltipIDSetting, "Adds IDs to Tooltips. Requires Reload.")
   end
+
+  addHeader(category, "Auction House")
+  local auctionSetting = Settings.RegisterAddOnSetting(
+    category,
+    "WHATEVROCD_AUCTION_HOUSE_CURRENT_EXPANSION_ONLY",
+    "auctionHouseCurrentExpansionOnly",
+    WhatevrOCDDB,
+    "boolean",
+    "Default to Current Expansion",
+    defaults.auctionHouseCurrentExpansionOnly
+  )
+  Settings.CreateCheckbox(category, auctionSetting, "Sets Current Expansion Only as the default filter when opening the Auction House.")
+
+  Settings.RegisterAddOnCategory(category)
 end
 
 local function initRightClickModifier()
@@ -306,8 +240,6 @@ local function initRightClickModifier()
 end
 
 local function initAuctionHouseFilterDefaults()
-  ensureAuctionFilterDefaults()
-
   local frame = CreateFrame("Frame")
   local function hookAuctionHouseOnShow()
     if AuctionHouseFrame and not frame._whatevrOCDHookedOnShow then
@@ -322,8 +254,6 @@ local function initAuctionHouseFilterDefaults()
   frame:RegisterEvent("ADDON_LOADED")
   frame:SetScript("OnEvent", function(_, event, arg1)
     if event == "PLAYER_LOGIN" then
-      ensureAuctionFilterDefaults()
-
       if C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("Blizzard_AuctionHouseUI") then
         hookAuctionHouseOnShow()
         applyAuctionFilters()
@@ -716,16 +646,38 @@ local function initMasqueSkins()
   }, true)
 end
 
+local function getDamageMeter()
+  return _G.DamageMeter
+end
+
+local function registerDamageMeterSlashCommand()
+  core:RegisterSlashSubcommand("dmgmeter", function()
+    local damageMeter = getDamageMeter()
+    if not damageMeter then
+      print("|cff80c0ffWhatevrOCD|r: DamageMeter not found.")
+      return
+    end
+
+    if damageMeter.IsShown and damageMeter:IsShown() then
+      if damageMeter.Hide then
+        damageMeter:Hide()
+      end
+      print("|cff80c0ffWhatevrOCD|r: Damage meter hidden.")
+    else
+      if damageMeter.Show then
+        damageMeter:Show()
+      end
+      print("|cff80c0ffWhatevrOCD|r: Damage meter shown.")
+    end
+  end)
+end
+
 local function initHideDmgMeterWhenNotInInstance()
   if not isFeatureEnabled("hideDmgMeterWhenNotInInstance") then
     return
   end
 
   local frame = CreateFrame("Frame")
-
-  local function getDamageMeter()
-    return _G.DamageMeter
-  end
 
   local function updateDamageMeterVisibility()
     local damageMeter = getDamageMeter()
@@ -745,34 +697,172 @@ local function initHideDmgMeterWhenNotInInstance()
     end
   end
 
-  SLASH_WHATEVROCDDMGMETER1 = "/dmgmeter"
-  SLASH_WHATEVROCDDMGMETER2 = "/dmgtoggle"
-  SlashCmdList.WHATEVROCDDMGMETER = function()
-    local damageMeter = getDamageMeter()
-    if not damageMeter then
-      print("|cff80c0ffWhatevrOCD|r: DamageMeter not found.")
-      return
-    end
-
-    if damageMeter.IsShown and damageMeter:IsShown() then
-      if damageMeter.Hide then
-        damageMeter:Hide()
-      end
-      print("|cff80c0ffWhatevrOCD|r: Damage meter hidden.")
-    else
-      if damageMeter.Show then
-        damageMeter:Show()
-      end
-      print("|cff80c0ffWhatevrOCD|r: Damage meter shown.")
-    end
-  end
-
   frame:RegisterEvent("PLAYER_ENTERING_WORLD")
   frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
   frame:RegisterEvent("SCENARIO_UPDATE")
   frame:RegisterEvent("CHALLENGE_MODE_START")
   frame:SetScript("OnEvent", function()
     updateDamageMeterVisibility()
+  end)
+end
+
+local function ensureAutoQuestDB()
+  WhatevrOCDDB.autoQuestTurnIn = WhatevrOCDDB.autoQuestTurnIn or {}
+
+  local db = WhatevrOCDDB.autoQuestTurnIn
+  for key, value in pairs(defaults.autoQuestTurnIn) do
+    if db[key] == nil then
+      db[key] = value
+    end
+  end
+
+  return db
+end
+
+local function isAutoQuestEnabled()
+  return WhatevrOCDDB.autoQuestTurnIn.enabled == true
+end
+
+local function createAutoQuestToggle()
+  local db = ensureAutoQuestDB()
+  local frame = CreateFrame("Frame", "WhatevrOCD_AutoQuestTurnInFrame", UIParent)
+  frame:SetSize(108, 30)
+  frame:SetPoint(db.point, UIParent, db.relativePoint, db.x, db.y)
+  frame:SetClampedToScreen(true)
+  frame:SetMovable(true)
+  frame:SetFrameStrata("MEDIUM")
+
+  local fadeWidth = 12
+  local backgroundAlpha = 0.6
+
+  local backgroundLeft = frame:CreateTexture(nil, "BACKGROUND")
+  backgroundLeft:SetTexture("Interface/Buttons/WHITE8X8")
+  backgroundLeft:SetPoint("TOPLEFT", frame, "TOPLEFT", -10, 0)
+  backgroundLeft:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", -10, 0)
+  backgroundLeft:SetWidth(fadeWidth)
+  backgroundLeft:SetGradient("HORIZONTAL", CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, backgroundAlpha))
+
+  local backgroundRight = frame:CreateTexture(nil, "BACKGROUND")
+  backgroundRight:SetTexture("Interface/Buttons/WHITE8X8")
+  backgroundRight:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 10, 0)
+  backgroundRight:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 10, 0)
+  backgroundRight:SetWidth(fadeWidth)
+  backgroundRight:SetGradient("HORIZONTAL", CreateColor(0, 0, 0, backgroundAlpha), CreateColor(0, 0, 0, 0))
+
+  local backgroundCenter = frame:CreateTexture(nil, "BACKGROUND")
+  backgroundCenter:SetColorTexture(0, 0, 0, backgroundAlpha)
+  backgroundCenter:SetPoint("TOPLEFT", backgroundLeft, "TOPRIGHT")
+  backgroundCenter:SetPoint("BOTTOMRIGHT", backgroundRight, "BOTTOMLEFT")
+
+  local check = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
+  frame.CheckButton = check
+  check:SetSize(26, 26)
+  check:SetPoint("LEFT", 5, 0)
+  check:SetChecked(db.enabled)
+  check.Text:SetFontObject(GameFontNormal)
+  check.Text:SetText("Auto Quest")
+  check.Text:ClearAllPoints()
+  check.Text:SetPoint("BOTTOMLEFT", check, "BOTTOMRIGHT", 0, 6)
+  check.Text:SetTextColor(1, 0.82, 0)
+  frame:SetWidth(5 + check:GetWidth() + check.Text:GetStringWidth() + 6)
+  check:SetHitRectInsets(0, -check.Text:GetStringWidth() - 6, 0, 0)
+  check:SetScript("OnClick", function(self)
+    db.enabled = self:GetChecked() == true
+  end)
+
+  local editMode = false
+  local function setEditMode(active)
+    editMode = active == true
+    frame:EnableMouse(editMode)
+    if editMode then
+      frame:RegisterForDrag("LeftButton")
+    else
+      frame:RegisterForDrag()
+    end
+    check:EnableMouse(not editMode)
+  end
+
+  frame:SetScript("OnDragStart", function(self)
+    if editMode then
+      self:StartMoving()
+    end
+  end)
+  frame:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    local point, _, relativePoint, x, y = self:GetPoint(1)
+    db.point = point
+    db.relativePoint = relativePoint
+    db.x = x
+    db.y = y
+  end)
+
+  local editModeHooked = false
+  local function hookEditMode()
+    if editModeHooked or not EditModeManagerFrame then
+      return
+    end
+
+    editModeHooked = true
+    EditModeManagerFrame:HookScript("OnShow", function()
+      setEditMode(true)
+    end)
+    EditModeManagerFrame:HookScript("OnHide", function()
+      setEditMode(false)
+    end)
+    setEditMode(EditModeManagerFrame:IsShown())
+  end
+
+  hookEditMode()
+
+  local editModeLoader = CreateFrame("Frame")
+  editModeLoader:RegisterEvent("ADDON_LOADED")
+  editModeLoader:SetScript("OnEvent", function(self, _, loadedAddon)
+    if loadedAddon == "Blizzard_EditMode" then
+      hookEditMode()
+      self:UnregisterEvent("ADDON_LOADED")
+    end
+  end)
+end
+
+local function initAutoQuest()
+  ensureAutoQuestDB()
+  createAutoQuestToggle()
+
+  local eventFrame = CreateFrame("Frame")
+  eventFrame:RegisterEvent("GOSSIP_SHOW")
+  eventFrame:RegisterEvent("QUEST_DETAIL")
+  eventFrame:RegisterEvent("QUEST_PROGRESS")
+  eventFrame:RegisterEvent("QUEST_COMPLETE")
+  eventFrame:SetScript("OnEvent", function(_, event)
+    if not isAutoQuestEnabled() then
+      return
+    end
+
+    if event == "GOSSIP_SHOW" then
+      if not C_GossipInfo then
+        return
+      end
+
+      for _, questInfo in ipairs(C_GossipInfo.GetActiveQuests() or {}) do
+        if questInfo.isComplete then
+          C_GossipInfo.SelectActiveQuest(questInfo.questID)
+          return
+        end
+      end
+
+      local availableQuests = C_GossipInfo.GetAvailableQuests() or {}
+      if availableQuests[1] then
+        C_GossipInfo.SelectAvailableQuest(availableQuests[1].questID)
+      end
+    elseif event == "QUEST_DETAIL" then
+      AcceptQuest()
+    elseif event == "QUEST_PROGRESS" then
+      if IsQuestCompletable() then
+        CompleteQuest()
+      end
+    elseif GetNumQuestChoices() <= 1 then
+      GetQuestReward(1)
+    end
   end)
 end
 
@@ -791,7 +881,9 @@ function module:OnEnable()
   initTotalSoldAuctionAmount()
   initUseFriendNotesAsNames()
   initMasqueSkins()
+  registerDamageMeterSlashCommand()
   initHideDmgMeterWhenNotInInstance()
+  initAutoQuest()
 end
 
 if core and type(core.RegisterModule) == "function" then

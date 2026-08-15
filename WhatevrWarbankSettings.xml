@@ -1,0 +1,9 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+  <Frame name="WhatevrOCDWarbankInputSettingsTemplate" virtual="true">
+    <Size x="600" y="82"/>
+  </Frame>
+
+  <Frame name="WhatevrOCDWarbankListSettingsTemplate" virtual="true">
+    <Size x="600" y="260"/>
+  </Frame>
+</Ui>

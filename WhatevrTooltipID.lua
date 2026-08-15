@@ -239,6 +239,7 @@ local module = {
   name = "Tooltip ID",
   description = "Show item/spell/currency/quest IDs in tooltips.",
   defaultEnabled = false,
+  showInModules = false,
 }
 
 function module:OnEnable()

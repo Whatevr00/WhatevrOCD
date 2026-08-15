@@ -1,0 +1,18 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Frame name="WhatevrOCD_SettingsSummaryTemplate"
+      inherits="SettingsListElementTemplate"
+      virtual="true">
+    <Size x="600" y="90"/>
+    <Layers>
+      <Layer level="ARTWORK">
+        <FontString parentKey="Title" inherits="GameFontHighlightSmall" justifyH="LEFT" justifyV="TOP">
+          <Anchors>
+            <Anchor point="TOPLEFT" x="35" y="0"/>
+            <Anchor point="BOTTOMRIGHT" x="-20" y="0"/>
+          </Anchors>
+        </FontString>
+      </Layer>
+    </Layers>
+  </Frame>
+</Ui>

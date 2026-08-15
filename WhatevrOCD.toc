@@ -3,10 +3,23 @@
 ## Notes: Core addon with module pages.
 ## Author: Jeremy Batten
 ## Version: 1.0.0
-## SavedVariables: WhatevrOCDDB
+## SavedVariables: WhatevrOCDDB, WhatevrActionBarTweaksDB, WhatevrCurrencyDB
+## SavedVariablesPerCharacter: WhatevrOCDCharDB, WhatevrCurrencyCharDB
+## OptionalDeps: Baganator, Masque
 
 WhatevrOCD.lua
+WhatevrOCDSettings.xml
 WhatevrGeneral.lua
+WhatevrWorldQuests.lua
+WhatevrCharSheet.lua
+WhatevrCurrency.lua
+WhatevrDamageMeter.lua
 WhatevrTooltipID.lua
-WhatevrAutoQuestTurnIn.lua
 WhatevrAutoBankDeposit.lua
+WhatevrWarbankSettings.xml
+WhatevrAutoJunkLoot.lua
+WhatevrAutoJunkLootSettings.xml
+WhatevrAutoPotion.lua
+WhatevrPetReminder.lua
+WhatevrActionBarTweaks.lua
+WhatevrActionBarTweaks_options.lua
