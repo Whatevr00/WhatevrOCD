@@ -150,34 +150,6 @@ function core:AddSettingsSummary(category, text)
   SettingsPanel:GetLayout(category):AddInitializer(initializer)
 end
 
-function core:CreateCanvasSettingsHeader(panel, titleText, descriptionText)
-  if not panel then
-    return nil
-  end
-
-  local header = CreateFrame("Frame", nil, panel)
-  header:SetPoint("TOPLEFT")
-  header:SetPoint("TOPRIGHT")
-  header:SetHeight(50)
-
-  local title = header:CreateFontString(nil, "ARTWORK", "GameFontHighlightHuge")
-  title:SetPoint("TOPLEFT", 7, -22)
-  title:SetJustifyH("LEFT")
-  title:SetText(titleText)
-
-  local divider = header:CreateTexture(nil, "ARTWORK")
-  divider:SetPoint("TOP", 0, -50)
-  divider:SetAtlas("Options_HorizontalDivider", true)
-
-  local description = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-  description:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 16, -12)
-  description:SetPoint("RIGHT", panel, "RIGHT", -24, 0)
-  description:SetJustifyH("LEFT")
-  description:SetText(descriptionText)
-
-  return description
-end
-
 local function createCoreSettingsPage()
   if not Settings
     or not Settings.RegisterVerticalLayoutCategory

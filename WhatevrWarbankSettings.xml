@@ -1,9 +1,32 @@
-<Ui xmlns="http://www.blizzard.com/wow/ui/">
-  <Frame name="WhatevrOCDWarbankInputSettingsTemplate" virtual="true">
-    <Size x="600" y="82"/>
-  </Frame>
-
-  <Frame name="WhatevrOCDWarbankListSettingsTemplate" virtual="true">
-    <Size x="600" y="260"/>
+<Ui xmlns="http://www.blizzard.com/wow/ui/"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Frame name="WhatevrOCD_WarbankSettingsButtonsTemplate"
+      mixin="WhatevrOCD_WarbankSettingsButtonsMixin"
+      virtual="true">
+    <Size x="600" y="38"/>
+    <Layers>
+      <Layer level="ARTWORK">
+        <FontString parentKey="Hint" inherits="GameFontDisableSmall" justifyH="LEFT">
+          <Anchors>
+            <Anchor point="LEFT" relativePoint="CENTER" x="12" y="0"/>
+            <Anchor point="RIGHT" x="-16" y="0"/>
+          </Anchors>
+        </FontString>
+      </Layer>
+    </Layers>
+    <Frames>
+      <Button parentKey="LeftButton" inherits="SharedButtonTemplate">
+        <Size x="276" y="30"/>
+        <Anchors>
+          <Anchor point="LEFT" x="16" y="0"/>
+        </Anchors>
+      </Button>
+      <Button parentKey="RightButton" inherits="SharedButtonTemplate">
+        <Size x="276" y="30"/>
+        <Anchors>
+          <Anchor point="RIGHT" x="-16" y="0"/>
+        </Anchors>
+      </Button>
+    </Frames>
   </Frame>
 </Ui>

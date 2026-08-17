@@ -13,16 +13,30 @@
 local addonName, core = ...
 local DB
 
+local reportedButtonErrors = {}
+
+local function SafelyCallButton(callback, button)
+    local succeeded, errorMessage = pcall(callback, button)
+    if succeeded then
+        return true
+    end
+
+    errorMessage = tostring(errorMessage)
+    if not reportedButtonErrors[errorMessage] then
+        reportedButtonErrors[errorMessage] = true
+        local errorHandler = geterrorhandler and geterrorhandler()
+        if type(errorHandler) == "function" then
+            pcall(errorHandler, errorMessage)
+        end
+    end
+    return false
+end
+
 local function EnsureDB()
     WhatevrOCDDB = WhatevrOCDDB or {}
 
     if type(WhatevrOCDDB.actionBarTweaks) ~= "table" then
         WhatevrOCDDB.actionBarTweaks = {}
-        if type(WhatevrActionBarTweaksDB) == "table" then
-            for key, value in pairs(WhatevrActionBarTweaksDB) do
-                WhatevrOCDDB.actionBarTweaks[key] = value
-            end
-        end
     end
 
     DB = WhatevrOCDDB.actionBarTweaks
@@ -36,7 +50,9 @@ local SHOW_BACKDROP     = false
 
 -- Custom font for macro/name text (place your .ttf in Fonts/)
 local CUSTOM_NAME_FONT  = "Interface\\AddOns\\WhatevrOCD\\Fonts\\MyFont.ttf"
+local FALLBACK_NAME_FONT = "Fonts\\FRIZQT__.TTF"
 local NAME_FLAGS        = "OUTLINE"
+local customNameFontUnavailable = false
 
 -- Macro/macro-name positions & sizes
 local NAME_FONT_SIZE_BAR1   = 12
@@ -77,12 +93,25 @@ end
 
 local function SafeSetNameFont(fs, file, size, flags)
     if not fs or not fs.SetFont then return end
+    if file == CUSTOM_NAME_FONT and customNameFontUnavailable then
+        file = FALLBACK_NAME_FONT
+    end
     if fs.__WAB_NameFontFile == file
         and fs.__WAB_NameFontSize == size
         and fs.__WAB_NameFontFlags == flags then
         return
     end
-    fs:SetFont(file, size, flags or "")
+
+    local succeeded = pcall(fs.SetFont, fs, file, size, flags or "")
+    if not succeeded and file == CUSTOM_NAME_FONT then
+        customNameFontUnavailable = true
+        file = FALLBACK_NAME_FONT
+        succeeded = pcall(fs.SetFont, fs, file, size, flags or "")
+    end
+    if not succeeded then
+        return
+    end
+
     fs.__WAB_NameFontFile  = file
     fs.__WAB_NameFontSize  = size
     fs.__WAB_NameFontFlags = flags
@@ -182,8 +211,12 @@ local function ApplyTextAndNameFont(btn)
     if hotkey and not hotkey.__WAB_SetTextHooked then
         hotkey.__WAB_SetTextHooked = true
         hooksecurefunc(hotkey, "SetText", function(fs, txt)
-            if txt == "[]" then
-                fs:SetText("")
+            if txt == "[]" or not SHOW_KEYBINDS then
+                if txt ~= "" then
+                    fs:SetText("")
+                end
+                fs:Hide()
+                fs.__WAB_Visible = false
             end
         end)
     end
@@ -266,7 +299,7 @@ local function IterateButtons(func)
     for _, p in ipairs(prefixes) do
         for i = 1, 24 do
             local b = _G[p..i]
-            if b then func(b) end
+            if b then SafelyCallButton(func, b) end
         end
     end
 end
@@ -346,6 +379,22 @@ local function updateCooldown(button)
     end
 end
 
+local function SafelyUpdateCooldown(button)
+    SafelyCallButton(updateCooldown, button)
+end
+
+local function SafelyApplyAll(button)
+    SafelyCallButton(ApplyAll, button)
+end
+
+local function HandleCooldownDone(button)
+    SafelyUpdateCooldown(button)
+    SafelyApplyAll(button)
+    C_Timer.After(0.05, function()
+        SafelyApplyAll(button)
+    end)
+end
+
 local function RefreshCooldownVisuals()
     for prefix, numButtons in next, {
         ActionButton = 12,
@@ -360,7 +409,7 @@ local function RefreshCooldownVisuals()
         for i = 1, numButtons do
             local b = _G[prefix .. i]
             if b and b.icon and b.action then
-                updateCooldown(b)
+                SafelyUpdateCooldown(b)
             end
         end
     end
@@ -403,29 +452,17 @@ local function HookCooldownUpdates()
             local button = _G[prefix .. index]
             if button and not button.__WAB_UpdateActionHooked then
                 button.__WAB_UpdateActionHooked = true
-                hooksecurefunc(button, "UpdateAction", updateCooldown)
+                hooksecurefunc(button, "UpdateAction", SafelyUpdateCooldown)
                 if button.cooldown then
-                    button.cooldown:HookScript("OnCooldownDone", GenerateClosure(updateCooldown, button))
+                    button.cooldown:HookScript("OnCooldownDone", function(cooldown)
+                        local owner = cooldown:GetParent()
+                        if owner then
+                            HandleCooldownDone(owner)
+                        end
+                    end)
                 end
             end
         end
-    end
-end
-
-------------------------------------------------------------
--- Hooks for text updates
-------------------------------------------------------------
-local function HookCooldownDone(btn)
-    local cd = btn and btn.cooldown
-    if cd and not cd.__WAB_Hooked then
-        cd.__WAB_Hooked = true
-        cd:HookScript("OnCooldownDone", function(self)
-            local b = self:GetParent()
-            if b then ApplyAll(b) end
-            C_Timer.After(0.05, function()
-                if b then ApplyAll(b) end
-            end)
-        end)
     end
 end
 
@@ -434,12 +471,11 @@ local function HookButton(btn)
     if btn.__WAB_ButtonHooked then return end
     btn.__WAB_ButtonHooked = true
     if type(btn.UpdateCooldown) == "function" then
-        hooksecurefunc(btn, "UpdateCooldown", ApplyAll)
+        hooksecurefunc(btn, "UpdateCooldown", SafelyApplyAll)
     end
     if type(btn.Update) == "function" then
-        hooksecurefunc(btn, "Update", ApplyAll)
+        hooksecurefunc(btn, "Update", SafelyApplyAll)
     end
-    HookCooldownDone(btn)
 end
 
 ------------------------------------------------------------
@@ -504,7 +540,7 @@ end
 
 local module = {
     id = "actionBarTweaks",
-    name = "Action Bar Tweaks",
+    name = "Action Bars",
     settingsName = "Action Bars",
     description = "Customizes action-bar cooldown visuals, macro text, keybinds, and icon backdrops.",
     defaultEnabled = true,

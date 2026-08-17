@@ -1,0 +1,69 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Frame name="WhatevrOCDStackTrackerItemSettingTemplate"
+      mixin="WhatevrOCDStackTrackerItemSettingMixin"
+      virtual="true">
+    <Size x="600" y="116"/>
+    <Layers>
+      <Layer level="ARTWORK">
+        <FontString parentKey="ItemName" inherits="GameFontHighlight" justifyH="LEFT">
+          <Anchors>
+            <Anchor point="TOPLEFT" x="84" y="-54"/>
+            <Anchor point="RIGHT" x="-20" y="0"/>
+          </Anchors>
+        </FontString>
+        <FontString parentKey="ItemStatus" inherits="GameFontDisableSmall" justifyH="LEFT">
+          <Anchors>
+            <Anchor point="TOPLEFT" x="84" y="-76"/>
+            <Anchor point="RIGHT" x="-20" y="0"/>
+          </Anchors>
+        </FontString>
+      </Layer>
+    </Layers>
+    <Frames>
+      <Button parentKey="ItemSlot" registerForClicks="LeftButtonUp">
+        <Size x="44" y="44"/>
+        <Anchors>
+          <Anchor point="TOPLEFT" x="28" y="-18"/>
+        </Anchors>
+        <Layers>
+          <Layer level="BACKGROUND">
+            <Texture parentKey="Background">
+              <Anchors>
+                <Anchor point="TOPLEFT"/>
+                <Anchor point="BOTTOMRIGHT"/>
+              </Anchors>
+            </Texture>
+          </Layer>
+          <Layer level="ARTWORK">
+            <Texture parentKey="Icon">
+              <Anchors>
+                <Anchor point="TOPLEFT" x="5" y="-5"/>
+                <Anchor point="BOTTOMRIGHT" x="-5" y="5"/>
+              </Anchors>
+              <TexCoords left="0.08" right="0.92" top="0.08" bottom="0.92"/>
+            </Texture>
+          </Layer>
+        </Layers>
+        <HighlightTexture file="Interface\Buttons\ButtonHilight-Square" alphaMode="ADD">
+          <Anchors>
+            <Anchor point="TOPLEFT"/>
+            <Anchor point="BOTTOMRIGHT"/>
+          </Anchors>
+        </HighlightTexture>
+      </Button>
+      <EditBox parentKey="ItemInput" inherits="InputBoxTemplate">
+        <Size x="320" y="30"/>
+        <Anchors>
+          <Anchor point="TOPLEFT" x="84" y="-16"/>
+        </Anchors>
+      </EditBox>
+      <Button parentKey="ClearButton" inherits="SharedButtonTemplate">
+        <Size x="82" y="24"/>
+        <Anchors>
+          <Anchor point="TOPLEFT" x="414" y="-19"/>
+        </Anchors>
+      </Button>
+    </Frames>
+  </Frame>
+</Ui>

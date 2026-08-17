@@ -2,6 +2,8 @@ local addonName, core = ...
 
 local defaults = {
   features = {
+    paragonReputation = true,
+    stackTracker = false,
     rightClickModifier = true,
     totalSoldAuctionAmount = true,
     useFriendNotesAsNames = false,
@@ -58,17 +60,12 @@ local function isFeatureEnabled(featureKey)
 end
 
 local featureLabels = {
+  paragonReputation = "Paragon Reputation",
+  stackTracker = "Stack Tracker",
   rightClickModifier = "Right Click Modifier",
   totalSoldAuctionAmount = "Total Sold Auction Amount",
   useFriendNotesAsNames = "Use Friend Notes as Names",
   worldQuestsInQuestLog = "World Quests listed in Quest Log.",
-}
-
-local featureOrder = {
-  "rightClickModifier",
-  "totalSoldAuctionAmount",
-  "useFriendNotesAsNames",
-  "worldQuestsInQuestLog",
 }
 
 local function applyAuctionFilters()
@@ -106,72 +103,101 @@ local function createSettingsPanel()
   addHeader(category, "Features")
 
   local featureTooltips = {
+    paragonReputation = "Enhances Paragon reputation bars. Requires Reload to Apply.",
+    stackTracker = "Tracks the bags-and-bank stack count of one item with a movable button. Requires Reload to Apply.",
     rightClickModifier = "Adjusts right-click mouselook behavior. Requires Reload to Apply.",
     totalSoldAuctionAmount = "Adds Total Auction Values to Bottom of Auctions Sold Page. Requires Reload to Apply.",
     useFriendNotesAsNames = "Renames Friends as Their Note Entry. Requires Reload to Apply.",
     worldQuestsInQuestLog = "Adds active world quests to the Quest Log. Requires Reload to Apply.",
   }
 
-  for _, featureKey in ipairs(featureOrder) do
-    local settingID = "WHATEVROCD_FEATURE_" .. featureKey:upper()
-    local defaultValue = defaults.features[featureKey] == true and Settings.Default.True or Settings.Default.False
-    local setting = Settings.RegisterProxySetting(
-      category,
-      settingID,
-      Settings.VarType.Boolean,
-      featureLabels[featureKey],
-      defaultValue,
-      function()
-        return WhatevrOCDDB.features[featureKey] == true
-      end,
-      function(value)
-        WhatevrOCDDB.features[featureKey] = (value == true)
-        if StaticPopup_Show then
-          StaticPopup_Show("CONFIG_RL")
-        end
-      end
-    )
-    Settings.CreateCheckbox(category, setting, featureTooltips[featureKey])
+  local generalOptions = {
+    { id = "autoQuest", label = "Auto Quest" },
+  }
+  for featureKey, label in pairs(featureLabels) do
+    generalOptions[#generalOptions + 1] = {
+      id = featureKey,
+      label = label,
+      featureKey = featureKey,
+    }
   end
-
-  local autoQuestSetting = Settings.RegisterProxySetting(
-    category,
-    "WHATEVROCD_AUTO_QUEST",
-    Settings.VarType.Boolean,
-    "Auto Quest",
-    Settings.Default.False,
-    function()
-      return WhatevrOCDDB.autoQuestTurnIn.enabled == true
-    end,
-    function(value)
-      WhatevrOCDDB.autoQuestTurnIn.enabled = value == true
-      local autoQuestFrame = _G.WhatevrOCD_AutoQuestTurnInFrame
-      if autoQuestFrame and autoQuestFrame.CheckButton then
-        autoQuestFrame.CheckButton:SetChecked(value == true)
-      end
-    end
-  )
-  Settings.CreateCheckbox(category, autoQuestSetting, "Automatically accepts quests and turns in quests without multiple reward choices.")
 
   local tooltipIDModule = core and core.modules and core.modules.tooltipid
   if tooltipIDModule then
-    local tooltipIDSetting = Settings.RegisterProxySetting(
-      category,
-      "WHATEVROCD_MODULE_TOOLTIPID",
-      Settings.VarType.Boolean,
-      tooltipIDModule.name or "Tooltip ID",
-      tooltipIDModule.defaultEnabled and Settings.Default.True or Settings.Default.False,
-      function()
-        return core:IsModuleEnabled("tooltipid")
-      end,
-      function(value)
-        WhatevrOCDDB.core.modulesEnabled.tooltipid = value == true
-        if StaticPopup_Show then
-          StaticPopup_Show("CONFIG_RL")
+    generalOptions[#generalOptions + 1] = {
+      id = "tooltipID",
+      label = tooltipIDModule.name or "Tooltip ID",
+    }
+  end
+
+  table.sort(generalOptions, function(left, right)
+    local leftLabel = left.label:lower()
+    local rightLabel = right.label:lower()
+    if leftLabel == rightLabel then
+      return left.id < right.id
+    end
+    return leftLabel < rightLabel
+  end)
+
+  for _, option in ipairs(generalOptions) do
+    if option.featureKey then
+      local featureKey = option.featureKey
+      local defaultValue = defaults.features[featureKey] == true and Settings.Default.True or Settings.Default.False
+      local setting = Settings.RegisterProxySetting(
+        category,
+        "WHATEVROCD_FEATURE_" .. featureKey:upper(),
+        Settings.VarType.Boolean,
+        option.label,
+        defaultValue,
+        function()
+          return WhatevrOCDDB.features[featureKey] == true
+        end,
+        function(value)
+          WhatevrOCDDB.features[featureKey] = value == true
+          if StaticPopup_Show then
+            StaticPopup_Show("CONFIG_RL")
+          end
         end
-      end
-    )
-    Settings.CreateCheckbox(category, tooltipIDSetting, "Adds IDs to Tooltips. Requires Reload.")
+      )
+      Settings.CreateCheckbox(category, setting, featureTooltips[featureKey])
+    elseif option.id == "autoQuest" then
+      local setting = Settings.RegisterProxySetting(
+        category,
+        "WHATEVROCD_AUTO_QUEST",
+        Settings.VarType.Boolean,
+        option.label,
+        Settings.Default.False,
+        function()
+          return WhatevrOCDDB.autoQuestTurnIn.enabled == true
+        end,
+        function(value)
+          WhatevrOCDDB.autoQuestTurnIn.enabled = value == true
+          local autoQuestFrame = _G.WhatevrOCD_AutoQuestTurnInFrame
+          if autoQuestFrame and autoQuestFrame.CheckButton then
+            autoQuestFrame.CheckButton:SetChecked(value == true)
+          end
+        end
+      )
+      Settings.CreateCheckbox(category, setting, "Automatically accepts quests and turns in quests without multiple reward choices.")
+    elseif option.id == "tooltipID" then
+      local setting = Settings.RegisterProxySetting(
+        category,
+        "WHATEVROCD_MODULE_TOOLTIPID",
+        Settings.VarType.Boolean,
+        option.label,
+        tooltipIDModule.defaultEnabled and Settings.Default.True or Settings.Default.False,
+        function()
+          return core:IsModuleEnabled("tooltipid")
+        end,
+        function(value)
+          WhatevrOCDDB.core.modulesEnabled.tooltipid = value == true
+          if StaticPopup_Show then
+            StaticPopup_Show("CONFIG_RL")
+          end
+        end
+      )
+      Settings.CreateCheckbox(category, setting, "Adds IDs to Tooltips. Requires Reload.")
+    end
   end
 
   addHeader(category, "Auction House")
@@ -185,6 +211,10 @@ local function createSettingsPanel()
     defaults.auctionHouseCurrentExpansionOnly
   )
   Settings.CreateCheckbox(category, auctionSetting, "Sets Current Expansion Only as the default filter when opening the Auction House.")
+
+  if isFeatureEnabled("stackTracker") and core and type(core.AddStackTrackerSettings) == "function" then
+    core:AddStackTrackerSettings(category)
+  end
 
   Settings.RegisterAddOnCategory(category)
 end
@@ -876,6 +906,12 @@ local module = {
 function module:OnEnable()
   ensureDB()
   createSettingsPanel()
+  if isFeatureEnabled("paragonReputation") and core and type(core.InitializeParagonReputation) == "function" then
+    core:InitializeParagonReputation()
+  end
+  if isFeatureEnabled("stackTracker") and core and type(core.InitializeStackTracker) == "function" then
+    core:InitializeStackTracker()
+  end
   initRightClickModifier()
   initAuctionHouseFilterDefaults()
   initTotalSoldAuctionAmount()

@@ -76,31 +76,7 @@ local function AddHeader(category, text)
     end
     if type(CreateSettingsListHeaderInitializer) == "function" then
         layout:AddInitializer(CreateSettingsListHeaderInitializer(text))
-        return
     end
-
-    local HeaderInit = CreateFromMixins(SettingsElementHierarchyMixin, SettingsSearchableElementMixin)
-
-    function HeaderInit:Init()
-        self.data = { name = text, tooltip = text }
-        self.text = text
-    end
-    function HeaderInit:GetExtent()
-        return 30
-    end
-    function HeaderInit:InitFrame(frame)
-        frame:SetSize(600, 30)
-        if not frame.__WAB_HeaderText then
-            frame.__WAB_HeaderText = frame:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-            frame.__WAB_HeaderText:SetPoint("LEFT", frame, "LEFT", 16, 0)
-        end
-        frame.__WAB_HeaderText:SetText(self.text)
-    end
-    function HeaderInit:Resetter(frame) end
-
-    local init = CreateFromMixins(HeaderInit)
-    init:Init()
-    layout:AddInitializer(init)
 end
 
 local function InitializeSettings()

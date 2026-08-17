@@ -17,7 +17,8 @@ local defaults = {
 
 local merchantSession = 0
 local pluginRegistered = false
-local settingsPanel
+local settingsRegistered = false
+local autoSellingEnabled = false
 local junkManager
 local exportDialog
 local accountDB
@@ -131,10 +132,7 @@ local function requestBaganatorRefresh()
   end
 end
 
-local function refreshSettingsPanel()
-  if settingsPanel and settingsPanel.Refresh then
-    settingsPanel:Refresh()
-  end
+local function refreshJunkManager()
   if junkManager and junkManager.Refresh then
     junkManager:Refresh()
   end
@@ -159,7 +157,7 @@ local function addItem(value, scope)
     C_Item.RequestLoadItemDataByID(itemID)
   end
   requestBaganatorRefresh()
-  refreshSettingsPanel()
+  refreshJunkManager()
   return true
 end
 
@@ -196,9 +194,11 @@ local function isArtifactRelic(itemLink)
 end
 
 local function refreshEquipmentSetSlots()
-  wipe(equipmentSetSlots)
+  local refreshedSlots = {}
   if not (C_EquipmentSet and C_EquipmentSet.GetEquipmentSetIDs and C_EquipmentSet.GetItemLocations) then
-    return
+    local changed = next(equipmentSetSlots) ~= nil
+    equipmentSetSlots = refreshedSlots
+    return changed
   end
 
   for _, setID in ipairs(C_EquipmentSet.GetEquipmentSetIDs()) do
@@ -210,11 +210,30 @@ local function refreshEquipmentSetSlots()
           local location = packedLocation - ITEM_INVENTORY_LOCATION_PLAYER - ITEM_INVENTORY_LOCATION_BAGS
           local bagID = bit.rshift(location, ITEM_INVENTORY_BAG_BIT_OFFSET)
           local slotID = location - bit.lshift(bagID, ITEM_INVENTORY_BAG_BIT_OFFSET)
-          equipmentSetSlots[bagID .. ":" .. slotID] = true
+          refreshedSlots[bagID .. ":" .. slotID] = true
         end
       end
     end
   end
+
+  local changed = false
+  for slotKey in pairs(equipmentSetSlots) do
+    if not refreshedSlots[slotKey] then
+      changed = true
+      break
+    end
+  end
+  if not changed then
+    for slotKey in pairs(refreshedSlots) do
+      if not equipmentSetSlots[slotKey] then
+        changed = true
+        break
+      end
+    end
+  end
+
+  equipmentSetSlots = refreshedSlots
+  return changed
 end
 
 local function isEquipmentSetItem(bagID, slotID)
@@ -261,14 +280,14 @@ local function isMarkedJunk(bagID, slotID, itemID, itemLink)
   if db.excludeEquipmentSets and isEquipmentSetItem(bagID, slotID) then
     return false
   end
-  if db.excludeUnboundEquipment and isEquipment(itemLink) and not isBoundItem(bagID, slotID) then
-    return false
-  end
   if db.items[itemID] == true or charDB.items[itemID] == true then
     return true
   end
   if db.includeGreyItems and getItemQuality(itemLink) == Enum.ItemQuality.Poor then
     return true
+  end
+  if db.excludeUnboundEquipment and isEquipment(itemLink) and not isBoundItem(bagID, slotID) then
+    return false
   end
   if db.includeArtifactRelics and isArtifactRelic(itemLink) then
     return true
@@ -286,7 +305,6 @@ local function registerBaganatorPlugin()
 
   Baganator.API.RegisterJunkPlugin("WhatevrOCD Auto Junk Loot", JUNK_PLUGIN_ID, isMarkedJunk)
   pluginRegistered = true
-  refreshSettingsPanel()
   return true
 end
 
@@ -569,7 +587,7 @@ local function createItemList(panel, titleText, scope)
         local currentSource = scope == "character" and currentCharDB.items or currentDB.items
         currentSource[row.itemID] = nil
         requestBaganatorRefresh()
-        refreshSettingsPanel()
+        refreshJunkManager()
       end)
     end
 
@@ -669,6 +687,13 @@ local function createJunkManager()
 
   frame:SetScript("OnShow", function(self)
     self:Refresh()
+  end)
+  frame:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+  frame:HookScript("OnEvent", function(self, _, itemID, success)
+    local db, charDB = ensureDB()
+    if success and self:IsShown() and (db.items[itemID] or charDB.items[itemID]) then
+      self:Refresh()
+    end
   end)
 
   return frame
@@ -826,7 +851,7 @@ local function importItemList(text, scope)
 
   if importedCount > 0 then
     requestBaganatorRefresh()
-    refreshSettingsPanel()
+    refreshJunkManager()
   end
   return importedCount, invalidLines
 end
@@ -925,366 +950,10 @@ function WhatevrOCD_AutoJunkSettingsButtonsMixin:Init(initializer)
   layoutAutoJunkSettingsButtons(self)
 end
 
-local function createSettingsPanel()
-  if not Settings or not Settings.RegisterCanvasLayoutSubcategory or not Settings.RegisterAddOnCategory then
-    return
-  end
-
-  local rootCategory = core and core.GetRootCategory and core:GetRootCategory() or nil
-  if not rootCategory then
-    return
-  end
-
-  local panel = CreateFrame("Frame", "WhatevrOCD_AutoJunkLootSettings")
-  settingsPanel = panel
-  local category = Settings.RegisterCanvasLayoutSubcategory(rootCategory, panel, "Auto Junk Loot")
-
-  local description = core:CreateCanvasSettingsHeader(
-    panel,
-    "Auto Junk Loot",
-    "Marks configured items as Junk in Baganator and automatically sells them when a merchant opens."
-  )
-
-  local function createOption(label, key, anchor, onChanged)
-    local row = CreateFrame("Frame", nil, panel)
-    row:SetHeight(30)
-    row:SetPoint("TOPLEFT", anchor.Row or anchor, "BOTTOMLEFT", 0, -3)
-    row:SetPoint("RIGHT", panel, "RIGHT", -32, 0)
-
-    local check = CreateFrame("CheckButton", nil, row, "SettingsCheckboxTemplate")
-    check:SetPoint("RIGHT", row, "RIGHT", -4, 0)
-    check:SetText(label)
-    check:SetNormalFontObject(GameFontNormal)
-    local labelText = check:GetFontString()
-    labelText:ClearAllPoints()
-    labelText:SetPoint("LEFT", row, "LEFT", 3, 0)
-    labelText:SetPoint("RIGHT", check, "LEFT", -12, 0)
-    labelText:SetJustifyH("LEFT")
-    check.Text = labelText
-    check.Row = row
-    row:EnableMouse(true)
-    row:SetScript("OnEnter", function()
-      check:OnEnter()
-    end)
-    row:SetScript("OnLeave", function()
-      check:OnLeave()
-    end)
-    row:SetScript("OnMouseUp", function(_, button)
-      if button == "LeftButton" then
-        check:Click()
-      end
-    end)
-    check:SetScript("OnClick", function(self)
-      ensureDB()[key] = self:GetChecked() == true
-      requestBaganatorRefresh()
-      if onChanged then
-        onChanged()
-      end
-    end)
-    return check
-  end
-
-  local function createSectionHeader(text)
-    local ok, header = pcall(function()
-      local frame = CreateFrame("Frame", nil, panel, "SettingsListSectionHeaderTemplate")
-      frame:SetHeight(34)
-      local initializer = Settings.CreateElementInitializer("SettingsListSectionHeaderTemplate", { name = text })
-      SettingsListSectionHeaderMixin.Init(frame, initializer)
-      return frame
-    end)
-    if ok and header then
-      return header
-    end
-
-    header = CreateFrame("Frame", nil, panel)
-    header:SetHeight(34)
-    local title = header:CreateFontString(nil, "ARTWORK", "GameFontHighlightLarge")
-    title:SetPoint("LEFT", 3, 2)
-    title:SetText(text)
-    local divider = header:CreateTexture(nil, "ARTWORK")
-    divider:SetAtlas("Options_HorizontalDivider")
-    divider:SetPoint("BOTTOMLEFT")
-    divider:SetPoint("BOTTOMRIGHT")
-    divider:SetHeight(2)
-    return header
-  end
-
-  local enabled = createOption("Auto Sell Marked Junk", "enabled", description)
-  local summary = createOption("Show Chat Summary", "showSummary", enabled)
-  local artifactRelics = createOption("Include Artifact Relics", "includeArtifactRelics", summary)
-  local greyItems = createOption("Include Grey Items", "includeGreyItems", artifactRelics)
-  local equipmentSets = createOption("Exclude Equipment Sets", "excludeEquipmentSets", greyItems)
-  local unboundEquipment = createOption("Exclude Unbound Equipment", "excludeUnboundEquipment", equipmentSets)
-  local merchantShortcut = createOption("Add Button to Merchants", "addMerchantButton", unboundEquipment, updateMerchantButton)
-
-  panel.enabledCheck = enabled
-  panel.summaryCheck = summary
-  panel.artifactRelicsCheck = artifactRelics
-  panel.greyItemsCheck = greyItems
-  panel.equipmentSetsCheck = equipmentSets
-  panel.unboundEquipmentCheck = unboundEquipment
-  panel.merchantShortcutCheck = merchantShortcut
-
-  local massIncludeHeader = createSectionHeader("Mass Auto Include")
-
-  local itemLevel = createOption("Enable Auto Include", "itemLevelEnabled", merchantShortcut)
-  panel.itemLevelCheck = itemLevel
-
-  local thresholdRow = CreateFrame("Frame", nil, panel)
-  thresholdRow:SetHeight(30)
-  thresholdRow:SetPoint("LEFT", panel, "LEFT", 19, 0)
-  thresholdRow:SetPoint("RIGHT", panel, "RIGHT", -32, 0)
-
-  local thresholdLabel = thresholdRow:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-  thresholdLabel:SetPoint("LEFT", 0, 0)
-  thresholdLabel:SetText("Include Below Item Level")
-
-  local threshold = CreateFrame("Slider", nil, thresholdRow, "MinimalSliderWithSteppersTemplate")
-  threshold:SetHeight(20)
-  threshold:SetPoint("LEFT", thresholdRow, "CENTER", -40, 0)
-  threshold:SetPoint("RIGHT", thresholdRow, "RIGHT", -4, 0)
-  threshold:Init(10, 10, 200, 190, {
-    [MinimalSliderWithSteppersMixin.Label.Right] = CreateMinimalSliderFormatter(
-      MinimalSliderWithSteppersMixin.Label.Right,
-      function(value)
-        return WHITE_FONT_COLOR:WrapTextInColorCode(tostring(math.floor(value + 0.5)))
-      end
-    ),
-  })
-  threshold:RegisterCallback(MinimalSliderWithSteppersMixin.Event.OnValueChanged, function(_, value)
-    value = math.min(200, math.max(10, math.floor(value + 0.5)))
-    if not threshold.updatingValue then
-      ensureDB().itemLevelThreshold = value
-      requestBaganatorRefresh()
-    end
-  end)
-  panel.thresholdSlider = threshold
-
-  local rarityRow = CreateFrame("Frame", nil, panel)
-  rarityRow:SetHeight(30)
-  rarityRow:SetPoint("LEFT", panel, "LEFT", 19, 0)
-  rarityRow:SetPoint("RIGHT", panel, "RIGHT", -32, 0)
-
-  local nativeDropdownCreated = pcall(function()
-    local raritySetting = Settings.RegisterProxySetting(
-      category,
-      "WHATEVROCD_AUTO_JUNK_MAX_RARITY",
-      Settings.VarType.Number,
-      "Maximum Rarity",
-      defaults.itemLevelMaxQuality,
-      function()
-        return ensureDB().itemLevelMaxQuality
-      end,
-      function(value)
-        ensureDB().itemLevelMaxQuality = value
-        requestBaganatorRefresh()
-      end
-    )
-    local function getRarityOptions()
-      local container = Settings.CreateControlTextContainer()
-      for quality = 0, 5 do
-        container:Add(quality, getColoredQualityLabel(quality))
-      end
-      return container:GetData()
-    end
-    local rarityData = Settings.CreateSettingInitializerData(raritySetting, getRarityOptions, "Highest rarity included by Mass Auto Include.")
-    local rarityInitializer = Settings.CreateSettingInitializer("SettingsDropdownControlTemplate", rarityData)
-    local rarity = CreateFrame("Frame", nil, rarityRow, "SettingsDropdownControlTemplate")
-    rarity:SetAllPoints(rarityRow)
-    rarity:Init(rarityInitializer)
-    panel.rarityControl = rarity
-  end)
-  if not nativeDropdownCreated then
-    local rarityLabel = rarityRow:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    rarityLabel:SetPoint("LEFT", 0, 0)
-    rarityLabel:SetText("Maximum Rarity")
-    local rarity = CreateFrame("DropdownButton", nil, rarityRow, "WowStyle1DropdownTemplate")
-    rarity:SetSize(300, 28)
-    rarity:SetPoint("RIGHT", rarityRow, "RIGHT", -4, 0)
-    rarity:SetupMenu(function(_, rootDescription)
-      for quality = 0, 5 do
-        local optionQuality = quality
-        local label = getColoredQualityLabel(quality)
-        rootDescription:CreateRadio(label, function()
-          return ensureDB().itemLevelMaxQuality == optionQuality
-        end, function()
-          ensureDB().itemLevelMaxQuality = optionQuality
-          rarity:SetText(label)
-          requestBaganatorRefresh()
-        end)
-      end
-    end)
-    panel.rarityDropdown = rarity
-  end
-
-  local manageListsHeader = createSectionHeader("Manage Lists")
-
-  local status = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-  status:SetPoint("TOPLEFT", itemLevel, "BOTTOMLEFT", 3, -18)
-  status:SetPoint("RIGHT", panel, "RIGHT", -24, 0)
-  status:SetJustifyH("LEFT")
-  panel.status = status
-
-  local manageRow = CreateFrame("Frame", nil, panel)
-  manageRow:SetHeight(30)
-
-  local manageButton = CreateFrame("Button", nil, panel, "SharedButtonTemplate")
-  manageButton:SetHeight(30)
-  manageButton:SetPoint("TOPLEFT", status, "BOTTOMLEFT", 0, -16)
-  manageButton:SetText("Manage Junk Items")
-  manageButton:SetScript("OnClick", showJunkManager)
-
-  local manageHint = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-  manageHint:SetPoint("LEFT", manageButton, "RIGHT", 12, 0)
-  manageHint:SetText("You can also open the item manager with /what junk.")
-
-  local listButtons = CreateFrame("Frame", nil, panel)
-  listButtons:SetHeight(68)
-
-  local exportWarband = CreateFrame("Button", nil, panel, "SharedButtonTemplate")
-  exportWarband:SetHeight(30)
-  exportWarband:SetPoint("TOPLEFT", manageButton, "BOTTOMLEFT", 0, -12)
-  exportWarband:SetText("Export Warband List")
-  exportWarband:SetScript("OnClick", function()
-    showExportList("account")
-  end)
-
-  local exportCharacter = CreateFrame("Button", nil, panel, "SharedButtonTemplate")
-  exportCharacter:SetHeight(30)
-  exportCharacter:SetPoint("LEFT", exportWarband, "RIGHT", 12, 0)
-  exportCharacter:SetText("Export Character List")
-  exportCharacter:SetScript("OnClick", function()
-    showExportList("character")
-  end)
-
-  local importWarband = CreateFrame("Button", nil, panel, "SharedButtonTemplate")
-  importWarband:SetHeight(30)
-  importWarband:SetPoint("TOPLEFT", exportWarband, "BOTTOMLEFT", 0, -8)
-  importWarband:SetText("Import Warband List")
-  importWarband:SetScript("OnClick", function()
-    showImportList("account")
-  end)
-
-  local importCharacter = CreateFrame("Button", nil, panel, "SharedButtonTemplate")
-  importCharacter:SetHeight(30)
-  importCharacter:SetPoint("LEFT", importWarband, "RIGHT", 12, 0)
-  importCharacter:SetText("Import Character List")
-  importCharacter:SetScript("OnClick", function()
-    showImportList("character")
-  end)
-
-  status:ClearAllPoints()
-  status:SetPoint("TOPLEFT", description, "BOTTOMLEFT", 3, -10)
-  status:SetPoint("RIGHT", panel, "RIGHT", -24, 0)
-
-  manageRow:ClearAllPoints()
-  manageRow:SetPoint("TOPLEFT", status, "BOTTOMLEFT", 0, -14)
-  manageRow:SetPoint("RIGHT", panel, "RIGHT", -32, 0)
-  manageButton:ClearAllPoints()
-  manageButton:SetPoint("TOPLEFT", manageRow, "TOPLEFT", 0, 0)
-  manageButton:SetPoint("TOPRIGHT", manageRow, "TOP", -8, 0)
-  manageHint:ClearAllPoints()
-  manageHint:SetPoint("LEFT", manageRow, "CENTER", 16, 0)
-
-  enabled.Row:ClearAllPoints()
-  enabled.Row:SetPoint("TOPLEFT", manageRow, "BOTTOMLEFT", 0, -10)
-  enabled.Row:SetPoint("RIGHT", panel, "RIGHT", -32, 0)
-  summary.Row:ClearAllPoints()
-  summary.Row:SetPoint("TOPLEFT", enabled.Row, "BOTTOMLEFT", 0, -3)
-  summary.Row:SetPoint("RIGHT", panel, "RIGHT", -32, 0)
-  artifactRelics.Row:ClearAllPoints()
-  artifactRelics.Row:SetPoint("TOPLEFT", summary.Row, "BOTTOMLEFT", 0, -3)
-  artifactRelics.Row:SetPoint("RIGHT", panel, "RIGHT", -32, 0)
-  greyItems.Row:ClearAllPoints()
-  greyItems.Row:SetPoint("TOPLEFT", artifactRelics.Row, "BOTTOMLEFT", 0, -3)
-  greyItems.Row:SetPoint("RIGHT", panel, "RIGHT", -32, 0)
-  equipmentSets.Row:ClearAllPoints()
-  equipmentSets.Row:SetPoint("TOPLEFT", greyItems.Row, "BOTTOMLEFT", 0, -3)
-  equipmentSets.Row:SetPoint("RIGHT", panel, "RIGHT", -32, 0)
-  unboundEquipment.Row:ClearAllPoints()
-  unboundEquipment.Row:SetPoint("TOPLEFT", equipmentSets.Row, "BOTTOMLEFT", 0, -3)
-  unboundEquipment.Row:SetPoint("RIGHT", panel, "RIGHT", -32, 0)
-  merchantShortcut.Row:ClearAllPoints()
-  merchantShortcut.Row:SetPoint("TOPLEFT", unboundEquipment.Row, "BOTTOMLEFT", 0, -3)
-  merchantShortcut.Row:SetPoint("RIGHT", panel, "RIGHT", -32, 0)
-
-  massIncludeHeader:ClearAllPoints()
-  massIncludeHeader:SetPoint("TOPLEFT", merchantShortcut.Row, "BOTTOMLEFT", 0, -10)
-  massIncludeHeader:SetPoint("RIGHT", panel, "RIGHT", -32, 0)
-  itemLevel.Row:ClearAllPoints()
-  itemLevel.Row:SetPoint("TOPLEFT", massIncludeHeader, "BOTTOMLEFT", 0, -1)
-  itemLevel.Row:SetPoint("RIGHT", panel, "RIGHT", -32, 0)
-
-  thresholdRow:ClearAllPoints()
-  thresholdRow:SetPoint("TOPLEFT", itemLevel.Row, "BOTTOMLEFT", 3, -1)
-  thresholdRow:SetPoint("RIGHT", panel, "RIGHT", -32, 0)
-  rarityRow:ClearAllPoints()
-  rarityRow:SetPoint("TOPLEFT", thresholdRow, "BOTTOMLEFT", 0, -1)
-  rarityRow:SetPoint("RIGHT", panel, "RIGHT", -32, 0)
-
-  manageListsHeader:ClearAllPoints()
-  manageListsHeader:SetPoint("TOPLEFT", rarityRow, "BOTTOMLEFT", 0, -10)
-  manageListsHeader:SetPoint("RIGHT", panel, "RIGHT", -32, 0)
-
-  listButtons:ClearAllPoints()
-  listButtons:SetPoint("TOPLEFT", manageListsHeader, "BOTTOMLEFT", 0, -6)
-  listButtons:SetPoint("RIGHT", panel, "RIGHT", -32, 0)
-
-  exportWarband:ClearAllPoints()
-  exportWarband:SetPoint("TOPLEFT", listButtons, "TOPLEFT", 0, 0)
-  exportWarband:SetPoint("TOPRIGHT", listButtons, "TOP", -8, 0)
-  importWarband:ClearAllPoints()
-  importWarband:SetPoint("TOPLEFT", listButtons, "TOP", 8, 0)
-  importWarband:SetPoint("TOPRIGHT", listButtons, "TOPRIGHT", 0, 0)
-  exportCharacter:ClearAllPoints()
-  exportCharacter:SetPoint("TOPLEFT", exportWarband, "BOTTOMLEFT", 0, -8)
-  exportCharacter:SetPoint("TOPRIGHT", exportWarband, "BOTTOMRIGHT", 0, -8)
-  importCharacter:ClearAllPoints()
-  importCharacter:SetPoint("TOPLEFT", importWarband, "BOTTOMLEFT", 0, -8)
-  importCharacter:SetPoint("TOPRIGHT", importWarband, "BOTTOMRIGHT", 0, -8)
-
-  function panel:Refresh()
-    local db = ensureDB()
-    self.enabledCheck:SetChecked(db.enabled)
-    self.summaryCheck:SetChecked(db.showSummary)
-    self.artifactRelicsCheck:SetChecked(db.includeArtifactRelics)
-    self.greyItemsCheck:SetChecked(db.includeGreyItems)
-    self.equipmentSetsCheck:SetChecked(db.excludeEquipmentSets)
-    self.unboundEquipmentCheck:SetChecked(db.excludeUnboundEquipment)
-    self.merchantShortcutCheck:SetChecked(db.addMerchantButton)
-    self.itemLevelCheck:SetChecked(db.itemLevelEnabled)
-    self.thresholdSlider.updatingValue = true
-    self.thresholdSlider:SetValue(db.itemLevelThreshold)
-    self.thresholdSlider.updatingValue = nil
-    if self.rarityDropdown then
-      self.rarityDropdown:SetText(getColoredQualityLabel(db.itemLevelMaxQuality))
-    end
-
-    if not pluginRegistered then
-      self.status:SetText("|cffff6060Baganator is not loaded.|r")
-    elseif isPluginActive() then
-      self.status:SetText("|cff80ff80Active Baganator junk detector.|r")
-    else
-      self.status:SetText("|cffffcc00Select WhatevrOCD Auto Junk Loot in Baganator's Junk Detection setting.|r")
-    end
-  end
-
-  panel:SetScript("OnShow", function(self)
-    self:Refresh()
-  end)
-
-  local itemDataFrame = CreateFrame("Frame")
-  itemDataFrame:RegisterEvent("ITEM_DATA_LOAD_RESULT")
-  itemDataFrame:SetScript("OnEvent", function()
-    if panel:IsShown() or (junkManager and junkManager:IsShown()) then
-      refreshSettingsPanel()
-    end
-  end)
-
-  Settings.RegisterAddOnCategory(category)
-end
-
 local function createNativeSettingsPanel()
+  if settingsRegistered then
+    return
+  end
   if not Settings
     or not Settings.RegisterVerticalLayoutSubcategory
     or not Settings.RegisterProxySetting
@@ -1297,6 +966,10 @@ local function createNativeSettingsPanel()
   if not rootCategory then
     return
   end
+
+  -- Registration is not safely repeatable: every setting variable and
+  -- category ID must be created only once per UI session.
+  settingsRegistered = true
 
   local category = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "Auto Junk Loot")
   local layout = SettingsPanel:GetLayout(category)
@@ -1321,10 +994,10 @@ local function createNativeSettingsPanel()
       end,
       function(value)
         ensureDB()[key] = value == true
-        requestBaganatorRefresh()
         if onChanged then
-          onChanged()
+          onChanged(value == true)
         end
+        requestBaganatorRefresh()
       end
     )
     Settings.CreateCheckbox(category, setting, tooltip)
@@ -1397,14 +1070,19 @@ local function createNativeSettingsPanel()
     "Exclude Equipment Sets",
     "excludeEquipmentSets",
     defaults.excludeEquipmentSets,
-    "Never mark items assigned to an equipment set as junk."
+    "Never mark items assigned to an equipment set as junk.",
+    function(enabled)
+      if enabled then
+        refreshEquipmentSetSlots()
+      end
+    end
   )
   addCheckbox(
     "WHATEVROCD_AUTO_JUNK_UNBOUND_EQUIPMENT",
     "Exclude Unbound Equipment",
     "excludeUnboundEquipment",
     defaults.excludeUnboundEquipment,
-    "Never mark unbound equipment as junk."
+    "Do not automatically include unbound equipment unless it is manually marked or poor-quality."
   )
   addCheckbox(
     "WHATEVROCD_AUTO_JUNK_MERCHANT_BUTTON",
@@ -1503,6 +1181,11 @@ local function createNativeSettingsPanel()
 end
 
 local function enableAutoSelling()
+  if autoSellingEnabled then
+    return
+  end
+  autoSellingEnabled = true
+
   local eventFrame = CreateFrame("Frame")
   eventFrame:RegisterEvent("ADDON_LOADED")
   eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
@@ -1518,14 +1201,17 @@ local function enableAutoSelling()
     end
 
     if event == "BAG_UPDATE_DELAYED" or event == "EQUIPMENT_SETS_CHANGED" then
-      refreshEquipmentSetSlots()
-      requestBaganatorRefresh()
+      if ensureDB().excludeEquipmentSets and refreshEquipmentSetSlots() then
+        requestBaganatorRefresh()
+      end
       return
     end
 
     merchantSession = merchantSession + 1
     if event == "MERCHANT_SHOW" then
-      refreshEquipmentSetSlots()
+      if ensureDB().excludeEquipmentSets then
+        refreshEquipmentSetSlots()
+      end
       updateMerchantButton()
       local session = merchantSession
       C_Timer.After(0.35, function()
@@ -1534,7 +1220,9 @@ local function enableAutoSelling()
     end
   end)
 
-  refreshEquipmentSetSlots()
+  if ensureDB().excludeEquipmentSets then
+    refreshEquipmentSetSlots()
+  end
   registerBaganatorPlugin()
 end
 

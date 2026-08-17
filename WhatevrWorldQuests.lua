@@ -32,19 +32,10 @@ local ANIMA_BY_SPELL_ID = {
   [347555] = 3,
 }
 
-local FILTER_LOOT = 1
-local FILTER_GOLD = 2
-local FILTER_DEFS = {
-  { mask = FILTER_LOOT, label = BONUS_ROLL_REWARD_ITEM, icon = [[Interface\Icons\inv_misc_lockboxghostiron]] },
-  { mask = FILTER_GOLD, label = BONUS_ROLL_REWARD_MONEY, icon = [[Interface\Icons\inv_misc_coin_01]] },
-}
-
 local state = {
   collapsed = false,
-  filterMask = 0,
   initialized = false,
   rows = {},
-  filters = {},
   tagInfo = {},
   itemLevels = {},
   preloaded = {},
@@ -115,26 +106,6 @@ local function belongsToDisplayMap(questMapID, displayMapID)
   local parent = MapUtil and MapUtil.GetMapParentInfo
     and MapUtil.GetMapParentInfo(questMapID, Enum.UIMapType.Continent)
   return parent and parent.mapID == displayMapID
-end
-
-local function passesRewardFilter(questID)
-  if state.filterMask == 0 then
-    return true
-  end
-
-  if bit.band(state.filterMask, FILTER_GOLD) ~= 0 and GetQuestLogRewardMoney(questID) > 0 then
-    return true
-  end
-
-  if bit.band(state.filterMask, FILTER_LOOT) ~= 0 and GetNumQuestLogRewards(questID) > 0 then
-    local name, texture, _, _, _, itemID = GetQuestLogRewardInfo(1, questID)
-    if name and texture and itemID and getItemLevel(itemID, questID)
-      and not C_Item.IsAnimaItemByID(itemID) then
-      return true
-    end
-  end
-
-  return false
 end
 
 local function refreshQuestLog()
@@ -378,49 +349,6 @@ local function acquireQuestRow(info, searchText)
   return button
 end
 
-local function setFilterButtonAppearance(button)
-  local selected = bit.band(state.filterMask, button.filterMask) ~= 0
-  button:SetNormalAtlas(selected and "worldquest-tracker-ring-selected" or "worldquest-tracker-ring")
-end
-
-local function createFilterButtons()
-  for index, definition in ipairs(FILTER_DEFS) do
-    local button = CreateFrame("Button", nil, QuestScrollFrame.Contents)
-    button.filterMask = definition.mask
-    button:SetSize(24, 24)
-    button:SetHighlightAtlas("worldquest-tracker-ring")
-    button:GetHighlightTexture():SetAlpha(0.4)
-    button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-
-    local icon = button:CreateTexture(nil, "BACKGROUND", nil, -1)
-    icon:SetMask([[Interface\CharacterFrame\TempPortraitAlphaMask]])
-    icon:SetSize(16, 16)
-    icon:SetPoint("CENTER", 0, 1)
-    icon:SetTexture(definition.icon)
-
-    button:SetScript("OnEnter", function(self)
-      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-      GameTooltip:SetText(definition.label)
-      GameTooltip:Show()
-    end)
-    button:SetScript("OnLeave", GameTooltip_Hide)
-    button:SetScript("OnClick", function(self)
-      if IsShiftKeyDown() then
-        state.filterMask = bit.bxor(state.filterMask, self.filterMask)
-      elseif state.filterMask == self.filterMask then
-        state.filterMask = 0
-      else
-        state.filterMask = self.filterMask
-      end
-      PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-      refreshQuestLog()
-    end)
-
-    state.filters[index] = button
-    setFilterButtonAppearance(button)
-  end
-end
-
 local function createHeader()
   header = CreateFrame("Button", "WhatevrOCDWorldQuestHeader", QuestScrollFrame.Contents, "QuestLogHeaderTemplate")
   header:SetText(TRACKER_HEADER_WORLD_QUESTS)
@@ -438,9 +366,6 @@ end
 local function hideWorldQuestElements()
   if header then
     header:Hide()
-  end
-  for _, button in ipairs(state.filters) do
-    button:Hide()
   end
 end
 
@@ -481,19 +406,6 @@ local function updateWorldQuestRows()
   header:Show()
   layoutIndex = layoutIndex + 0.001
 
-  for index, button in ipairs(state.filters) do
-    button:SetFrameLevel(50 + index)
-    button:ClearAllPoints()
-    if index == 1 then
-      button:SetPoint("RIGHT", header.ButtonText, 22, 0)
-    else
-      button:SetPoint("RIGHT", state.filters[index - 1], "LEFT", 5, 0)
-    end
-    button:SetPoint("TOP", header, "TOP", 0, 2)
-    button:SetShown(not state.collapsed)
-    setFilterButtonAppearance(button)
-  end
-
   if not state.collapsed then
     local searchText = QuestScrollFrame.SearchBox:GetText():lower()
     local added = {}
@@ -504,8 +416,7 @@ local function updateWorldQuestRows()
           and HaveQuestData(questID)
           and QuestUtils_IsQuestWorldQuest(questID)
           and WorldMap_DoesWorldQuestInfoPassFilters(info)
-          and belongsToDisplayMap(info.mapID, mapID)
-          and passesRewardFilter(questID) then
+          and belongsToDisplayMap(info.mapID, mapID) then
           local row = acquireQuestRow(info, searchText)
           if row then
             added[questID] = true
@@ -524,7 +435,7 @@ local function updateWorldQuestRows()
       return (left.Text:GetText() or "") < (right.Text:GetText() or "")
     end)
 
-    if #state.rows == 0 and state.filterMask == 0 then
+    if #state.rows == 0 then
       hideWorldQuestElements()
       QuestScrollFrame.Contents:Layout()
       return
@@ -558,7 +469,6 @@ local function initialize()
   state.initialized = true
   rowPool = CreateFramePool("Button", QuestScrollFrame.Contents, "QuestLogTitleTemplate")
   createHeader()
-  createFilterButtons()
   hooksecurefunc("QuestLogQuests_Update", updateWorldQuestRows)
   QuestMapFrame:HookScript("OnHide", clearCaches)
 
