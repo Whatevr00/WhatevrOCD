@@ -1,0 +1,396 @@
+local _, core = ...
+
+local worldQuests = core.worldQuests or {}
+core.worldQuests = worldQuests
+
+local Adapter = {}
+worldQuests.Adapter = Adapter
+
+local attached = false
+local callbacks
+
+function Adapter:IsReady()
+  return QuestScrollFrame
+    and QuestScrollFrame.Contents
+    and QuestMapFrame
+    and type(QuestLogQuests_Update) == "function"
+end
+
+function Adapter:IsVisible()
+  return self:IsReady() and QuestMapFrame:IsVisible() and QuestScrollFrame:IsVisible()
+end
+
+function Adapter:GetDisplayMapID()
+  if not self:IsReady() then return nil end
+  local owner = QuestMapFrame:GetParent()
+  return owner and owner.GetMapID and owner:GetMapID() or nil
+end
+
+function Adapter:GetSearchText()
+  local searchBox = self:IsReady() and QuestScrollFrame.SearchBox
+  return searchBox and searchBox.GetText and searchBox:GetText() or ""
+end
+
+function Adapter:PassesFilters(info)
+  if type(WorldMap_DoesWorldQuestInfoPassFilters) ~= "function" then return true end
+  return WorldMap_DoesWorldQuestInfoPassFilters(info) == true
+end
+
+function Adapter:IsTracked(questID)
+  if type(WorldMap_IsWorldQuestEffectivelyTracked) == "function" then
+    return WorldMap_IsWorldQuestEffectivelyTracked(questID) == true
+  end
+  return C_QuestLog.GetQuestWatchType(questID) ~= nil
+end
+
+function Adapter:GetContents()
+  return self:IsReady() and QuestScrollFrame.Contents or nil
+end
+
+function Adapter:GetInsertionLayoutIndex()
+  local base = 10000
+  local earliestLayoutIndex
+  local pool = QuestScrollFrame and QuestScrollFrame.headerFramePool
+  if pool and pool.EnumerateActive then
+    for questHeader in pool:EnumerateActive() do
+      local layoutIndex = questHeader and questHeader.layoutIndex
+      if layoutIndex and (not earliestLayoutIndex or layoutIndex < earliestLayoutIndex) then
+        earliestLayoutIndex = layoutIndex
+      end
+    end
+  end
+  if earliestLayoutIndex then return earliestLayoutIndex - 0.999 end
+
+  local storyHeader = QuestScrollFrame
+    and QuestScrollFrame.Contents
+    and QuestScrollFrame.Contents.StoryHeader
+  local mapID = self:GetDisplayMapID()
+  if storyHeader and storyHeader.layoutIndex and mapID and C_QuestLog.GetZoneStoryInfo(mapID) then
+    return storyHeader.layoutIndex + 0.001
+  end
+  return base
+end
+
+function Adapter:RequestLayout()
+  local contents = self:GetContents()
+  if contents and contents.Layout then contents:Layout() end
+end
+
+function Adapter:HideEmptyMessages()
+  if QuestScrollFrame.EmptyText then QuestScrollFrame.EmptyText:Hide() end
+  if QuestScrollFrame.NoSearchResultsText then QuestScrollFrame.NoSearchResultsText:Hide() end
+end
+
+function Adapter:ShowTooltip(row)
+  if type(TaskPOI_OnEnter) == "function" then TaskPOI_OnEnter(row) end
+end
+
+function Adapter:HideTooltip(row)
+  if type(TaskPOI_OnLeave) == "function" then TaskPOI_OnLeave(row) end
+end
+
+function Adapter:TryInsertModifiedQuestLink(questID)
+  return type(ChatEdit_TryInsertQuestLinkForQuestID) == "function"
+    and ChatEdit_TryInsertQuestLinkForQuestID(questID) == true
+end
+
+function Adapter:InsertQuestLink(questID)
+  if self:TryInsertModifiedQuestLink(questID) then return end
+  local link = type(GetQuestLink) == "function" and GetQuestLink(questID)
+  if not link then return end
+  if type(ChatEdit_InsertLink) == "function" and ChatEdit_InsertLink(link) then return end
+  if type(ChatFrame_OpenChat) == "function" then ChatFrame_OpenChat(link) end
+end
+
+function Adapter:ShowQuestOnMap(entry)
+  if type(OpenWorldMap) == "function" and entry.mapID then OpenWorldMap(entry.mapID) end
+end
+
+function Adapter:ShowContextMenu(row, entry, actions)
+  if not MenuUtil or type(MenuUtil.CreateContextMenu) ~= "function" then return end
+  MenuUtil.CreateContextMenu(row, function(_, rootDescription)
+    rootDescription:CreateTitle(entry.title)
+    rootDescription:CreateButton(entry.tracked and "Untrack Quest" or "Track Quest", function()
+      actions.toggleTracking(entry.questID)
+    end)
+    local superTracked = C_SuperTrack.GetSuperTrackedQuestID() == entry.questID
+    rootDescription:CreateButton(superTracked and "Stop Super Tracking" or "Super Track Quest", function()
+      actions.toggleSuperTracking(entry.questID)
+    end)
+    rootDescription:CreateButton("Show on Map", function() self:ShowQuestOnMap(entry) end)
+    rootDescription:CreateButton("Link to Chat", function() self:InsertQuestLink(entry.questID) end)
+  end)
+end
+
+function Adapter:Attach(newCallbacks)
+  callbacks = newCallbacks
+  if attached or not self:IsReady() then return attached end
+  attached = true
+
+  hooksecurefunc("QuestLogQuests_Update", function()
+    if callbacks and callbacks.onQuestLogUpdate then callbacks.onQuestLogUpdate() end
+  end)
+  QuestMapFrame:HookScript("OnShow", function()
+    if callbacks and callbacks.onShow then callbacks.onShow() end
+  end)
+  QuestMapFrame:HookScript("OnHide", function()
+    if callbacks and callbacks.onHide then callbacks.onHide() end
+  end)
+  QuestScrollFrame.Contents:HookScript("OnSizeChanged", function()
+    if callbacks and callbacks.onSizeChanged then callbacks.onSizeChanged() end
+  end)
+  return true
+end
+
+local UI = { rowsByQuestID = {}, order = {} }
+worldQuests.UI = UI
+
+local rowPool
+local header
+local uiActions
+local function ResetRow(_, row)
+  row:Hide()
+  row:ClearAllPoints()
+  row.questID = nil
+  row.whatevrEntry = nil
+  row.whatevrContentSignature = nil
+end
+
+local function MeasureText(fontString, maximum)
+  if not fontString:IsShown() or fontString:GetText() == "" then return 0 end
+  local width = fontString.GetUnboundedStringWidth and fontString:GetUnboundedStringWidth() or fontString:GetStringWidth()
+  return math.min(maximum, math.ceil(width or 0))
+end
+
+local function LayoutRow(row)
+  local contents = Adapter:GetContents()
+  local available = math.max(240, row:GetWidth(), contents and contents:GetWidth() or 0)
+  local rewardWidth = MeasureText(row.WhatevrRewardText, 72)
+  local maxAccessoryWidth = math.max(0, available - 150)
+  rewardWidth = math.min(rewardWidth, maxAccessoryWidth)
+  row.WhatevrRewardText:SetWidth(rewardWidth)
+end
+
+local function ToggleTracking(questID)
+  if uiActions and uiActions.toggleTracking then uiActions.toggleTracking(questID) end
+end
+
+local function InitializeRow(row)
+  if row.whatevrWorldQuest then return end
+  row.whatevrWorldQuest = true
+  row.worldQuest = true
+  row.questRewardTooltipStyle = TOOLTIP_QUEST_REWARDS_STYLE_WORLD_QUEST
+  row.OnLegendPinMouseEnter = function() end
+  row.OnLegendPinMouseLeave = function() end
+  row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+
+  row:SetScript("OnClick", function(self, mouseButton)
+    local entry = self.whatevrEntry
+    if not entry then return end
+    if mouseButton == "RightButton" then
+      Adapter:ShowContextMenu(self, entry, uiActions)
+      return
+    end
+    if Adapter:TryInsertModifiedQuestLink(entry.questID) then return end
+    if IsShiftKeyDown() then
+      ToggleTracking(entry.questID)
+    elseif uiActions and uiActions.toggleSuperTracking then
+      uiActions.toggleSuperTracking(entry.questID)
+    end
+  end)
+  row:SetScript("OnEnter", function(self)
+    local entry = self.whatevrEntry
+    if not entry then return end
+    self.Text:SetTextColor(entry.hoverR, entry.hoverG, entry.hoverB)
+    self.HighlightTexture:Show()
+    Adapter:ShowTooltip(self)
+  end)
+  row:SetScript("OnLeave", function(self)
+    local entry = self.whatevrEntry
+    if entry then self.Text:SetTextColor(entry.r, entry.g, entry.b) end
+    self.HighlightTexture:Hide()
+    Adapter:HideTooltip(self)
+  end)
+
+  row.TagTexture:SetSize(16, 16)
+  row.StorylineTexture:Hide()
+  row.WhatevrRewardText = row:CreateFontString(nil, nil, "GameFontNormalSmall")
+  row.WhatevrRewardText:SetJustifyH("RIGHT")
+  row.WhatevrRewardText:SetPoint("RIGHT", row.TagTexture, "LEFT", -2, 0)
+
+  row.Text:ClearPoint("RIGHT")
+  row.Text:SetPoint("RIGHT", row.WhatevrRewardText, "LEFT", -4, 0)
+  row.TaskIcon:ClearAllPoints()
+  row.TaskIcon:SetPoint("RIGHT", row.Text, "LEFT", -4, 0)
+
+  row.ToggleTracking = function(self) ToggleTracking(self.questID) end
+end
+
+local function SetQuestIcon(row, entry)
+  local shown = false
+  if entry.inProgress then
+    row.TaskIcon:SetAtlas("worldquest-questmarker-questionmark")
+    row.TaskIcon:SetSize(10, 15)
+    shown = true
+  elseif QuestUtil and QuestUtil.GetWorldQuestAtlasInfo then
+    local atlas, width, height = QuestUtil.GetWorldQuestAtlasInfo(entry.questID, entry.tagInfo, false)
+    if atlas and atlas ~= "Worldquest-icon" then
+      row.TaskIcon:SetAtlas(atlas)
+      row.TaskIcon:SetSize(math.min(width or 16, 16), math.min(height or 16, 16))
+      shown = true
+    end
+  end
+  if not shown and entry.tagInfo.isElite then
+    row.TaskIcon:SetAtlas("questlog-questtypeicon-heroic")
+    row.TaskIcon:SetSize(16, 16)
+    shown = true
+  end
+  row.TaskIcon:SetShown(shown)
+  return shown
+end
+
+local function SetReward(row, reward)
+  local shown = reward ~= nil and reward.texture ~= nil
+  row.TagTexture:SetShown(shown)
+  if shown then
+    row.TagTexture:SetTexture(reward.texture)
+    row.TagTexture:SetTexCoord(unpack(reward.textureCoords))
+  end
+  local text = reward and reward.displayText or ""
+  row.WhatevrRewardText:SetText(text)
+  row.WhatevrRewardText:SetShown(text ~= "")
+  if reward then row.WhatevrRewardText:SetTextColor(reward.r, reward.g, reward.b) end
+end
+
+local function ContentSignature(entry)
+  local reward = entry.reward
+  return table.concat({
+    entry.title or "",
+    entry.inProgress and "1" or "0",
+    reward and reward.texture or "",
+    reward and reward.displayText or "",
+  }, ":")
+end
+
+local function ApplyEntry(row, entry)
+  local oldSignature = row.whatevrContentSignature
+  row.whatevrEntry = entry
+  row.questID = entry.questID
+  row.mapID = entry.mapID
+  row.numObjectives = entry.numObjectives
+  row.infoX = entry.x
+  row.infoY = entry.y
+  row.Text:SetText(entry.title)
+  row.Text:SetTextColor(entry.r, entry.g, entry.b)
+  row.HighlightTexture:Hide()
+  row.Checkbox.CheckMark:SetShown(entry.tracked)
+  SetQuestIcon(row, entry)
+  SetReward(row, entry.reward)
+  LayoutRow(row)
+  row:SetHeight(math.max(20, 8 + row.Text:GetStringHeight()))
+  row.whatevrContentSignature = ContentSignature(entry)
+  row:Show()
+  return oldSignature ~= row.whatevrContentSignature
+end
+
+local function CreateHeader()
+  local contents = Adapter:GetContents()
+  header = CreateFrame("Button", nil, contents, "QuestLogHeaderTemplate")
+  header:SetText(TRACKER_HEADER_WORLD_QUESTS)
+  header.topPadding = 6
+  header.titleFramePool = rowPool
+  header:SetScript("OnClick", function(_, mouseButton)
+    if mouseButton == "LeftButton" and uiActions and uiActions.toggleCollapsed then
+      uiActions.toggleCollapsed()
+    end
+  end)
+end
+
+function UI:Initialize(actions)
+  if rowPool or not Adapter:IsReady() then return rowPool ~= nil end
+  uiActions = actions
+  rowPool = CreateFramePool("Button", Adapter:GetContents(), "QuestLogTitleTemplate", ResetRow)
+  CreateHeader()
+  return true
+end
+
+local function SameOrder(entries)
+  if #UI.order ~= #entries then return false end
+  for index, entry in ipairs(entries) do
+    if UI.order[index] ~= entry.questID then return false end
+  end
+  return true
+end
+
+function UI:Render(entries, collapsed)
+  if not rowPool then return end
+  if #entries == 0 then
+    self:Clear()
+    return
+  end
+
+  local needsLayout = not header:IsShown() or not SameOrder(entries)
+  local present = {}
+  for _, entry in ipairs(entries) do present[entry.questID] = true end
+  for questID, row in pairs(self.rowsByQuestID) do
+    if collapsed or not present[questID] then
+      rowPool:Release(row)
+      self.rowsByQuestID[questID] = nil
+      needsLayout = true
+    end
+  end
+
+  local layoutIndex = Adapter:GetInsertionLayoutIndex()
+  header.layoutIndex = layoutIndex
+  header:ClearAllPoints()
+  header:SetPoint("TOPLEFT", Adapter:GetContents(), "TOPLEFT", 1, -6)
+  header:Show()
+  layoutIndex = layoutIndex + 0.001
+  wipe(self.order)
+
+  if not collapsed then
+    Adapter:HideEmptyMessages()
+    for _, entry in ipairs(entries) do
+      local row = self.rowsByQuestID[entry.questID]
+      if not row then
+        row = rowPool:Acquire()
+        InitializeRow(row)
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT")
+        self.rowsByQuestID[entry.questID] = row
+        needsLayout = true
+      end
+      if ApplyEntry(row, entry) then needsLayout = true end
+      row.layoutIndex = layoutIndex
+      layoutIndex = layoutIndex + 0.001
+      self.order[#self.order + 1] = entry.questID
+    end
+  end
+
+  header.CollapseButton:UpdateCollapsedState(collapsed)
+  header.CollapseButton.layoutIndex = layoutIndex
+  header.CollapseButton:Show()
+  if needsLayout then Adapter:RequestLayout() end
+end
+
+function UI:UpdateTracking(entries)
+  for _, entry in ipairs(entries) do
+    local row = self.rowsByQuestID[entry.questID]
+    if row then row.Checkbox.CheckMark:SetShown(entry.tracked) end
+  end
+end
+
+function UI:Relayout()
+  for _, row in pairs(self.rowsByQuestID) do LayoutRow(row) end
+  Adapter:RequestLayout()
+end
+
+function UI:Clear()
+  if not rowPool then return end
+  local hadContent = header and header:IsShown() or next(self.rowsByQuestID) ~= nil
+  rowPool:ReleaseAll()
+  wipe(self.rowsByQuestID)
+  wipe(self.order)
+  if header then header:Hide() end
+  if hadContent then Adapter:RequestLayout() end
+end

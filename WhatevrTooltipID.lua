@@ -1,259 +1,333 @@
-local addonName, core = ...
+local _, core = ...
 
-local trackedTooltips = setmetatable({}, { __mode = "k" })
-local WhID_Enabled = true
+local SCHEMA_VERSION = 1
+local AURA_ID_CVAR = "tooltipShowAuraSpellIDs"
+local IsSecretValue = issecretvalue or function()
+    return false
+end
 
 local LABEL_COLOR = { r = 0.60, g = 0.80, b = 1.00 }
 local VALUE_COLOR = { r = 1.00, g = 0.82, b = 0.00 }
 
-local GetSpellInfo = GetSpellInfo
-local GetCurrencyInfo = C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo
-
-local LABELS = {
-  item = "Item ID", currency = "Currency ID",
-  achievement = "Achievement ID", quest = "Quest ID",
-  spell = "Spell ID", aura = "Spell ID",
+local TYPE_DEFINITIONS = {
+    {
+        enumName = "Item",
+        label = "Item ID",
+        fields = { "id" },
+    },
+    {
+        enumName = "Currency",
+        label = "Currency ID",
+        fields = { "id" },
+    },
+    {
+        enumName = "Spell",
+        label = "Spell ID",
+        fields = { "id", "spellID" },
+    },
+    {
+        enumName = "UnitAura",
+        label = "Spell ID",
+        fields = { "spellId", "spellID" },
+        aura = true,
+    },
+    {
+        enumName = "Achievement",
+        label = "Achievement ID",
+        fields = { "id" },
+    },
+    {
+        enumName = "Quest",
+        label = "Quest ID",
+        fields = { "id", "questID" },
+    },
+    {
+        enumName = "Unit",
+        label = "NPC ID",
+        npc = true,
+    },
 }
 
-local LINK_KIND = {
-  item = "item", currency = "currency", spell = "spell",
-  achievement = "achievement", quest = "quest", questid = "quest",
+local function GetDatabase()
+    WhatevrOCDDB = type(WhatevrOCDDB) == "table" and WhatevrOCDDB or {}
+
+    local db = WhatevrOCDDB.tooltipID
+    if type(db) ~= "table" or db.schemaVersion ~= SCHEMA_VERSION then
+        db = { schemaVersion = SCHEMA_VERSION }
+        WhatevrOCDDB.tooltipID = db
+    end
+    core:PruneDatabaseTable(db, {
+        schemaVersion = true,
+        nativeAuraManaged = true,
+        nativeAuraOriginal = true,
+    })
+    return db
+end
+
+local function ReadNativeAuraIDSetting()
+    local getter = C_CVar and C_CVar.GetCVar or GetCVar
+    if type(getter) ~= "function" then
+        return false
+    end
+
+    local succeeded, value = pcall(getter, AURA_ID_CVAR)
+    if not succeeded or value == nil then
+        return false
+    end
+    return true, value == true or value == 1 or value == "1"
+end
+
+local function WriteNativeAuraIDSetting(enabled)
+    local setter = C_CVar and C_CVar.SetCVar or SetCVar
+    if type(setter) ~= "function" then
+        return false
+    end
+    return pcall(setter, AURA_ID_CVAR, enabled and "1" or "0")
+end
+
+local function SafeNumber(value)
+    if value == nil or IsSecretValue(value) then
+        return nil
+    end
+
+    local succeeded, numberValue = pcall(tonumber, value)
+    if not succeeded then
+        return nil
+    end
+    return numberValue
+end
+
+local function GetID(tooltipData, fields)
+    if not tooltipData or IsSecretValue(tooltipData) then
+        return nil
+    end
+
+    for _, field in ipairs(fields) do
+        local id = SafeNumber(tooltipData[field])
+        if id then
+            return id
+        end
+    end
+    return nil
+end
+
+local function GetNPCID(tooltipData)
+    if not tooltipData or IsSecretValue(tooltipData) then
+        return nil
+    end
+
+    local guid = tooltipData.guid
+    if type(guid) ~= "string" or IsSecretValue(guid) then
+        return nil
+    end
+
+    if C_CreatureInfo and type(C_CreatureInfo.GetCreatureID) == "function" then
+        local succeeded, npcID = pcall(C_CreatureInfo.GetCreatureID, guid)
+        if succeeded then
+            npcID = SafeNumber(npcID)
+            if npcID then
+                return npcID
+            end
+        end
+    end
+
+    local succeeded, unitType, npcID = pcall(string.match, guid, "^([^-]+)%-[^-]*%-[^-]*%-[^-]*%-[^-]*%-(%d+)%-")
+    if not succeeded or (unitType ~= "Creature" and unitType ~= "Vehicle") then
+        return nil
+    end
+    return SafeNumber(npcID)
+end
+
+local function GetDefinitionID(tooltipData, definition)
+    if definition.npc then
+        return GetNPCID(tooltipData)
+    end
+    return GetID(tooltipData, definition.fields)
+end
+
+local function ClearProcessedState(tooltip)
+    local state = tooltip and tooltip.__WhatevrTooltipIDState
+    if state then
+        state.dataInstanceID = nil
+        state.tooltipType = nil
+        state.id = nil
+    end
+end
+
+local function GetProcessedState(tooltip)
+    local state = tooltip.__WhatevrTooltipIDState
+    if state then
+        return state
+    end
+
+    state = {}
+    tooltip.__WhatevrTooltipIDState = state
+
+    if type(tooltip.HookScript) == "function" then
+        if type(tooltip.HasScript) ~= "function" or tooltip:HasScript("OnTooltipCleared") then
+            tooltip:HookScript("OnTooltipCleared", ClearProcessedState)
+        end
+        if type(tooltip.HasScript) ~= "function" or tooltip:HasScript("OnHide") then
+            tooltip:HookScript("OnHide", ClearProcessedState)
+        end
+    end
+    return state
+end
+
+local Controller = {
+    active = false,
+    hooksInstalled = false,
+    nativeAuraAvailable = false,
 }
 
-local function ClearFlags(tip)
-  tip.__WhID_item, tip.__WhID_currency, tip.__WhID_spell = nil, nil, nil
-  tip.__WhID_isAura, tip.__WhID_achv, tip.__WhID_quest = nil, nil, nil
-  tip.__WhID_link, tip.__WhID_lastLabel = nil, nil
-end
-
-local function AlreadyHasIDLine(tip, label)
-  if tip.__WhID_lastLabel == label then return true end
-  local name = tip.__WhID_name or tip:GetName()
-  tip.__WhID_name = name
-  if not name then return false end
-  local n = tip:NumLines()
-  for i = n, 1, -1 do
-    local fs = _G[name .. "TextLeft" .. i]
-    local txt = fs and fs:GetText()
-    if txt and txt:find(label, 1, true) then
-      tip.__WhID_lastLabel = label
-      return true
-    end
-  end
-  return false
-end
-
-local function AddIDLineIfEnabled(tip, kind, id)
-  if not WhID_Enabled then return end
-  if not tip or not tip:IsShown() then return end
-  local numID = tonumber(id)
-  if not numID then return end
-
-  local label = LABELS[kind] or "Spell ID"
-  if AlreadyHasIDLine(tip, label) then return end
-
-  tip:AddDoubleLine(
-    label .. ":",
-    numID,
-    LABEL_COLOR.r, LABEL_COLOR.g, LABEL_COLOR.b,
-    VALUE_COLOR.r, VALUE_COLOR.g, VALUE_COLOR.b
-  )
-  tip.__WhID_lastLabel = label
-  tip:Show()
-end
-
-local function RebuildTooltip(tip)
-  if not tip or not tip:IsShown() then return end
-
-  if tip.__WhID_link then
-    tip:ClearLines()
-    tip:SetHyperlink(tip.__WhID_link)
-  elseif tip.__WhID_currency then
-    tip:ClearLines()
-    if tip.SetCurrencyByID then
-      tip:SetCurrencyByID(tip.__WhID_currency)
-    else
-      local info = GetCurrencyInfo and GetCurrencyInfo(tip.__WhID_currency)
-      tip:AddLine((info and info.name) or "Currency", 1, 1, 1)
-    end
-  elseif tip.__WhID_spell then
-    local sid = tonumber(tip.__WhID_spell)
-    if sid then
-      tip:ClearLines()
-      if tip.SetSpellByID then
-        tip:SetSpellByID(sid)
-      else
-        tip:AddLine(GetSpellInfo(sid) or "Spell", 1, 1, 1)
-      end
-    end
-  end
-
-  if tip.__WhID_item then AddIDLineIfEnabled(tip, "item", tip.__WhID_item)
-  elseif tip.__WhID_currency then AddIDLineIfEnabled(tip, "currency", tip.__WhID_currency)
-  elseif tip.__WhID_achv then AddIDLineIfEnabled(tip, "achievement", tip.__WhID_achv)
-  elseif tip.__WhID_quest then AddIDLineIfEnabled(tip, "quest", tip.__WhID_quest)
-  elseif tip.__WhID_spell then AddIDLineIfEnabled(tip, tip.__WhID_isAura and "aura" or "spell", tip.__WhID_spell)
-  end
-end
-
-local function RefreshAllTracked()
-  for tip in pairs(trackedTooltips) do
-    if tip:IsShown() then
-      tip.__WhID_lastLabel = nil
-      RebuildTooltip(tip)
-    end
-  end
-end
-
-local function OnTooltipCleared(self)
-  ClearFlags(self)
-  trackedTooltips[self] = nil
-end
-
-local function OnTooltipHide(self)
-  ClearFlags(self)
-  trackedTooltips[self] = nil
-end
-
-local function HookTip(tip)
-  if not tip or tip.__WhID_hooked then return end
-  tip:HookScript("OnTooltipCleared", OnTooltipCleared)
-  tip:HookScript("OnHide", OnTooltipHide)
-  tip.__WhID_hooked = true
-end
-
-local function OnTooltipSetHyperlink(self, link)
-  if not link then return end
-  local t, idStr = link:match("^([^:]+):(%d+)")
-  local id = tonumber(idStr)
-  if not id then return end
-
-  ClearFlags(self)
-  self.__WhID_link = link
-  trackedTooltips[self] = true
-
-  local kind = LINK_KIND[t] or "spell"
-  if kind == "item" then
-    self.__WhID_item = id
-  elseif kind == "currency" then
-    self.__WhID_currency = id
-  elseif kind == "spell" then
-    self.__WhID_spell, self.__WhID_isAura = id, nil
-  elseif kind == "achievement" then
-    self.__WhID_achv = id
-  elseif kind == "quest" then
-    self.__WhID_quest = id
-  end
-
-  AddIDLineIfEnabled(self, kind, id)
-end
-
-local function InstallTooltipIDHooks()
-  HookTip(GameTooltip)
-  HookTip(ItemRefTooltip)
-  if ShoppingTooltip1 then HookTip(ShoppingTooltip1) end
-  if ShoppingTooltip2 then HookTip(ShoppingTooltip2) end
-
-  if TooltipDataProcessor and Enum and Enum.TooltipDataType then
-    local function track(tip)
-      ClearFlags(tip)
-      trackedTooltips[tip] = true
+function Controller:EnableNativeAuraIDs()
+    local available, enabled = ReadNativeAuraIDSetting()
+    self.nativeAuraAvailable = available
+    if not available then
+        return
     end
 
-    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tip, data)
-      local id = data and tonumber(data.id)
-      if not tip or not id then return end
-      track(tip)
-      tip.__WhID_item, tip.__WhID_link = id, data.hyperlink
-      AddIDLineIfEnabled(tip, "item", id)
-    end)
-
-    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Currency, function(tip, data)
-      local id = data and tonumber(data.id)
-      if not tip or not id then return end
-      track(tip)
-      tip.__WhID_currency = id
-      AddIDLineIfEnabled(tip, "currency", id)
-    end)
-
-    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Spell, function(tip, data)
-      if not tip or not data then return end
-      local id = tonumber(data.id or data.spellID)
-      if not id then return end
-      track(tip)
-      tip.__WhID_spell, tip.__WhID_isAura, tip.__WhID_link = id, nil, data.hyperlink
-      AddIDLineIfEnabled(tip, "spell", id)
-    end)
-
-    if Enum.TooltipDataType.UnitAura then
-      TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.UnitAura, function(tip, data)
-        if not tip or not data then return end
-        local id = tonumber(data.spellId or data.spellID)
-        if not id then return end
-        track(tip)
-        tip.__WhID_spell, tip.__WhID_isAura, tip.__WhID_link = id, true, nil
-        AddIDLineIfEnabled(tip, "aura", id)
-      end)
+    local db = GetDatabase()
+    if not db.nativeAuraManaged then
+        db.nativeAuraManaged = true
+        db.nativeAuraOriginal = enabled == true
     end
-
-    if Enum.TooltipDataType.Achievement then
-      TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Achievement, function(tip, data)
-        local id = data and tonumber(data.id)
-        if not tip or not id then return end
-        track(tip)
-        tip.__WhID_achv, tip.__WhID_link = id, data.hyperlink
-        AddIDLineIfEnabled(tip, "achievement", id)
-      end)
+    if not enabled then
+        WriteNativeAuraIDSetting(true)
     end
-
-    if Enum.TooltipDataType.Quest then
-      TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Quest, function(tip, data)
-        if not tip or not data then return end
-        local id = tonumber(data.id or data.questID)
-        if not id then return end
-        track(tip)
-        tip.__WhID_quest, tip.__WhID_link = id, data.hyperlink
-        AddIDLineIfEnabled(tip, "quest", id)
-      end)
-    end
-  end
-
-  if GameTooltip.HasScript and GameTooltip:HasScript("OnTooltipSetHyperlink") then
-    GameTooltip:HookScript("OnTooltipSetHyperlink", OnTooltipSetHyperlink)
-  end
-  if ItemRefTooltip.HasScript and ItemRefTooltip:HasScript("OnTooltipSetHyperlink") then
-    ItemRefTooltip:HookScript("OnTooltipSetHyperlink", OnTooltipSetHyperlink)
-  end
-  if ShoppingTooltip1 and ShoppingTooltip1.HasScript and ShoppingTooltip1:HasScript("OnTooltipSetHyperlink") then
-    ShoppingTooltip1:HookScript("OnTooltipSetHyperlink", OnTooltipSetHyperlink)
-  end
-  if ShoppingTooltip2 and ShoppingTooltip2.HasScript and ShoppingTooltip2:HasScript("OnTooltipSetHyperlink") then
-    ShoppingTooltip2:HookScript("OnTooltipSetHyperlink", OnTooltipSetHyperlink)
-  end
-
-  RefreshAllTracked()
 end
+
+function Controller:RestoreNativeAuraIDs()
+    local db = GetDatabase()
+    if db.nativeAuraManaged then
+        local available = ReadNativeAuraIDSetting()
+        if available then
+            WriteNativeAuraIDSetting(db.nativeAuraOriginal == true)
+            db.nativeAuraManaged = nil
+            db.nativeAuraOriginal = nil
+        end
+    end
+    self.nativeAuraAvailable = false
+end
+
+function Controller:AddID(tooltip, tooltipData, definition, tooltipType)
+    if not self.active or not tooltip or not tooltipData then
+        return
+    end
+    if type(tooltip.IsForbidden) == "function" and tooltip:IsForbidden() then
+        return
+    end
+    if definition.aura and self.nativeAuraAvailable then
+        return
+    end
+
+    local id = GetDefinitionID(tooltipData, definition)
+    if not id or type(tooltip.AddDoubleLine) ~= "function" then
+        return
+    end
+
+    local dataInstanceID = SafeNumber(tooltipData.dataInstanceID)
+    local state = GetProcessedState(tooltip)
+    if state.dataInstanceID == dataInstanceID and state.tooltipType == tooltipType and state.id == id then
+        return
+    end
+
+    state.dataInstanceID = dataInstanceID
+    state.tooltipType = tooltipType
+    state.id = id
+
+    tooltip:AddDoubleLine(
+        definition.label .. ":",
+        tostring(id),
+        LABEL_COLOR.r,
+        LABEL_COLOR.g,
+        LABEL_COLOR.b,
+        VALUE_COLOR.r,
+        VALUE_COLOR.g,
+        VALUE_COLOR.b
+    )
+    if type(tooltip.Show) == "function" then
+        tooltip:Show()
+    end
+end
+
+function Controller:InstallHooks()
+    if self.hooksInstalled then
+        return true
+    end
+    if not TooltipDataProcessor
+        or type(TooltipDataProcessor.AddTooltipPostCall) ~= "function"
+        or not Enum
+        or not Enum.TooltipDataType then
+        return false
+    end
+
+    for _, definition in ipairs(TYPE_DEFINITIONS) do
+        local tooltipType = Enum.TooltipDataType[definition.enumName]
+        if tooltipType ~= nil then
+            local callbackDefinition = definition
+            local callbackType = tooltipType
+            TooltipDataProcessor.AddTooltipPostCall(callbackType, function(tooltip, tooltipData)
+                Controller:AddID(tooltip, tooltipData, callbackDefinition, callbackType)
+            end)
+        end
+    end
+
+    self.hooksInstalled = true
+    return true
+end
+
+function Controller:SetEnabled(enabled)
+    enabled = enabled == true
+    if enabled then
+        self:InstallHooks()
+        self.active = true
+        self:EnableNativeAuraIDs()
+        return
+    end
+
+    self.active = false
+    self:RestoreNativeAuraIDs()
+end
+
+local eventFrame = CreateFrame("Frame")
+eventFrame:RegisterEvent("PLAYER_LOGOUT")
+eventFrame:SetScript("OnEvent", function()
+    Controller:RestoreNativeAuraIDs()
+end)
 
 local module = {
-  id = "tooltipid",
-  name = "Tooltip ID",
-  description = "Show item/spell/currency/quest IDs in tooltips.",
-  defaultEnabled = false,
-  showInModules = false,
+    id = "tooltipid",
+    name = "Tooltip ID",
+    description = "Show item, spell, currency, achievement, quest, and NPC IDs in tooltips.",
+    defaultEnabled = false,
+    showInModules = false,
 }
 
+core:RegisterGeneralSetting({
+    id = "WHATEVROCD_MODULE_TOOLTIPID",
+    label = "Tooltip ID",
+    tooltip = "Adds IDs to supported tooltips. Applies immediately.",
+    default = module.defaultEnabled,
+    order = 85,
+    settingsCategory = "blizzardUI",
+    settingsSection = "Tooltips and Messages",
+    get = function()
+        return core:IsModuleEnabled(module.id)
+    end,
+    set = function(value)
+        local enabled = value == true
+        core:SetModuleEnabled(module.id, enabled)
+        Controller:SetEnabled(enabled)
+    end,
+})
+
 function module:OnEnable()
-  InstallTooltipIDHooks()
+    Controller:SetEnabled(true)
 end
 
-if core and type(core.RegisterModule) == "function" then
-  core:RegisterModule(module.id, module)
-else
-  local startup = CreateFrame("Frame")
-  startup:RegisterEvent("ADDON_LOADED")
-  startup:SetScript("OnEvent", function(_, _, loadedAddon)
-    if loadedAddon == addonName then
-      module:OnEnable()
-    end
-  end)
+function module:OnDisable()
+    Controller:SetEnabled(false)
 end
+
+core:RegisterModule(module.id, module)

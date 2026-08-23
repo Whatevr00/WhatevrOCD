@@ -1,0 +1,270 @@
+local _, core = ...
+local restocking = core.Restocking
+local coordinator = core.BankCoordinator
+if not restocking or not coordinator then return end
+
+local runtimeEnabled = false
+local runs = {}
+
+local function markReason(stats, reason, itemID)
+  stats.reasons[reason] = stats.reasons[reason] or {}
+  stats.reasons[reason][itemID] = true
+end
+
+local function countSet(values)
+  local count = 0
+  for _ in pairs(values or {}) do count = count + 1 end
+  return count
+end
+
+local function sumValues(values)
+  local total = 0
+  for _, value in pairs(values or {}) do total = total + value end
+  return total
+end
+
+local function newStats()
+  return {
+    deposited = 0, withdrawn = 0, depositedItems = {}, withdrawnItems = {},
+    shortages = {}, excesses = {}, reasons = {}, failureReasons = {},
+  }
+end
+
+local function markFailure(stats, itemID, reason)
+  markReason(stats, "failed", itemID)
+  reason = reason or "unknown"
+  stats.failureReasons[reason] = (stats.failureReasons[reason] or 0) + 1
+end
+
+local function report(stats)
+  local depositedItems, withdrawnItems = countSet(stats.depositedItems), countSet(stats.withdrawnItems)
+  local short, excess = sumValues(stats.shortages), sumValues(stats.excesses)
+  if stats.deposited == 0 and stats.withdrawn == 0 and short == 0 and excess == 0 and not next(stats.reasons) then return end
+  local parts = {
+    ("deposited %d across %d item%s"):format(stats.deposited, depositedItems, depositedItems == 1 and "" or "s"),
+    ("withdrew %d across %d item%s"):format(stats.withdrawn, withdrawnItems, withdrawnItems == 1 and "" or "s"),
+  }
+  if short > 0 then parts[#parts + 1] = ("remaining short by %d"):format(short) end
+  if excess > 0 then parts[#parts + 1] = ("remaining excess %d"):format(excess) end
+  local labels = {
+    unavailable = "bank unavailable", insufficient = "insufficient bank stock", bagsFull = "bags full",
+    bankFull = "bank full", ineligible = "ineligible", failed = "transfer failed",
+  }
+  local reasonParts = {}
+  for _, reason in ipairs({ "unavailable", "insufficient", "bagsFull", "bankFull", "ineligible", "failed" }) do
+    local count = countSet(stats.reasons[reason])
+    if count > 0 then reasonParts[#reasonParts + 1] = count .. " " .. labels[reason] end
+  end
+  if #reasonParts > 0 then parts[#parts + 1] = "skipped " .. table.concat(reasonParts, ", ") end
+  local failureParts = {}
+  for reason, count in pairs(stats.failureReasons) do
+    failureParts[#failureParts + 1] = count .. " " .. reason
+  end
+  table.sort(failureParts)
+  if #failureParts > 0 then parts[#parts + 1] = "failure details: " .. table.concat(failureParts, ", ") end
+  print("|cff80c0ffWhatevrOCD|r: Restocking " .. table.concat(parts, "; ") .. ".")
+end
+
+local function currentRule(itemID)
+  return restocking:GetRules()[itemID]
+end
+
+local function runDepositPhase(serial, done)
+  local stats = runs[serial] or newStats()
+  runs[serial] = stats
+  if not runtimeEnabled or not restocking:IsEnabled() then runs[serial] = nil done() return end
+  local itemIDs, index, processRule = restocking:GetSortedRuleIDs(), 1
+  local function finishRule()
+    index = index + 1
+    processRule()
+  end
+  local function finishPhase()
+    runs[serial] = nil
+    report(stats)
+    done()
+  end
+
+  processRule = function()
+    if not coordinator:IsCycleActive(serial) then return end
+    if not runtimeEnabled or not restocking:IsEnabled() then runs[serial] = nil done() return end
+    local itemID = itemIDs[index]
+    if not itemID then finishPhase() return end
+    local rule = currentRule(itemID)
+    if not rule then finishRule() return end
+    local excess = restocking:GetCarriedCount(itemID) - rule.target
+    if excess <= 0 then
+      stats.excesses[itemID] = nil
+      finishRule()
+      return
+    end
+    if not restocking:IsBankUsable(rule.bank) then
+      stats.excesses[itemID] = excess
+      markReason(stats, "unavailable", itemID)
+      finishRule()
+      return
+    end
+    local sourceBag, sourceSlot, sourceInfo = restocking:FindSource(itemID, restocking:GetCarriedBags())
+    if not sourceInfo then
+      stats.excesses[itemID] = excess
+      markReason(stats, "failed", itemID)
+      finishRule()
+      return
+    end
+    if not restocking:IsItemAllowedInBank(itemID, sourceBag, sourceSlot, rule.bank) then
+      stats.excesses[itemID] = excess
+      markReason(stats, "ineligible", itemID)
+      finishRule()
+      return
+    end
+    local sourceCount = sourceInfo.stackCount or 0
+    local amount = math.min(excess, sourceCount)
+    if amount < 1 then
+      stats.excesses[itemID] = excess
+      markReason(stats, "bankFull", itemID)
+      finishRule()
+      return
+    end
+    local action = {
+      sourceBag = sourceBag, sourceSlot = sourceSlot, itemID = itemID,
+      amount = amount, bankType = restocking:GetBankType(rule.bank),
+    }
+    if amount < sourceCount then
+      local destinationBag, destinationSlot, capacity = restocking:FindDestination(
+        itemID, restocking:GetBankBags(rule.bank), false
+      )
+      if not destinationBag then
+        stats.excesses[itemID] = excess
+        markReason(stats, "bankFull", itemID)
+        finishRule()
+        return
+      end
+      amount = math.min(amount, capacity or 0)
+      if amount < 1 then
+        stats.excesses[itemID] = excess
+        markReason(stats, "bankFull", itemID)
+        finishRule()
+        return
+      end
+      action.mode = "placed"
+      action.destinationBag = destinationBag
+      action.destinationSlot = destinationSlot
+      action.amount = amount
+    end
+    coordinator:ExecuteTransfer(action, function(succeeded, reason)
+      if not coordinator:IsCycleActive(serial) then return end
+      if succeeded then
+        stats.deposited = stats.deposited + amount
+        stats.depositedItems[itemID] = true
+        C_Timer.After(0, processRule)
+      else
+        stats.excesses[itemID] = math.max(0, restocking:GetCarriedCount(itemID) - rule.target)
+        markFailure(stats, itemID, reason)
+        finishRule()
+      end
+    end, serial)
+  end
+  processRule()
+end
+
+local function runWithdrawalPhase(serial, done)
+  for oldSerial in pairs(runs) do
+    if oldSerial ~= serial then runs[oldSerial] = nil end
+  end
+  local stats = newStats()
+  runs[serial] = stats
+  if not runtimeEnabled or not restocking:IsEnabled() then runs[serial] = nil done() return end
+  local actions = {}
+  local reservedDestinations = {}
+  local itemIDs = restocking:GetSortedRuleIDs()
+
+  -- Build one immutable move plan from the post-deposit inventory state. Every
+  -- source is used at most once and every destination is reserved up front.
+  for _, itemID in ipairs(itemIDs) do
+    local rule = currentRule(itemID)
+    local shortage = rule and math.max(0, rule.target - restocking:GetCarriedCount(itemID)) or 0
+    if shortage > 0 then
+      stats.shortages[itemID] = shortage
+      if not restocking:IsBankUsable(rule.bank) then
+        markReason(stats, "unavailable", itemID)
+      else
+        local sources = restocking:GetSources(itemID, restocking:GetBankBags(rule.bank), true)
+        if #sources == 0 then
+          markReason(stats, "insufficient", itemID)
+        else
+          local remaining = shortage
+          local destinationUnavailable = false
+          for _, source in ipairs(sources) do
+            if remaining <= 0 then break end
+            local destinationBag, destinationSlot = restocking:FindEmptyDestination(
+              itemID, restocking:GetCarriedBags(), true, reservedDestinations
+            )
+            if not destinationBag then
+              markReason(stats, "bagsFull", itemID)
+              destinationUnavailable = true
+              break
+            end
+            local amount = math.min(source.count, remaining)
+            actions[#actions + 1] = {
+              mode = "placed",
+              sourceBag = source.bag,
+              sourceSlot = source.slot,
+              destinationBag = destinationBag,
+              destinationSlot = destinationSlot,
+              requireEmptyDestination = true,
+              itemID = itemID,
+              amount = amount,
+              bankType = restocking:GetBankType(rule.bank),
+            }
+            remaining = remaining - amount
+          end
+          if remaining > 0 and not destinationUnavailable then
+            markReason(stats, "insufficient", itemID)
+          end
+        end
+      end
+    end
+  end
+
+  local actionIndex = 1
+  local function finishPhase()
+    for _, itemID in ipairs(itemIDs) do
+      local rule = currentRule(itemID)
+      local shortage = rule and math.max(0, rule.target - restocking:GetCarriedCount(itemID)) or 0
+      stats.shortages[itemID] = shortage > 0 and shortage or nil
+    end
+    done()
+  end
+  local processAction
+  processAction = function()
+    if not coordinator:IsCycleActive(serial) then return end
+    if not runtimeEnabled or not restocking:IsEnabled() then runs[serial] = nil done() return end
+    local action = actions[actionIndex]
+    if not action then finishPhase() return end
+    coordinator:ExecuteTransfer(action, function(succeeded, reason)
+      if not coordinator:IsCycleActive(serial) then return end
+      if succeeded then
+        stats.withdrawn = stats.withdrawn + action.amount
+        stats.withdrawnItems[action.itemID] = true
+      else
+        markFailure(stats, action.itemID, reason)
+      end
+      actionIndex = actionIndex + 1
+      C_Timer.After(0, processAction)
+    end, serial)
+  end
+  processAction()
+end
+
+coordinator:RegisterPhase("restockingWithdrawals", 20, runWithdrawalPhase)
+coordinator:RegisterPhase("restockingDeposits", 30, runDepositPhase)
+
+function restocking:RefreshRuntime()
+  local enabled = runtimeEnabled and self:IsEnabled()
+  coordinator:SetPhaseEnabled("restockingDeposits", enabled)
+  coordinator:SetPhaseEnabled("restockingWithdrawals", enabled)
+end
+
+function restocking:SetRuntimeEnabled(value)
+  runtimeEnabled = value == true
+  self:RefreshRuntime()
+end

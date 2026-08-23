@@ -1,49 +1,18 @@
--- WhatevrActionBarTweaks_Options.lua
--- v1.9 (options) - Native Settings.* UI with section headers + dropdown menus
--- Change: dropdown labels updated to "Dark" / "Clear"
+-- WhatevrActionBarTweaks_options.lua
+-- Native Settings.* UI for action-bar options.
 
 local _, core = ...
 local DB
 
-local BAR_LABELS = {
-    bar1 = "Bar 1",
-    bar2 = "Bar 2",
-    bar3 = "Bar 3",
-    bar4 = "Bar 4",
-    bar5 = "Bar 5",
-    bar6 = "Bar 6",
-    bar7 = "Bar 7",
-    bar8 = "Bar 8",
-}
-
-local function SetAllBarMacroNames(enabled)
-    DB.barShowMacroNames = DB.barShowMacroNames or {}
-    for i = 1, 8 do
-        DB.barShowMacroNames["bar" .. i] = enabled
-    end
-end
+local shared = core.ActionBarTweaksShared
+local BAR_DEFINITIONS = shared.barDefinitions
+local MODE_DARK = shared.modeDark
+local MODE_CLEAR = shared.modeClear
+local NormalizeDimMode = shared.NormalizeDimMode
+local EnsureDatabase = shared.EnsureDatabase
 
 local function EnsureDefaults()
-    WhatevrOCDDB = WhatevrOCDDB or {}
-    WhatevrOCDDB.actionBarTweaks = WhatevrOCDDB.actionBarTweaks or {}
-    DB = WhatevrOCDDB.actionBarTweaks
-    DB.barDimMode = DB.barDimMode or {}
-    for i = 1, 8 do
-        local k = "bar" .. i
-        if DB.barDimMode[k] ~= "alpha" and DB.barDimMode[k] ~= "vertex" then
-            DB.barDimMode[k] = "vertex"
-        end
-    end
-    if DB.showMacroNames == nil then DB.showMacroNames = true end
-    DB.barShowMacroNames = DB.barShowMacroNames or {}
-    for i = 1, 8 do
-        local k = "bar" .. i
-        if DB.barShowMacroNames[k] == nil then
-            DB.barShowMacroNames[k] = DB.showMacroNames
-        end
-    end
-    if DB.showKeybinds == nil then DB.showKeybinds = true end
-    if DB.showBackdrop == nil then DB.showBackdrop = false end
+    DB = EnsureDatabase()
 end
 
 local function Apply()
@@ -53,11 +22,11 @@ local function Apply()
 end
 
 local function ModeToIndex(mode)
-    return (mode == "alpha") and 2 or 1
+    return (NormalizeDimMode(mode) == MODE_CLEAR) and 2 or 1
 end
 
 local function IndexToMode(idx)
-    return (idx == 2) and "alpha" or "vertex"
+    return (idx == 2) and MODE_CLEAR or MODE_DARK
 end
 
 local function GetModeOptions()
@@ -92,7 +61,6 @@ local function InitializeSettings()
     end
 
     local category = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "Action Bars")
-    _G.WhatevrOCD_ActionBarTweaks_SettingsCategory = category
 
     -- SECTION: General
     AddHeader(category, "General")
@@ -106,7 +74,6 @@ local function InitializeSettings()
         function() return DB.showMacroNames == true end,
         function(v)
             DB.showMacroNames = (v == true)
-            SetAllBarMacroNames(DB.showMacroNames)
             Apply()
         end
     )
@@ -126,6 +93,42 @@ local function InitializeSettings()
     )
     Settings.CreateCheckbox(category, keybindSetting, "When enabled, hides brackets on unbound keys by hiding unbound keybind text.")
 
+    AddHeader(category, "Interaction")
+
+    local extraActionSetting = Settings.RegisterProxySetting(
+        category,
+        "WHATEVROCD_ACTION_BAR_EXTRA_ACTION_CLICK_THROUGH",
+        Settings.VarType.Boolean,
+        "Click-Through Extra Action Art",
+        Settings.Default.False,
+        function() return DB.extraActionArtClickThrough == true end,
+        function(v)
+            DB.extraActionArtClickThrough = v == true
+            Apply()
+        end
+    )
+    Settings.CreateCheckbox(
+        category,
+        extraActionSetting,
+        "Prevents ExtraActionBarFrame, ExtraAbilityContainer, and ZoneAbilityFrame.Style art from intercepting mouse input."
+    )
+
+    AddHeader(category, "Visuals")
+
+    local rangeTintSetting = Settings.RegisterProxySetting(
+        category,
+        "WHATEVROCD_ACTION_BAR_SHOW_OUT_OF_RANGE_TINT",
+        Settings.VarType.Boolean,
+        "Tint Out-of-Range Icons Red",
+        Settings.Default.True,
+        function() return DB.showOutOfRangeTint ~= false end,
+        function(v)
+            DB.showOutOfRangeTint = (v == true)
+            Apply()
+        end
+    )
+    Settings.CreateCheckbox(category, rangeTintSetting, "Adds a red tint over an action icon while its target is out of range.")
+
     local backdropSetting = Settings.RegisterProxySetting(
         category,
         "WHATEVROCD_ACTION_BAR_SHOW_BACKDROP",
@@ -140,13 +143,41 @@ local function InitializeSettings()
     )
     Settings.CreateCheckbox(category, backdropSetting, "Optional dark square behind action icons.")
 
+    local decimalCooldownSetting = Settings.RegisterProxySetting(
+        category,
+        "WHATEVROCD_ACTION_BAR_SHOW_COOLDOWN_DECIMALS",
+        Settings.VarType.Boolean,
+        "Show Decimal Cooldowns Below 10 Seconds",
+        Settings.Default.False,
+        function() return DB.showCooldownDecimals == true end,
+        function(v)
+            DB.showCooldownDecimals = (v == true)
+            Apply()
+        end
+    )
+    Settings.CreateCheckbox(category, decimalCooldownSetting, "Uses the native cooldown formatter for tenths of a second below 10 seconds.")
+
+    local classColorCooldownSetting = Settings.RegisterProxySetting(
+        category,
+        "WHATEVROCD_ACTION_BAR_CLASS_COLOR_COOLDOWN_TEXT",
+        Settings.VarType.Boolean,
+        "Use Class-Colored Cooldown Text",
+        Settings.Default.True,
+        function() return DB.useClassColorCooldownText ~= false end,
+        function(v)
+            DB.useClassColorCooldownText = (v == true)
+            Apply()
+        end
+    )
+    Settings.CreateCheckbox(category, classColorCooldownSetting, "Colors native action-button cooldown numbers using your class color.")
+
     -- SECTION: Action Bars On Cooldown Mode
     AddHeader(category, "Action Bars On Cooldown Mode")
 
-    local ordered = { "bar1","bar2","bar3","bar4","bar5","bar6","bar7","bar8" }
-    for _, barKey in ipairs(ordered) do
+    for _, definition in ipairs(BAR_DEFINITIONS) do
+        local barKey = definition.key
         local settingID = "WHATEVROCD_ACTION_BAR_DIM_MODE_" .. barKey:upper()
-        local label = BAR_LABELS[barKey] or barKey
+        local label = definition.label
 
         local barSetting = Settings.RegisterProxySetting(
             category,

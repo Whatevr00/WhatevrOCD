@@ -1,358 +1,427 @@
-local addonName, core = ...
+local _, core = ...
 
-local defaults = {
-  texture = "blizzard",
-  titleSize = 12,
-  barSpacing = 4,
+local DamageMeterModule = core.DamageMeter or {}
+core.DamageMeter = DamageMeterModule
+
+local SCHEMA_VERSION = 1
+local DB_KEYS = { schemaVersion=true, texture=true, titleSize=true, hideOutsideInstance=true, windowTweaks=true, askResetOnInstance=true }
+
+DamageMeterModule.DEFAULTS = {
+    texture = "blizzard",
+    titleSize = 12,
+    hideOutsideInstance = false,
+    windowTweaks = false,
+    askResetOnInstance = false,
 }
 
-local textureChoices = {
-  blizzard = {
-    label = "Blizzard",
-    atlas = "UI-HUD-CoolDownManager-Bar",
-  },
-  flat = {
-    label = "Flat",
-    texture = "Interface\\Buttons\\WHITE8X8",
-  },
-  raid = {
-    label = "Raid",
-    texture = "Interface\\RaidFrame\\Raid-Bar-Hp-Fill",
-  },
-  smooth = {
-    label = "Smooth",
-    texture = "Interface\\TargetingFrame\\UI-StatusBar",
-  },
+DamageMeterModule.TEXTURES = {
+    blizzard = {
+        label = "Blizzard",
+        atlas = "UI-HUD-CoolDownManager-Bar",
+    },
+    flat = {
+        label = "Flat",
+        texture = "Interface\\Buttons\\WHITE8X8",
+    },
+    raid = {
+        label = "Raid",
+        texture = "Interface\\RaidFrame\\Raid-Bar-Hp-Fill",
+    },
+    smooth = {
+        label = "Smooth",
+        texture = "Interface\\TargetingFrame\\UI-StatusBar",
+    },
 }
 
-local textureOrder = {
-  "blizzard",
-  "flat",
-  "raid",
-  "smooth",
+DamageMeterModule.TEXTURE_ORDER = {
+    "blizzard",
+    "flat",
+    "raid",
+    "smooth",
 }
 
-local hooksInstalled = false
+function DamageMeterModule:InitializeDatabase()
+    WhatevrOCDDB = type(WhatevrOCDDB) == "table" and WhatevrOCDDB or {}
 
-local function ensureDB()
-  WhatevrOCDDB = WhatevrOCDDB or {}
-  WhatevrOCDDB.damageMeter = type(WhatevrOCDDB.damageMeter) == "table" and WhatevrOCDDB.damageMeter or {}
-
-  local db = WhatevrOCDDB.damageMeter
-  if not textureChoices[db.texture] then
-    db.texture = defaults.texture
-  end
-  if type(db.titleSize) ~= "number" then
-    db.titleSize = defaults.titleSize
-  end
-  if type(db.barSpacing) ~= "number" then
-    db.barSpacing = defaults.barSpacing
-  end
-end
-
-local function getDB()
-  ensureDB()
-  return WhatevrOCDDB.damageMeter
-end
-
-local function applyEntryTexture(entry)
-  if not entry or type(entry.GetStatusBar) ~= "function" then
-    return
-  end
-
-  local db = getDB()
-  if entry.whatevrOCDTexture == db.texture then
-    return
-  end
-
-  local definition = textureChoices[db.texture] or textureChoices[defaults.texture]
-  local statusBar = entry:GetStatusBar()
-  if not statusBar then
-    return
-  end
-
-  if definition.atlas then
-    local texture = statusBar:GetStatusBarTexture()
-    if texture and texture.SetAtlas then
-      texture:SetAtlas(definition.atlas)
-    end
-  elseif definition.texture then
-    statusBar:SetStatusBarTexture(definition.texture)
-    local texture = statusBar:GetStatusBarTexture()
-    if texture and texture.SetTexCoord then
-      texture:SetTexCoord(0, 1, 0, 1)
-    end
-  end
-
-  entry.whatevrOCDTexture = db.texture
-
-  -- SetStatusBarTexture can replace the fill texture, so ask Blizzard to
-  -- reapply the entry's class/source color to the new texture object.
-  entry.statusBarColor = nil
-  if type(entry.UpdateStatusBarColor) == "function" then
-    entry:UpdateStatusBarColor()
-  end
-end
-
-local function applyTitleSizeToFontString(fontString)
-  if not fontString or type(fontString.GetFont) ~= "function" or type(fontString.SetFont) ~= "function" then
-    return
-  end
-
-  local font, _, flags = fontString:GetFont()
-  if font then
-    fontString:SetFont(font, getDB().titleSize, flags)
-  end
-end
-
-local function applyWindowStyle(sessionWindow)
-  if not sessionWindow then
-    return
-  end
-
-  if type(sessionWindow.GetSessionTimerFontString) == "function" then
-    applyTitleSizeToFontString(sessionWindow:GetSessionTimerFontString())
-  end
-  if type(sessionWindow.GetDamageMeterTypeName) == "function" then
-    applyTitleSizeToFontString(sessionWindow:GetDamageMeterTypeName())
-  end
-  if type(sessionWindow.GetSessionName) == "function" then
-    applyTitleSizeToFontString(sessionWindow:GetSessionName())
-  end
-
-  local function applyToChildren(frame)
-    if not frame or type(frame.GetChildren) ~= "function" then
-      return
+    local db = WhatevrOCDDB.damageMeter
+    if type(db) ~= "table" or db.schemaVersion ~= SCHEMA_VERSION then
+        db = { schemaVersion = SCHEMA_VERSION }
+        WhatevrOCDDB.damageMeter = db
     end
 
-    for _, child in ipairs({ frame:GetChildren() }) do
-      applyEntryTexture(child)
-      applyToChildren(child)
+    if not self.TEXTURES[db.texture] then
+        db.texture = self.DEFAULTS.texture
     end
-  end
-
-  applyToChildren(sessionWindow)
-end
-
-local function applyAllSettings()
-  local damageMeter = _G.DamageMeter
-  if not damageMeter then
-    return
-  end
-
-  local db = getDB()
-  if type(damageMeter.SetBarSpacing) == "function" then
-    damageMeter:SetBarSpacing(db.barSpacing)
-  end
-
-  if type(damageMeter.ForEachSessionWindow) == "function" then
-    damageMeter:ForEachSessionWindow(applyWindowStyle)
-  end
-end
-
-local function installDamageMeterHooks()
-  if hooksInstalled or not _G.DamageMeter then
-    return
-  end
-
-  hooksInstalled = true
-
-  if DamageMeterEntryMixin and type(DamageMeterEntryMixin.SetBarHeight) == "function" then
-    hooksecurefunc(DamageMeterEntryMixin, "SetBarHeight", function(entry)
-      applyEntryTexture(entry)
-    end)
-  end
-
-  if DamageMeterMixin and type(DamageMeterMixin.SetupSessionWindow) == "function" then
-    hooksecurefunc(DamageMeterMixin, "SetupSessionWindow", function(_, _, windowData)
-      if windowData then
-        applyWindowStyle(windowData.sessionWindow)
-      end
-    end)
-  end
-
-  applyAllSettings()
-end
-
-local function addHeader(category, text)
-  if SettingsPanel and SettingsPanel.GetLayout and type(CreateSettingsListSectionHeaderInitializer) == "function" then
-    local layout = SettingsPanel:GetLayout(category)
-    layout:AddInitializer(CreateSettingsListSectionHeaderInitializer(text))
-  end
-end
-
-local function createSettingsPanel()
-  if not Settings
-    or not Settings.RegisterVerticalLayoutSubcategory
-    or not Settings.RegisterProxySetting
-    or not Settings.CreateDropdown
-    or not Settings.CreateSlider
-    or not Settings.CreateSliderOptions then
-    return
-  end
-
-  local rootCategory = core and core.GetRootCategory and core:GetRootCategory() or nil
-  if not rootCategory then
-    return
-  end
-
-  local category = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "Damage Meter")
-
-  WhatevrOCDDB.features = type(WhatevrOCDDB.features) == "table" and WhatevrOCDDB.features or {}
-  if WhatevrOCDDB.features.hideDmgMeterWhenNotInInstance == nil then
-    WhatevrOCDDB.features.hideDmgMeterWhenNotInInstance = false
-  end
-  local hideOutsideInstanceSetting = Settings.RegisterProxySetting(
-    category,
-    "WHATEVROCD_FEATURE_HIDEDMGMETERWHENNOTININSTANCE",
-    Settings.VarType.Boolean,
-    "Hide Damage Meter when not in an Instance.",
-    Settings.Default.False,
-    function()
-      return WhatevrOCDDB.features.hideDmgMeterWhenNotInInstance == true
-    end,
-    function(value)
-      WhatevrOCDDB.features.hideDmgMeterWhenNotInInstance = value == true
-      if StaticPopup_Show then
-        StaticPopup_Show("CONFIG_RL")
-      end
+    if type(db.titleSize) ~= "number" or db.titleSize < 8 or db.titleSize > 20 then
+        db.titleSize = self.DEFAULTS.titleSize
     end
-  )
-  Settings.CreateCheckbox(
-    category,
-    hideOutsideInstanceSetting,
-    "Hides the Damage Meter when not inside an Instance. Requires Reload to Apply."
-  )
-
-  addHeader(category, "Appearance")
-
-  local textureSetting = Settings.RegisterProxySetting(
-    category,
-    "WHATEVROCD_DAMAGE_METER_TEXTURE",
-    Settings.VarType.String,
-    "Bar Texture",
-    defaults.texture,
-    function()
-      return getDB().texture
-    end,
-    function(value)
-      if textureChoices[value] then
-        getDB().texture = value
-        if _G.DamageMeter and type(_G.DamageMeter.ForEachSessionWindow) == "function" then
-          _G.DamageMeter:ForEachSessionWindow(function(sessionWindow)
-            local function clearTextureMarker(frame)
-              if not frame or type(frame.GetChildren) ~= "function" then
-                return
-              end
-              for _, child in ipairs({ frame:GetChildren() }) do
-                child.whatevrOCDTexture = nil
-                clearTextureMarker(child)
-              end
-            end
-            clearTextureMarker(sessionWindow)
-          end)
+    if type(db.hideOutsideInstance) ~= "boolean" then
+        db.hideOutsideInstance = self.DEFAULTS.hideOutsideInstance
+    end
+    local legacy = type(WhatevrOCDDB.convenience) == "table" and WhatevrOCDDB.convenience or nil
+    local legacyModules = WhatevrOCDDB.core and WhatevrOCDDB.core.modulesEnabled
+    local legacyActive = type(legacyModules) == "table" and rawget(legacyModules, "convenience") == true
+    if type(db.windowTweaks) ~= "boolean" then
+        local value = legacy and rawget(legacy, "damageMeterWindowTweaks")
+        if value ~= nil then
+            db.windowTweaks = legacyActive and value == true
+        else
+            db.windowTweaks = legacy ~= nil and legacyActive
         end
-        applyAllSettings()
-      end
     end
-  )
-
-  local function getTextureOptions()
-    local options = {}
-    for _, key in ipairs(textureOrder) do
-      local label = textureChoices[key].label
-      options[#options + 1] = {
-        controlType = Settings.ControlType.Radio,
-        label = label,
-        text = label,
-        value = key,
-      }
+    if type(db.askResetOnInstance) ~= "boolean" then
+        local value = legacy and rawget(legacy, "askDamageMeterReset")
+        if value ~= nil then
+            db.askResetOnInstance = legacyActive and value == true
+        else
+            db.askResetOnInstance = legacy ~= nil and legacyActive
+        end
     end
-    return options
-  end
+    core:PruneDatabaseTable(db, DB_KEYS)
 
-  Settings.CreateDropdown(category, textureSetting, getTextureOptions, "Texture used by all Blizzard damage-meter bars.")
+    self.db = db
+end
 
-  local function createNumberSlider(settingID, variable, label, defaultValue, minimum, maximum, step, tooltip)
-    local setting = Settings.RegisterProxySetting(
-      category,
-      settingID,
-      Settings.VarType.Number,
-      label,
-      defaultValue,
-      function()
-        return getDB()[variable]
-      end,
-      function(value)
-        getDB()[variable] = value
-        applyAllSettings()
-      end
-    )
-    local options = Settings.CreateSliderOptions(minimum, maximum, step)
-    if MinimalSliderWithSteppersMixin and MinimalSliderWithSteppersMixin.Label then
-      options:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right)
+local Controller = {
+    active = false,
+    eventsRegistered = false,
+    hooksInstalled = false,
+    scheduled = false,
+    stylePending = false,
+    visibilityPending = false,
+}
+DamageMeterModule.Controller = Controller
+local windowStates = setmetatable({}, { __mode = "k" })
+local wasInInstance = false
+
+StaticPopupDialogs.WHATEVROCD_DAMAGE_METER_RESET = {
+    text = "Reset the built-in damage meter for this instance?",
+    button1 = YES,
+    button2 = NO,
+    OnAccept = function()
+        if C_DamageMeter and C_DamageMeter.ResetAllCombatSessions then
+            C_DamageMeter.ResetAllCombatSessions()
+        end
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+}
+
+function Controller:MaybeAskForReset()
+    local inInstance = IsInInstance()
+    if not inInstance then wasInInstance = false; return end
+    if wasInInstance or not DamageMeterModule.db.askResetOnInstance then return end
+    wasInInstance = true
+    if not C_DamageMeter or not C_DamageMeter.IsDamageMeterAvailable or not C_DamageMeter.IsDamageMeterAvailable() then return end
+    local sessions = C_DamageMeter.GetAvailableCombatSessions and C_DamageMeter.GetAvailableCombatSessions()
+    if sessions and #sessions > 0 then StaticPopup_Show("WHATEVROCD_DAMAGE_METER_RESET") end
+end
+
+function Controller:ApplyWindowTweaks()
+    local damageMeter = _G.DamageMeter
+    if not damageMeter or type(damageMeter.windowDataList) ~= "table" then return end
+    local enabled = DamageMeterModule.db.windowTweaks == true
+    local firstWidth, firstHeight
+    for index = 1, #damageMeter.windowDataList do
+        local window = _G["DamageMeterSessionWindow" .. index]
+        if window then
+            local state = windowStates[window]
+            if not state then
+                state = { width=window:GetWidth(), height=window:GetHeight(), headerShown=window.Header and window.Header:IsShown() }
+                windowStates[window] = state
+            end
+            if index == 1 then firstWidth, firstHeight = window:GetSize()
+            elseif enabled and firstWidth and firstHeight then window:SetSize(firstWidth, firstHeight)
+            else window:SetSize(state.width, state.height) end
+            if enabled and window.Header and not state.replacement then
+                local replacement = window:CreateTexture(nil, "OVERLAY")
+                replacement:SetAtlas("UI-QuestTracker-Primary-Objective-Header", true)
+                local firstPoint = { window.Header:GetPoint(1) }
+                local secondPoint = { window.Header:GetPoint(2) }
+                if firstPoint[1] then replacement:SetPoint(firstPoint[1],firstPoint[2],firstPoint[3],0,6) end
+                if secondPoint[1] then replacement:SetPoint(secondPoint[1],secondPoint[2],secondPoint[3],0,6) end
+                state.replacement = replacement
+            end
+            if state.replacement then state.replacement:SetShown(enabled) end
+            if window.Header then
+                if enabled then window.Header:Hide() else window.Header:SetShown(state.headerShown) end
+            end
+        end
     end
-    Settings.CreateSlider(category, setting, options, tooltip)
-  end
+end
 
-  createNumberSlider(
-    "WHATEVROCD_DAMAGE_METER_TITLE_SIZE",
-    "titleSize",
-    "Title Size",
-    defaults.titleSize,
-    8,
-    20,
-    1,
-    "Font size for the meter type, session, and timer in every damage-meter window."
-  )
-  createNumberSlider(
-    "WHATEVROCD_DAMAGE_METER_BAR_SPACING",
-    "barSpacing",
-    "Bar Spacing",
-    defaults.barSpacing,
-    0,
-    10,
-    1,
-    "Vertical space between damage-meter bars."
-  )
+local function ApplyEntryTexture(entry)
+    if not Controller.active or not DamageMeterModule.db or not entry or type(entry.GetStatusBar) ~= "function" then
+        return
+    end
 
-  Settings.RegisterAddOnCategory(category)
+    local textureKey = DamageMeterModule.db.texture
+    if entry.whatevrOCDTexture == textureKey then
+        return
+    end
+
+    local statusBar = entry:GetStatusBar()
+    local definition = DamageMeterModule.TEXTURES[textureKey]
+    if not statusBar or not definition then
+        return
+    end
+
+    local oldTexture = statusBar:GetStatusBarTexture()
+    local red, green, blue, alpha
+    if oldTexture and type(oldTexture.GetVertexColor) == "function" then
+        red, green, blue, alpha = oldTexture:GetVertexColor()
+    end
+
+    if definition.atlas then
+        if oldTexture and type(oldTexture.SetAtlas) == "function" then
+            oldTexture:SetAtlas(definition.atlas)
+        end
+    else
+        statusBar:SetStatusBarTexture(definition.texture)
+        local fill = statusBar:GetStatusBarTexture()
+        if fill and type(fill.SetTexCoord) == "function" then
+            fill:SetTexCoord(0, 1, 0, 1)
+        end
+    end
+
+    local fill = statusBar:GetStatusBarTexture()
+    if not fill then
+        return
+    end
+    if red and type(fill.SetVertexColor) == "function" then
+        fill:SetVertexColor(red, green, blue, alpha or 1)
+    end
+
+    entry.whatevrOCDTexture = textureKey
+end
+
+local function ApplyTitleSize(fontString)
+    if not fontString or type(fontString.GetFont) ~= "function" or type(fontString.SetFont) ~= "function" then
+        return
+    end
+
+    local font, currentSize, flags = fontString:GetFont()
+    local desiredSize = DamageMeterModule.db.titleSize
+    if font and currentSize ~= desiredSize then
+        fontString:SetFont(font, desiredSize, flags)
+    end
+end
+
+local function ApplyWindowStyle(sessionWindow)
+    if not sessionWindow then
+        return
+    end
+
+    if type(sessionWindow.GetSessionTimerFontString) == "function" then
+        ApplyTitleSize(sessionWindow:GetSessionTimerFontString())
+    end
+    if type(sessionWindow.GetDamageMeterTypeName) == "function" then
+        ApplyTitleSize(sessionWindow:GetDamageMeterTypeName())
+    end
+    if type(sessionWindow.GetSessionName) == "function" then
+        ApplyTitleSize(sessionWindow:GetSessionName())
+    end
+
+    if type(sessionWindow.ForEachEntryFrame) == "function" then
+        sessionWindow:ForEachEntryFrame(ApplyEntryTexture)
+    end
+    if type(sessionWindow.GetLocalPlayerEntry) == "function" then
+        ApplyEntryTexture(sessionWindow:GetLocalPlayerEntry())
+    end
+    if type(sessionWindow.GetSourceWindow) == "function" then
+        local sourceWindow = sessionWindow:GetSourceWindow()
+        if sourceWindow and type(sourceWindow.ForEachEntryFrame) == "function" then
+            sourceWindow:ForEachEntryFrame(ApplyEntryTexture)
+        end
+    end
+end
+
+function Controller:ApplyStyles()
+    local damageMeter = _G.DamageMeter
+    if not self.active or not damageMeter or type(damageMeter.ForEachSessionWindow) ~= "function" then
+        return
+    end
+    damageMeter:ForEachSessionWindow(ApplyWindowStyle)
+    self:ApplyWindowTweaks()
+end
+
+function Controller:ApplyInstanceVisibility(damageMeter)
+    damageMeter = damageMeter or _G.DamageMeter
+    if not self.active or not damageMeter or not DamageMeterModule.db.hideOutsideInstance then
+        return
+    end
+
+    if type(damageMeter.IsEditing) == "function" and damageMeter:IsEditing() then
+        return
+    end
+
+    local inInstance = IsInInstance()
+    if not inInstance and damageMeter:IsShown() then
+        damageMeter:Hide()
+    end
+end
+
+function Controller:RefreshVisibility()
+    local damageMeter = _G.DamageMeter
+    if not self.active or not damageMeter then
+        return
+    end
+
+    if type(damageMeter.UpdateShownState) == "function" then
+        damageMeter:UpdateShownState()
+    else
+        self:ApplyInstanceVisibility(damageMeter)
+    end
+end
+
+function Controller:Request(style, visibility)
+    self.stylePending = self.stylePending or style == true
+    self.visibilityPending = self.visibilityPending or visibility == true
+    if not self.active or self.scheduled then
+        return
+    end
+
+    self.scheduled = true
+    C_Timer.After(0, function()
+        self.scheduled = false
+        if not self.active then
+            self.stylePending = false
+            self.visibilityPending = false
+            return
+        end
+
+        local applyStyle = self.stylePending
+        local applyVisibility = self.visibilityPending
+        self.stylePending = false
+        self.visibilityPending = false
+
+        if applyStyle then
+            self:ApplyStyles()
+        end
+        if applyVisibility then
+            self:RefreshVisibility()
+        end
+    end)
+end
+
+function Controller:RequestStyle()
+    self:Request(true, false)
+end
+
+function Controller:RequestVisibility()
+    self:Request(false, true)
+end
+
+function Controller:InstallHooks()
+    if self.hooksInstalled or not _G.DamageMeter then
+        return false
+    end
+
+    if DamageMeterEntryMixin and type(DamageMeterEntryMixin.Init) == "function" then
+        hooksecurefunc(DamageMeterEntryMixin, "Init", ApplyEntryTexture)
+    end
+    if DamageMeterMixin and type(DamageMeterMixin.SetupSessionWindow) == "function" then
+        hooksecurefunc(DamageMeterMixin, "SetupSessionWindow", function(_, _, windowData)
+            if Controller.active and windowData then
+                ApplyWindowStyle(windowData.sessionWindow)
+                C_Timer.After(0, function() if Controller.active then Controller:ApplyWindowTweaks() end end)
+            end
+        end)
+    end
+    for _, method in ipairs({ "SetNumWindows", "UpdateSessionWindows", "RefreshWindows" }) do
+        if type(DamageMeter[method]) == "function" then
+            hooksecurefunc(DamageMeter, method, function() Controller:RequestStyle() end)
+        end
+    end
+    if DamageMeterMixin and type(DamageMeterMixin.UpdateShownState) == "function" then
+        hooksecurefunc(DamageMeterMixin, "UpdateShownState", function(damageMeter)
+            Controller:ApplyInstanceVisibility(damageMeter)
+        end)
+    end
+
+    self.hooksInstalled = true
+    return true
+end
+
+function Controller:InitializeBlizzardDamageMeter()
+    if not _G.DamageMeter then
+        return false
+    end
+
+    self:InstallHooks()
+    self:Request(true, true)
+    return true
+end
+
+local eventFrame = CreateFrame("Frame")
+eventFrame:SetScript("OnEvent", function(self, event, loadedAddon)
+    if not Controller.active then
+        return
+    end
+
+    if event == "ADDON_LOADED" then
+        if loadedAddon ~= "Blizzard_DamageMeter" then
+            return
+        end
+        self:UnregisterEvent("ADDON_LOADED")
+        Controller:InitializeBlizzardDamageMeter()
+    elseif event == "PLAYER_ENTERING_WORLD" then
+        if Controller:InitializeBlizzardDamageMeter() then
+            self:UnregisterEvent("ADDON_LOADED")
+        end
+        C_Timer.After(0.25, function() if Controller.active then Controller:MaybeAskForReset() end end)
+    elseif event == "ZONE_CHANGED_NEW_AREA" then
+        Controller:RequestVisibility()
+        C_Timer.After(0.25, function() if Controller.active then Controller:MaybeAskForReset() end end)
+    end
+end)
+
+function Controller:RegisterEvents()
+    if self.eventsRegistered then
+        return
+    end
+
+    eventFrame:RegisterEvent("ADDON_LOADED")
+    eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+    eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+    self.eventsRegistered = true
 end
 
 local module = {
-  id = "damageMeter",
-  name = "Damage Meter",
-  defaultEnabled = true,
+    id = "damageMeter",
+    name = "Damage Meter",
+    defaultEnabled = true,
 }
 
 function module:OnEnable()
-  ensureDB()
-  createSettingsPanel()
-
-  local eventFrame = CreateFrame("Frame")
-  eventFrame:RegisterEvent("ADDON_LOADED")
-  eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-  eventFrame:SetScript("OnEvent", function(_, event, loadedAddon)
-    if event == "ADDON_LOADED" and loadedAddon ~= "Blizzard_DamageMeter" then
-      return
+    if Controller.active then
+        return
     end
 
-    installDamageMeterHooks()
-    applyAllSettings()
-  end)
-
-  installDamageMeterHooks()
-end
-
-if core and type(core.RegisterModule) == "function" then
-  core:RegisterModule(module.id, module)
-else
-  local startup = CreateFrame("Frame")
-  startup:RegisterEvent("ADDON_LOADED")
-  startup:SetScript("OnEvent", function(_, _, loadedAddon)
-    if loadedAddon ~= addonName then
-      return
+    DamageMeterModule:InitializeDatabase()
+    Controller.active = true
+    Controller:RegisterEvents()
+    if DamageMeterModule.Options then
+        DamageMeterModule.Options:Register()
     end
-    module:OnEnable()
-  end)
+    if Controller:InitializeBlizzardDamageMeter() then
+        eventFrame:UnregisterEvent("ADDON_LOADED")
+    end
 end
+
+function module:OnDisable()
+    Controller.active = false
+    Controller.stylePending = false
+    Controller.visibilityPending = false
+    eventFrame:UnregisterAllEvents()
+    Controller.eventsRegistered = false
+    if DamageMeterModule.db then
+        local saved = DamageMeterModule.db.windowTweaks
+        DamageMeterModule.db.windowTweaks = false
+        Controller:ApplyWindowTweaks()
+        DamageMeterModule.db.windowTweaks = saved
+    end
+end
+
+core:RegisterModule(module.id, module)

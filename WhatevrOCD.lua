@@ -2,6 +2,74 @@ local addonName, core = ...
 
 core.modules = core.modules or {}
 core.slashSubcommands = core.slashSubcommands or {}
+core.generalSettings = core.generalSettings or {}
+core.inventoryBatchListeners = core.inventoryBatchListeners or {}
+
+local inventoryBatchOwners = {}
+local baganatorRefreshQueued = false
+local baganatorFullRefresh = false
+local baganatorRefreshReasons = {}
+
+function core:RegisterInventoryBatchListener(id, handler)
+  if type(id) ~= "string" or id == "" or type(handler) ~= "function" then return end
+  self.inventoryBatchListeners[id] = handler
+end
+
+function core:IsInventoryBatchActive()
+  return next(inventoryBatchOwners) ~= nil
+end
+
+local function notifyInventoryBatchListeners(active)
+  for _, handler in pairs(core.inventoryBatchListeners) do
+    local succeeded, message = pcall(handler, active)
+    if not succeeded and geterrorhandler then
+      local errorHandler = geterrorhandler()
+      if type(errorHandler) == "function" then errorHandler(message) end
+    end
+  end
+end
+
+function core:BeginInventoryBatch(owner)
+  if type(owner) ~= "string" or owner == "" or inventoryBatchOwners[owner] then return end
+  local wasActive = next(inventoryBatchOwners) ~= nil
+  inventoryBatchOwners[owner] = true
+  if not wasActive then notifyInventoryBatchListeners(true) end
+end
+
+function core:EndInventoryBatch(owner)
+  if type(owner) ~= "string" or not inventoryBatchOwners[owner] then return end
+  inventoryBatchOwners[owner] = nil
+  if not next(inventoryBatchOwners) then notifyInventoryBatchListeners(false) end
+end
+
+function core:SetInventoryBatchActive(active)
+  if active then self:BeginInventoryBatch("legacy") else self:EndInventoryBatch("legacy") end
+end
+
+function core:RequestBaganatorRefresh(reason)
+  if reason == nil then
+    baganatorFullRefresh = true
+  else
+    baganatorRefreshReasons[reason] = true
+  end
+  if baganatorRefreshQueued then return end
+  baganatorRefreshQueued = true
+  C_Timer.After(0.05, function()
+    baganatorRefreshQueued = false
+    local fullRefresh = baganatorFullRefresh
+    baganatorFullRefresh = false
+    local reasons = {}
+    for refreshReason in pairs(baganatorRefreshReasons) do reasons[#reasons + 1] = refreshReason end
+    wipe(baganatorRefreshReasons)
+    local api = Baganator and Baganator.API
+    if not api or type(api.RequestItemButtonsRefresh) ~= "function" then return end
+    if fullRefresh or #reasons == 0 then
+      api.RequestItemButtonsRefresh()
+    else
+      api.RequestItemButtonsRefresh(reasons)
+    end
+  end)
+end
 
 function core:RegisterSlashSubcommand(command, handler)
   if type(command) ~= "string" or command == "" or type(handler) ~= "function" then
@@ -10,8 +78,14 @@ function core:RegisterSlashSubcommand(command, handler)
   self.slashSubcommands[command:lower()] = handler
 end
 
+function core:RegisterGeneralSetting(definition)
+  if type(definition) ~= "table" or type(definition.id) ~= "string" or definition.id == "" then
+    return
+  end
+  self.generalSettings[definition.id] = definition
+end
+
 SLASH_WHATEVROCD1 = "/what"
-local legacyWhatHandlers = {}
 
 local function dispatchWhatCommand(message)
   local command = type(message) == "string" and message:match("^%s*(%S+)") or nil
@@ -19,13 +93,6 @@ local function dispatchWhatCommand(message)
   local handler = core.slashSubcommands[command]
   if handler then
     handler(message)
-    return
-  end
-
-  if command == "currency" then
-    for _, legacyHandler in pairs(legacyWhatHandlers) do
-      legacyHandler(message)
-    end
     return
   end
 
@@ -37,32 +104,58 @@ local function dispatchWhatCommand(message)
   print("|cff80c0ffWhatevrOCD|r: Available commands: " .. table.concat(commands, ", "))
 end
 
-local function shareWhatSlashCommand()
-  local currencyHandler = SlashCmdList.WHATEVRCURRENCY
-  if type(currencyHandler) == "function" and currencyHandler ~= dispatchWhatCommand then
-    legacyWhatHandlers.WHATEVRCURRENCY = currencyHandler
-  end
+SlashCmdList.WHATEVROCD = dispatchWhatCommand
 
-  SlashCmdList.WHATEVROCD = dispatchWhatCommand
-  if legacyWhatHandlers.WHATEVRCURRENCY then
-    SlashCmdList.WHATEVRCURRENCY = dispatchWhatCommand
+function core:PruneDatabaseTable(database, allowedKeys)
+  if type(database) ~= "table" or type(allowedKeys) ~= "table" then return end
+  for key in pairs(database) do
+    if not allowedKeys[key] then database[key] = nil end
   end
 end
 
-shareWhatSlashCommand()
+local ACCOUNT_DATABASE_KEYS = {
+  actionBarTweaks=true,
+  auctionHouse=true,
+  autoQuest=true,
+  bankDeposits=true,
+  characterSheet=true,
+  convenience=true,
+  automation=true,
+  blizzardUI=true,
+  combatIndicators=true,
+  mapTools=true,
+  integrations=true,
+  core=true,
+  damageMeter=true,
+  favoriteContacts=true,
+  friendNotes=true,
+  junkSeller=true,
+  paragonReputation=true,
+  petReminderState=true,
+  potionMacros=true,
+  rightClickModifier=true,
+  stackTracker=true,
+  tooltipID=true,
+  worldQuests=true,
+}
 
-local slashCompatibility = CreateFrame("Frame")
-slashCompatibility:RegisterEvent("ADDON_LOADED")
-slashCompatibility:SetScript("OnEvent", function(_, _, loadedAddon)
-  if loadedAddon == "WhatevrCurrency" then
-    shareWhatSlashCommand()
-  end
-end)
+local CHARACTER_DATABASE_KEYS = {
+  bankDeposits=true,
+  currency=true,
+  junkSeller=true,
+  restocking=true,
+}
 
 local function ensureCoreDB()
-  WhatevrOCDDB = WhatevrOCDDB or {}
-  WhatevrOCDDB.core = WhatevrOCDDB.core or {}
-  WhatevrOCDDB.core.modulesEnabled = WhatevrOCDDB.core.modulesEnabled or {}
+  WhatevrOCDDB = type(WhatevrOCDDB) == "table" and WhatevrOCDDB or {}
+  WhatevrOCDCharDB = type(WhatevrOCDCharDB) == "table" and WhatevrOCDCharDB or {}
+  core:PruneDatabaseTable(WhatevrOCDDB, ACCOUNT_DATABASE_KEYS)
+  core:PruneDatabaseTable(WhatevrOCDCharDB, CHARACTER_DATABASE_KEYS)
+  core:PruneDatabaseTable(WhatevrOCDDB.favoriteContacts, { version=true, realms=true })
+  WhatevrOCDDB.core = type(WhatevrOCDDB.core) == "table" and WhatevrOCDDB.core or {}
+  WhatevrOCDDB.core.modulesEnabled = type(WhatevrOCDDB.core.modulesEnabled) == "table"
+    and WhatevrOCDDB.core.modulesEnabled or {}
+  core:PruneDatabaseTable(WhatevrOCDDB.core, { modulesEnabled = true, featureDomainsMigrationVersion = true })
 end
 
 function core:RegisterModule(moduleID, moduleDef)
@@ -76,10 +169,6 @@ function core:RegisterModule(moduleID, moduleDef)
   end
   if moduleDef.showInModules == nil then
     moduleDef.showInModules = true
-  end
-
-  if WhatevrOCDDB and WhatevrOCDDB.core and WhatevrOCDDB.core.modulesEnabled and WhatevrOCDDB.core.modulesEnabled[moduleID] == nil then
-    WhatevrOCDDB.core.modulesEnabled[moduleID] = moduleDef.defaultEnabled == true
   end
 
   self.modules[moduleID] = moduleDef
@@ -101,6 +190,25 @@ function core:IsModuleEnabled(moduleID)
   end
 
   return db.core.modulesEnabled[moduleID] == true
+end
+
+function core:SetModuleEnabled(moduleID, enabled)
+  ensureCoreDB()
+  local moduleDef = self.modules[moduleID]
+  if not moduleDef then return false end
+  enabled = enabled == true
+  WhatevrOCDDB.core.modulesEnabled[moduleID] = enabled ~= (moduleDef.defaultEnabled == true) and enabled or nil
+  return true
+end
+
+local function normalizeModuleSettings()
+  local settings = WhatevrOCDDB.core.modulesEnabled
+  for moduleID, enabled in pairs(settings) do
+    local moduleDef = core.modules[moduleID]
+    if not moduleDef or type(enabled) ~= "boolean" or enabled == (moduleDef.defaultEnabled == true) then
+      settings[moduleID] = nil
+    end
+  end
 end
 
 local function addHeader(category, text)
@@ -128,6 +236,9 @@ function core:AddSettingsSummary(category, text)
     return 90
   end
   function initializer:InitFrame(frame)
+    if not frame.cbrHandles then
+      frame.cbrHandles = Settings.CreateCallbackHandleContainer()
+    end
     local title = frame and frame.Title
     if not title then
       return
@@ -190,7 +301,7 @@ local function createCoreSettingsPage()
         return core:IsModuleEnabled(moduleID)
       end,
       function(value)
-        WhatevrOCDDB.core.modulesEnabled[moduleID] = (value == true)
+        core:SetModuleEnabled(moduleID, value)
         if StaticPopup_Show then
           StaticPopup_Show("CONFIG_RL")
         end
@@ -233,20 +344,38 @@ local function enableModules()
 
   for _, moduleID in ipairs(moduleIDs) do
     local moduleDef = core.modules[moduleID]
-    if core:IsModuleEnabled(moduleID) and type(moduleDef.OnEnable) == "function" then
-      moduleDef:OnEnable()
+    local enabled = core:IsModuleEnabled(moduleID)
+    local lifecycleMethod = enabled and moduleDef.OnEnable or moduleDef.OnDisable
+    if type(lifecycleMethod) == "function" then
+      local succeeded, errorMessage = xpcall(function()
+        lifecycleMethod(moduleDef)
+      end, function(message)
+        return ("WhatevrOCD module '%s' failed to %s: %s"):format(
+          moduleID,
+          enabled and "enable" or "disable",
+          tostring(message)
+        )
+      end)
+      if not succeeded then
+        local errorHandler = geterrorhandler and geterrorhandler()
+        if type(errorHandler) == "function" then
+          errorHandler(errorMessage)
+        end
+      end
     end
   end
 end
 
 local startup = CreateFrame("Frame")
 startup:RegisterEvent("ADDON_LOADED")
-startup:SetScript("OnEvent", function(_, _, loadedAddon)
+startup:SetScript("OnEvent", function(self, _, loadedAddon)
   if loadedAddon ~= addonName then
     return
   end
 
+  self:UnregisterEvent("ADDON_LOADED")
   ensureCoreDB()
+  normalizeModuleSettings()
   createCoreSettingsPage()
   enableModules()
 end)

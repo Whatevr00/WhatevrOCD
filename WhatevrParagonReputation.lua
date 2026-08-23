@@ -1,89 +1,196 @@
--- Paragon Reputation bar integration for WhatevrOCD
--- Based on Paragon Reputation 1.78 by Fail US-Ragnaros
+local _, core = ...
 
-local _,core = ...
+local PARAGON_COLOR = CreateColor(0, 0.5, 0.9)
+local PARAGON_OVERLAY_COLOR = CreateColor(0.15, 0.65, 1)
+local FALLBACK_STATUS_BAR_TEXTURE = "Interface\\TargetingFrame\\UI-StatusBar"
 
 local initialized = false
+local hookInstalled = false
+local loaderFrame
+local active = false
 
-local function CreateBarOverlay(bar)
-  local overlay = CreateFrame("Frame",nil,bar)
-  overlay:SetAllPoints(bar)
-  overlay:SetFrameLevel(bar:GetFrameLevel())
-
-  overlay.bar = overlay:CreateTexture(nil,"ARTWORK")
-  local texture = bar:GetStatusBarTexture():GetTexture()
-  bar.LeftTexture:SetDrawLayer("ARTWORK",1)
-  bar.RightTexture:SetDrawLayer("ARTWORK",1)
-  overlay.bar:SetTexture(texture == 136570 and "Interface\\TARGETINGFRAME\\UI-StatusBar" or texture)
-  overlay.bar:SetPoint("TOP",overlay)
-  overlay.bar:SetPoint("BOTTOM",overlay)
-  overlay.bar:SetPoint("LEFT",overlay)
-
-  overlay.edge = overlay:CreateTexture(nil,"ARTWORK")
-  overlay.edge:SetTexture("Interface\\CastingBar\\UI-CastingBar-Spark")
-  overlay.edge:SetPoint("CENTER",overlay.bar,"RIGHT")
-  overlay.edge:SetBlendMode("ADD")
-  overlay.edge:SetSize(38,38)
-
-  bar.WhatevrOCDParagonOverlay = overlay
+local function GetDatabase()
+  WhatevrOCDDB = WhatevrOCDDB or {}
+  WhatevrOCDDB.paragonReputation = type(WhatevrOCDDB.paragonReputation) == "table"
+    and WhatevrOCDDB.paragonReputation or {}
+  local db = WhatevrOCDDB.paragonReputation
+  if type(db.enabled) ~= "boolean" then db.enabled = true end
+  core:PruneDatabaseTable(db, { enabled=true })
+  return db
 end
 
-function core:InitializeParagonReputation()
-  if initialized then
+local function HideOverlay(reputationBar)
+  local overlay = reputationBar and reputationBar.WhatevrOCDParagonOverlay
+  if overlay then overlay:Hide() end
+end
+
+local function ApplyStatusBarTexture(sourceBar, targetBar)
+  local sourceTexture = sourceBar and sourceBar:GetStatusBarTexture()
+  local sourceAtlas = sourceTexture and sourceTexture.GetAtlas and sourceTexture:GetAtlas()
+  if sourceAtlas then
+    targetBar:SetStatusBarTexture(FALLBACK_STATUS_BAR_TEXTURE)
+    targetBar:GetStatusBarTexture():SetAtlas(sourceAtlas, false)
     return
   end
-  initialized = true
 
-  local function UpdateBar(self)
-    if not self.Content or not self.Content.ReputationBar then
-      return
-    end
-
-    local reputationBar = self.Content.ReputationBar
-    local overlay = reputationBar.WhatevrOCDParagonOverlay
-
-    if self.factionID and C_Reputation.IsFactionParagonForCurrentPlayer(self.factionID) then
-      local currentValue,threshold,_,hasRewardPending = C_Reputation.GetFactionParagonInfo(self.factionID)
-      local r,g,b = 0,.5,.9
-      local value = currentValue%threshold
-
-      if hasRewardPending then
-        self.Content.ParagonIcon.factionID = self.factionID
-        self.Content.ParagonIcon:SetPoint("CENTER",self,"RIGHT",4,0)
-        self.Content.ParagonIcon.Glow:SetShown(true)
-        self.Content.ParagonIcon.Check:SetShown(true)
-        self.Content.ParagonIcon:Show()
-
-        local over = math.max(value,1)/threshold
-        if not overlay then
-          CreateBarOverlay(reputationBar)
-          overlay = reputationBar.WhatevrOCDParagonOverlay
-        end
-        overlay:Show()
-        overlay.bar:SetWidth(overlay:GetWidth()*over)
-        overlay.bar:SetVertexColor(r+.15,g+.15,b+.15)
-        overlay.edge:SetVertexColor(r+.25,g+.25,b+.25,(over > .05 and .75) or 0)
-        value = value+threshold
-      else
-        self.Content.ParagonIcon:Hide()
-        if overlay then
-          overlay:Hide()
-        end
-      end
-
-      reputationBar:SetMinMaxValues(0,threshold)
-      reputationBar:SetValue(value)
-      reputationBar:SetStatusBarColor(r,g,b)
-      reputationBar.barProgressText = HIGHLIGHT_FONT_COLOR_CODE.." "..format(REPUTATION_PROGRESS_FORMAT,BreakUpLargeNumbers(value),BreakUpLargeNumbers(threshold))..FONT_COLOR_CODE_CLOSE
-      reputationBar.BarText:SetText("Paragon")
-      reputationBar.reputationStandingText = "Paragon"
-    elseif overlay then
-      overlay:Hide()
-    end
-  end
-
-  for _,child in ipairs({ReputationFrame.ScrollBox.ScrollTarget:GetChildren()}) do
-    UpdateBar(child)
-  end
-  hooksecurefunc(ReputationEntryMixin,"Initialize",UpdateBar)
+  local texture = sourceTexture and sourceTexture:GetTexture()
+  targetBar:SetStatusBarTexture(texture or FALLBACK_STATUS_BAR_TEXTURE)
 end
+
+local function CreateBarOverlay(reputationBar)
+  local overlay = CreateFrame("StatusBar", nil, reputationBar)
+  overlay:SetAllPoints(reputationBar)
+  overlay:SetFrameLevel(reputationBar:GetFrameLevel())
+  overlay:EnableMouse(false)
+  ApplyStatusBarTexture(reputationBar, overlay)
+  overlay:SetStatusBarColor(PARAGON_OVERLAY_COLOR:GetRGB())
+
+  local spark = overlay:CreateTexture(nil, "ARTWORK", nil, 1)
+  spark:SetTexture("Interface\\CastingBar\\UI-CastingBar-Spark")
+  spark:SetPoint("CENTER", overlay:GetStatusBarTexture(), "RIGHT")
+  spark:SetBlendMode("ADD")
+  spark:SetSize(38, 38)
+  spark:SetVertexColor(0.25, 0.75, 1)
+  overlay.spark = spark
+
+  reputationBar.WhatevrOCDParagonOverlay = overlay
+  return overlay
+end
+
+local function GetStoredRewardCount(hasRewardPending, paragonStorageLevel)
+  if not hasRewardPending then return 0 end
+  if type(paragonStorageLevel) == "number" and paragonStorageLevel > 0 then
+    return math.floor(paragonStorageLevel)
+  end
+  return 1
+end
+
+local function FormatProgressText(progress, threshold, storedRewards, tooLowLevelForParagon)
+  local progressText = HIGHLIGHT_FONT_COLOR:WrapTextInColorCode(REPUTATION_PROGRESS_FORMAT:format(
+    BreakUpLargeNumbers(progress),
+    BreakUpLargeNumbers(threshold)
+  ))
+  if storedRewards > 0 then
+    local rewardLabel = storedRewards == 1 and "reward stored" or "rewards stored"
+    progressText = ("%s  |cff4dbdff%d %s|r"):format(progressText, storedRewards, rewardLabel)
+    if tooLowLevelForParagon then
+      progressText = progressText .. "  |cffaaaaaa(unavailable at current level)|r"
+    end
+  end
+  return progressText
+end
+
+local function EnhanceReputationEntry(entry)
+  local content = entry and entry.Content
+  local reputationBar = content and content.ReputationBar
+  if not reputationBar then return end
+
+  if not active then
+    HideOverlay(reputationBar)
+    return
+  end
+
+  local factionID = entry.factionID
+  if not factionID or not C_Reputation.IsFactionParagonForCurrentPlayer(factionID) then
+    HideOverlay(reputationBar)
+    return
+  end
+
+  local currentValue, threshold, _, hasRewardPending, tooLowLevelForParagon, paragonStorageLevel =
+    C_Reputation.GetFactionParagonInfo(factionID)
+  if type(currentValue) ~= "number" or type(threshold) ~= "number" or threshold <= 0 then
+    HideOverlay(reputationBar)
+    return
+  end
+
+  local progress = currentValue % threshold
+  local storedRewards = GetStoredRewardCount(hasRewardPending, paragonStorageLevel)
+  local baseValue = hasRewardPending and threshold or progress
+
+  reputationBar:UpdateBarValues(0, threshold, baseValue)
+  reputationBar:UpdateBarColor(PARAGON_COLOR)
+  reputationBar:UpdateBarProgressText(FormatProgressText(progress, threshold, storedRewards, tooLowLevelForParagon))
+  reputationBar:UpdateReputationStandingText("Paragon")
+  reputationBar:TryShowReputationStandingText()
+
+  if not hasRewardPending then
+    HideOverlay(reputationBar)
+    return
+  end
+
+  local overlay = reputationBar.WhatevrOCDParagonOverlay or CreateBarOverlay(reputationBar)
+  ApplyStatusBarTexture(reputationBar, overlay)
+  overlay:SetMinMaxValues(0, threshold)
+  overlay:SetValue(progress)
+  overlay.spark:SetShown(progress / threshold > 0.05)
+  overlay:Show()
+end
+
+local function RefreshReputationFrame()
+  local frame = _G.ReputationFrame
+  if frame and frame:IsShown() and type(frame.Update) == "function" then frame:Update() end
+end
+
+local function InstallHook()
+  if hookInstalled then return true end
+  local mixin = _G.ReputationEntryMixin
+  if type(mixin) ~= "table" or type(mixin.Initialize) ~= "function" then return false end
+  hooksecurefunc(mixin, "Initialize", EnhanceReputationEntry)
+  hookInstalled = true
+  if loaderFrame then loaderFrame:UnregisterAllEvents() end
+  return true
+end
+
+local function WaitForReputationUI()
+  if InstallHook() then return end
+  if loaderFrame then return end
+  loaderFrame = CreateFrame("Frame")
+  loaderFrame:RegisterEvent("ADDON_LOADED")
+  loaderFrame:RegisterEvent("PLAYER_LOGIN")
+  loaderFrame:SetScript("OnEvent", function()
+    if InstallHook() then RefreshReputationFrame() end
+  end)
+end
+
+local function SetEnabled(value)
+  active = value == true
+  GetDatabase().enabled = active
+  WaitForReputationUI()
+  RefreshReputationFrame()
+end
+
+local function Initialize()
+  if initialized then return end
+  initialized = true
+  WaitForReputationUI()
+end
+
+core:RegisterGeneralSetting({
+  id = "WHATEVROCD_FEATURE_PARAGONREPUTATION",
+  label = "Paragon Reputation",
+  tooltip = "Enhances Paragon reputation bars. Applies immediately.",
+  default = true,
+  order = 50,
+  settingsCategory = "blizzardUI",
+  settingsSection = "XP and Reputation",
+  get = function() return GetDatabase().enabled == true end,
+  set = SetEnabled,
+})
+
+local module = {
+  id = "paragonReputation",
+  name = "Paragon Reputation",
+  defaultEnabled = true,
+  showInModules = false,
+}
+
+function module:OnEnable()
+  Initialize()
+  SetEnabled(GetDatabase().enabled)
+end
+
+function module:OnDisable()
+  SetEnabled(false)
+end
+
+core:RegisterModule(module.id, module)
