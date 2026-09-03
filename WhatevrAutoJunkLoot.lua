@@ -4,7 +4,6 @@ if not junk or not junk.Rules or not junk.Seller then return end
 
 local eventFrame = CreateFrame("Frame")
 local runtimeEnabled = false
-local slashRegistered = false
 
 local function onEvent(self, event, ...)
   if event == "ADDON_LOADED" then
@@ -67,35 +66,12 @@ local function disableRuntime()
   junk:RequestBaganatorRefresh()
 end
 
-local function slashHandler()
-  junk:ToggleManager()
-end
-
-local module = {
-  id = "autoJunkLoot",
-  name = "Auto Junk Loot",
-  description = "Identifies protected junk, optionally marks it in Baganator, and sells it with verification.",
-  defaultEnabled = true,
-}
-
-function module:OnEnable()
+function junk:EnableIntegration()
   junk:InitializeStore()
-  junk:SetUIEnabled(true)
-  junk:RegisterSettings()
   enableRuntime()
-  if not slashRegistered and type(core.RegisterSlashSubcommand) == "function" then
-    core:RegisterSlashSubcommand("junk", slashHandler)
-    slashRegistered = true
-  end
 end
 
-function module:OnDisable()
+function junk:DisableIntegration()
   disableRuntime()
-  junk:SetUIEnabled(false)
-  if slashRegistered and core.slashSubcommands and core.slashSubcommands.junk == slashHandler then
-    core.slashSubcommands.junk = nil
-    slashRegistered = false
-  end
+  junk:UpdateMerchantButton()
 end
-
-core:RegisterModule(module.id, module)

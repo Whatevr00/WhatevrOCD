@@ -11,15 +11,7 @@ local DEFAULTS = {
   autoCombatLog = false,
 }
 
-domains:RegisterDomain("automation", "automation", DEFAULTS, {
-  autoAcceptInvites = "autoAcceptInvites",
-  autoConfirmRoles = "autoConfirmRoles",
-  autoGossip = "autoSkipSingleGossip",
-  autoConfirmDecorPurchases = "autoConfirmDecorPurchases",
-  autoNeedCollectibles = "autoNeedCollectibles",
-  autoConfirmBindLoot = "autoConfirmBindLoot",
-  autoCombatLog = "autoCombatLog",
-})
+domains:RegisterDomain("automation", "automation", DEFAULTS)
 
 local eventFrame = CreateFrame("Frame")
 local processedRolls = {}
@@ -197,15 +189,31 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
   end
 end)
 
-for _, event in ipairs({
-  "PARTY_INVITE_REQUEST", "GROUP_INVITE_CONFIRMATION", "LFG_ROLE_CHECK_SHOW", "GOSSIP_SHOW",
-  "CONFIRM_LOOT_ROLL", "LOOT_BIND_CONFIRM", "START_LOOT_ROLL", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA",
-}) do eventFrame:RegisterEvent(event) end
+local function RefreshEvents()
+  eventFrame:UnregisterAllEvents()
+  if not domains.active then return end
+  if Enabled("autoAcceptInvites") then
+    eventFrame:RegisterEvent("PARTY_INVITE_REQUEST")
+    eventFrame:RegisterEvent("GROUP_INVITE_CONFIRMATION")
+  end
+  if Enabled("autoConfirmRoles") then eventFrame:RegisterEvent("LFG_ROLE_CHECK_SHOW") end
+  if Enabled("autoGossip") then eventFrame:RegisterEvent("GOSSIP_SHOW") end
+  if Enabled("autoConfirmBindLoot") then
+    eventFrame:RegisterEvent("CONFIRM_LOOT_ROLL")
+    eventFrame:RegisterEvent("LOOT_BIND_CONFIRM")
+  end
+  if Enabled("autoNeedCollectibles") then eventFrame:RegisterEvent("START_LOOT_ROLL") end
+  if Enabled("autoCombatLog") then
+    eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+    eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+  end
+end
 
 domains:RegisterController("automation", {
-  Initialize = function() InstallHooks(); UpdateCombatLogging() end,
-  Apply = UpdateCombatLogging,
+  Initialize = function() if Enabled("autoConfirmDecorPurchases") then InstallHooks() end; RefreshEvents(); UpdateCombatLogging() end,
+  Apply = function() if Enabled("autoConfirmDecorPurchases") then InstallHooks() end; RefreshEvents(); UpdateCombatLogging() end,
   Disable = function()
+    eventFrame:UnregisterAllEvents()
     gossipSerial = gossipSerial + 1
     if combatLogStopTimer then combatLogStopTimer:Cancel(); combatLogStopTimer = nil end
   end,

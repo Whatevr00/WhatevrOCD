@@ -4,12 +4,6 @@ if not bankDeposit then return end
 
 local settingsRegistered = false
 
-local function addHeader(category, text)
-  if SettingsPanel and SettingsPanel.GetLayout and type(CreateSettingsListSectionHeaderInitializer) == "function" then
-    SettingsPanel:GetLayout(category):AddInitializer(CreateSettingsListSectionHeaderInitializer(text))
-  end
-end
-
 local function layoutButtonRow(frame)
   local controls = frame.bankDepositControls
   if not controls then return end
@@ -79,41 +73,27 @@ function bankDeposit:RegisterSettings()
     return
   end
 
-  local rootCategory = core.GetRootCategory and core:GetRootCategory()
-  if not rootCategory then return end
+  local parentCategory = core.InventoryManager and core.InventoryManager:GetSettingsCategory()
+  if not parentCategory then return end
 
   settingsRegistered = true
-  local category = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "Warbank Manager")
-  addHeader(category, "General")
-  addButtonRow(category, {
-    leftText = "Manage Bank Items",
-    leftCallback = function() bankDeposit:ShowManager() end,
-    hint = "You can also open the item manager with /what warbank.",
-  })
-
-  local personalSetting = Settings.RegisterProxySetting(
-    category,
-    "WHATEVROCD_BANK_DEPOSITS_PERSONAL_ENABLED",
-    Settings.VarType.Boolean,
-    "Auto-deposit Personal Bank Items",
-    Settings.Default.True,
+  local category = Settings.RegisterVerticalLayoutSubcategory(parentCategory, "Deposits")
+  core.SettingsHelpers:AddHeader(category, "General")
+  core.SettingsHelpers:AddCheckbox(
+    category, "WHATEVROCD_BANK_DEPOSITS_PERSONAL_ENABLED", "Auto-deposit Personal Bank Items", true,
     function() return bankDeposit:IsDestinationEnabled("personal") end,
-    function(value) bankDeposit:SetDestinationEnabled("personal", value) end
+    function(value) bankDeposit:SetDestinationEnabled("personal", value) end,
+    "Automatically deposits configured personal-bank items when the bank opens."
   )
-  Settings.CreateCheckbox(category, personalSetting, "Automatically deposits configured personal-bank items when the bank opens.")
 
-  local warbandSetting = Settings.RegisterProxySetting(
-    category,
-    "WHATEVROCD_BANK_DEPOSITS_WARBAND_ENABLED",
-    Settings.VarType.Boolean,
-    "Auto-deposit Warband Bank Items",
-    Settings.Default.True,
+  core.SettingsHelpers:AddCheckbox(
+    category, "WHATEVROCD_BANK_DEPOSITS_WARBAND_ENABLED", "Auto-deposit Warband Bank Items", true,
     function() return bankDeposit:IsDestinationEnabled("warband") end,
-    function(value) bankDeposit:SetDestinationEnabled("warband", value) end
+    function(value) bankDeposit:SetDestinationEnabled("warband", value) end,
+    "Automatically deposits configured warband-bank items when the bank opens."
   )
-  Settings.CreateCheckbox(category, warbandSetting, "Automatically deposits configured warband-bank items when the bank opens.")
 
-  addHeader(category, "Manage Lists")
+  core.SettingsHelpers:AddHeader(category, "Manage Lists")
   addButtonRow(category, {
     leftText = "Export Warband List",
     leftCallback = function() bankDeposit:ShowExport("warband") end,

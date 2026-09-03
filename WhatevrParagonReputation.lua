@@ -1,10 +1,10 @@
 local _, core = ...
+core:RegisterDatabaseRootKey("account", "paragonReputation")
 
 local PARAGON_COLOR = CreateColor(0, 0.5, 0.9)
 local PARAGON_OVERLAY_COLOR = CreateColor(0.15, 0.65, 1)
 local FALLBACK_STATUS_BAR_TEXTURE = "Interface\\TargetingFrame\\UI-StatusBar"
 
-local initialized = false
 local hookInstalled = false
 local loaderFrame
 local active = false
@@ -143,8 +143,7 @@ end
 
 local function WaitForReputationUI()
   if InstallHook() then return end
-  if loaderFrame then return end
-  loaderFrame = CreateFrame("Frame")
+  loaderFrame = loaderFrame or CreateFrame("Frame")
   loaderFrame:RegisterEvent("ADDON_LOADED")
   loaderFrame:RegisterEvent("PLAYER_LOGIN")
   loaderFrame:SetScript("OnEvent", function()
@@ -152,17 +151,17 @@ local function WaitForReputationUI()
   end)
 end
 
-local function SetEnabled(value)
+local function SetRuntimeEnabled(value)
   active = value == true
-  GetDatabase().enabled = active
-  WaitForReputationUI()
+  if active then WaitForReputationUI()
+  elseif loaderFrame then loaderFrame:UnregisterAllEvents() end
   RefreshReputationFrame()
 end
 
-local function Initialize()
-  if initialized then return end
-  initialized = true
-  WaitForReputationUI()
+local function SetEnabled(value)
+  local enabled = value == true
+  GetDatabase().enabled = enabled
+  SetRuntimeEnabled(enabled)
 end
 
 core:RegisterGeneralSetting({
@@ -185,12 +184,11 @@ local module = {
 }
 
 function module:OnEnable()
-  Initialize()
-  SetEnabled(GetDatabase().enabled)
+  SetRuntimeEnabled(GetDatabase().enabled)
 end
 
 function module:OnDisable()
-  SetEnabled(false)
+  SetRuntimeEnabled(false)
 end
 
 core:RegisterModule(module.id, module)

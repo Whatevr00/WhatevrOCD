@@ -34,6 +34,7 @@ local EQUIPMENT_FLYOUT_SLOTS = {
 
 local slotViews = {}
 local backgroundState = {}
+local flyoutButtonStates = setmetatable({}, { __mode = "k" })
 local backgroundNames = {
     "CharacterModelFrameBackgroundOverlay",
     "CharacterModelFrameBackgroundTopLeft",
@@ -231,6 +232,11 @@ local function ConfigureEquipmentFlyoutButtons()
     for _, slotName in ipairs(EQUIPMENT_FLYOUT_SLOTS) do
         local button = _G["Character" .. slotName .. "PopoutButton"]
         if button then
+            if not flyoutButtonStates[button] then
+                local points = {}
+                for index = 1, button:GetNumPoints() do points[index] = { button:GetPoint(index) } end
+                flyoutButtonStates[button] = { width=button:GetWidth(), height=button:GetHeight(), points=points }
+            end
             button:SetWidth(13)
             button:ClearAllPoints()
             button:SetPoint("RIGHT", 11, 0)
@@ -243,6 +249,17 @@ local function ConfigureEquipmentFlyoutButtons()
             button:SetHeight(13)
         end
     end
+end
+
+function UI:RestoreEquipmentFlyoutButtonStyle()
+    for button, state in pairs(flyoutButtonStates) do
+        button:SetSize(state.width, state.height)
+        button:ClearAllPoints()
+        for _, point in ipairs(state.points) do button:SetPoint(unpack(point)) end
+    end
+    wipe(flyoutButtonStates)
+    self.pendingFlyoutButtons = false
+    self.pendingFlyoutButtonStyle = false
 end
 
 function UI:HideBackground()
@@ -297,4 +314,15 @@ function UI:ClearAllSignatures()
     for _, view in pairs(slotViews) do
         view.lastSignature = nil
     end
+end
+
+function UI:ClearCharacterSlots()
+    for _, view in pairs(slotViews) do
+        view.lastSignature = nil
+        view.lastColor = nil
+        view.itemLevel:Hide()
+        view.rank:Hide()
+        self:ApplyUpgradeIcon(view.button, nil, ICON_SIZE)
+    end
+    self:RestoreEquipmentFlyoutButtonStyle()
 end

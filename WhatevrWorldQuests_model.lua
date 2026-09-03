@@ -67,6 +67,7 @@ function Model:GetCandidateMaps(displayMapID)
 end
 
 local function RequestQuestData(questID)
+  if InCombatLockdown and InCombatLockdown() then return end
   if C_QuestLog and C_QuestLog.RequestLoadQuestByID then
     C_QuestLog.RequestLoadQuestByID(questID)
   end
@@ -74,8 +75,9 @@ end
 
 local function RequestRewardData(questID)
   if preloadRequested[questID] then return end
-  preloadRequested[questID] = true
+  if InCombatLockdown and InCombatLockdown() then return end
   if C_TaskQuest and C_TaskQuest.RequestPreloadRewardData then
+    preloadRequested[questID] = true
     C_TaskQuest.RequestPreloadRewardData(questID)
   end
 end
@@ -313,11 +315,9 @@ end
 
 function Model:RefreshTimes(entries)
   local previousOrder = {}
-  local changed = false
   for index, entry in ipairs(entries) do
     previousOrder[index] = entry.questID
     local minutes = C_TaskQuest.GetQuestTimeLeftMinutes(entry.questID)
-    if minutes ~= entry.timeLeftMinutes then changed = true end
     entry.timeLeftMinutes = minutes
     SetSortKeys(entry)
   end
@@ -326,7 +326,6 @@ function Model:RefreshTimes(entries)
     local minutes = entries[index].timeLeftMinutes
     if minutes and minutes <= 0 then
       table.remove(entries, index)
-      changed = true
     end
   end
   table.sort(entries, CompareEntries)
@@ -340,7 +339,7 @@ function Model:RefreshTimes(entries)
       end
     end
   end
-  return changed, orderChanged
+  return orderChanged
 end
 
 function Model:InvalidateQuest(questID)

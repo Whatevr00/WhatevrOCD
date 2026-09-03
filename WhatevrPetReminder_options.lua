@@ -19,19 +19,15 @@ function reminder:RegisterSettings()
   local category = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "Pet Reminder")
 
   local function addCheckbox(id, key, label, tooltip)
-    local setting = Settings.RegisterProxySetting(
-      category,
-      id,
-      Settings.VarType.Boolean,
-      label,
-      Settings.Default.False,
+    core.SettingsHelpers:AddCheckbox(
+      category, id, label, false,
       function() return reminder:GetSetting(key) == true end,
       function(value)
         reminder:SetSetting(key, value == true)
         if type(reminder.ScheduleEvaluation) == "function" then reminder:ScheduleEvaluation() end
-      end
+      end,
+      tooltip
     )
-    Settings.CreateCheckbox(category, setting, tooltip)
   end
 
   addCheckbox(

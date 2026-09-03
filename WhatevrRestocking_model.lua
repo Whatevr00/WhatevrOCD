@@ -80,17 +80,11 @@ function restocking:GetCarriedCount(itemID)
   return countItemInBags(itemID, carriedBags)
 end
 
-function restocking:GetBankCount(itemID, bank)
-  if not self:IsBankUsable(bank) then return nil end
-  return countItemInBags(itemID, self:GetBankBags(bank))
-end
-
 function restocking:GetCarriedBags()
   return carriedBags
 end
 
-function restocking:FindSource(itemID, bags, preferLargest)
-  local bestBag, bestSlot, bestInfo
+function restocking:FindSource(itemID, bags)
   for _, bag in ipairs(bags) do
     for slot = 1, C_Container.GetContainerNumSlots(bag) do
       local info = C_Container.GetContainerItemInfo(bag, slot)
@@ -98,17 +92,13 @@ function restocking:FindSource(itemID, bags, preferLargest)
       -- them. Returning the stack here prevents a multi-stack restock from
       -- being mistaken for insufficient stock between consecutive transfers.
       if info and info.itemID == itemID and (info.stackCount or 0) > 0 then
-        if not preferLargest then return bag, slot, info end
-        if not bestInfo or (info.stackCount or 0) > (bestInfo.stackCount or 0) then
-          bestBag, bestSlot, bestInfo = bag, slot, info
-        end
+        return bag, slot, info
       end
     end
   end
-  return bestBag, bestSlot, bestInfo
 end
 
-function restocking:GetSources(itemID, bags, largestFirst)
+function restocking:GetSources(itemID, bags)
   local sources = {}
   for _, bag in ipairs(bags) do
     for slot = 1, C_Container.GetContainerNumSlots(bag) do
@@ -123,7 +113,7 @@ function restocking:GetSources(itemID, bags, largestFirst)
     end
   end
   table.sort(sources, function(left, right)
-    if largestFirst and left.count ~= right.count then return left.count > right.count end
+    if left.count ~= right.count then return left.count > right.count end
     if left.bag ~= right.bag then return left.bag < right.bag end
     return left.slot < right.slot
   end)
@@ -178,18 +168,13 @@ local function slotKey(bag, slot)
   return bag .. ":" .. slot
 end
 
-function restocking:FindEmptyDestination(itemID, bags, preferReagentBag, reserved)
+function restocking:FindEmptyDestination(itemID, bags, reserved)
   local ordered = {}
-  if preferReagentBag and bagAcceptsItem(reagentBagIndex, itemID) then
+  if bagAcceptsItem(reagentBagIndex, itemID) then
     ordered[#ordered + 1] = reagentBagIndex
   end
   for _, bag in ipairs(bags) do
     if bag ~= reagentBagIndex then ordered[#ordered + 1] = bag end
-  end
-  if not preferReagentBag then
-    for _, bag in ipairs(bags) do
-      if bag == reagentBagIndex then ordered[#ordered + 1] = bag end
-    end
   end
 
   for _, bag in ipairs(ordered) do
@@ -205,18 +190,15 @@ function restocking:FindEmptyDestination(itemID, bags, preferReagentBag, reserve
   end
 end
 
-function restocking:FindDestination(itemID, bags, preferReagentBag)
+function restocking:FindDestination(itemID, bags)
   local maximum = maxStackSize(itemID)
   local ordered = {}
   local reagentBag = reagentBagIndex
-  if preferReagentBag and bagAcceptsItem(reagentBag, itemID) then ordered[#ordered + 1] = reagentBag end
   for _, bag in ipairs(bags) do
     if bag ~= reagentBag then ordered[#ordered + 1] = bag end
   end
-  if not preferReagentBag then
-    for _, bag in ipairs(bags) do
-      if bag == reagentBag then ordered[#ordered + 1] = bag end
-    end
+  for _, bag in ipairs(bags) do
+    if bag == reagentBag then ordered[#ordered + 1] = bag end
   end
 
   for _, bag in ipairs(ordered) do

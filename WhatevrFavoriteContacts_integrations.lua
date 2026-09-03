@@ -195,15 +195,28 @@ local function CreateLoader()
   loader:SetScript("OnEvent", function(_, event, addon)
     if event == "MAIL_SHOW" or addon == "Blizzard_MailUI" then AttachMail() end
     if addon == "Blizzard_ProfessionsCustomerOrders" then AttachCraft() end
+    loader:UnregisterAllEvents()
+    if mail.enabled and not mail.attached then loader:RegisterEvent("MAIL_SHOW") end
+    if (mail.enabled and not mail.attached) or (craft.enabled and not craft.attached) then
+      loader:RegisterEvent("ADDON_LOADED")
+    end
   end)
+end
+
+local function RefreshLoaderEvents()
+  if not loader then return end
+  loader:UnregisterAllEvents()
+  if mail.enabled and not mail.attached then loader:RegisterEvent("MAIL_SHOW") end
+  if (mail.enabled and not mail.attached) or (craft.enabled and not craft.attached) then
+    loader:RegisterEvent("ADDON_LOADED")
+  end
 end
 
 function Integrations:Initialize()
   mail.enabled, craft.enabled = true, true
   CreateLoader()
-  loader:RegisterEvent("ADDON_LOADED")
-  loader:RegisterEvent("MAIL_SHOW")
   TryAttachLoadedInterfaces()
+  RefreshLoaderEvents()
 end
 
 function Integrations:Shutdown()

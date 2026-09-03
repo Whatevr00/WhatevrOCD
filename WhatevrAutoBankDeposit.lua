@@ -4,8 +4,19 @@ local coordinator = core.BankCoordinator
 if not bankDeposit or not coordinator then return end
 
 local runtimeEnabled = false
-local slashRegistered = false
-local slashHandler = function() bankDeposit:ToggleManager() end
+
+local function scheduleContinuation(serial, callback)
+  C_Timer.After(0, function()
+    if not coordinator:IsCycleActive(serial) then return end
+    local succeeded, message = xpcall(callback, function(errorMessage)
+      return ("WhatevrOCD auto-bank continuation failed: %s"):format(tostring(errorMessage))
+    end)
+    if succeeded then return end
+    local errorHandler = geterrorhandler and geterrorhandler()
+    if type(errorHandler) == "function" then errorHandler(message) end
+    coordinator:CancelCycle()
+  end)
+end
 
 local function sourceBags()
   local bags = {}
@@ -158,7 +169,7 @@ local function runDepositPhase(serial, done)
       else
         stats.failed = stats.failed + 1
       end
-      C_Timer.After(0, process)
+      scheduleContinuation(serial, process)
     end, serial)
   end
   process()
@@ -166,33 +177,13 @@ end
 
 coordinator:RegisterPhase("autoBankDeposits", 10, runDepositPhase)
 
-local module = {
-  id = "autoBankDeposit",
-  name = "Warbank Manager",
-  description = "Moves selected items into personal or warband storage.",
-  defaultEnabled = true,
-}
-
-function module:OnEnable()
+function bankDeposit:EnableIntegration()
   bankDeposit:InitializeStore()
-  bankDeposit:SetUIEnabled(true)
-  bankDeposit:RegisterSettings()
   runtimeEnabled = true
   coordinator:SetPhaseEnabled("autoBankDeposits", true)
-  if not slashRegistered and type(core.RegisterSlashSubcommand) == "function" then
-    core:RegisterSlashSubcommand("warbank", slashHandler)
-    slashRegistered = true
-  end
 end
 
-function module:OnDisable()
+function bankDeposit:DisableIntegration()
   runtimeEnabled = false
   coordinator:SetPhaseEnabled("autoBankDeposits", false)
-  bankDeposit:SetUIEnabled(false)
-  if slashRegistered and core.slashSubcommands and core.slashSubcommands.warbank == slashHandler then
-    core.slashSubcommands.warbank = nil
-    slashRegistered = false
-  end
 end
-
-core:RegisterModule(module.id, module)

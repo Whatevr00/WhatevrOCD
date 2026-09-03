@@ -3,14 +3,9 @@ local _, core = ...
 local CharacterSheet = core.CharacterSheet
 local Options = {}
 CharacterSheet.Options = Options
+local SettingsHelpers = core.SettingsHelpers
 
 local SETTINGS_PREFIX = "WHATEVROCD_CHARACTER_SHEET_"
-
-local function AddHeader(category, text)
-    if SettingsPanel and SettingsPanel.GetLayout and type(CreateSettingsListSectionHeaderInitializer) == "function" then
-        SettingsPanel:GetLayout(category):AddInitializer(CreateSettingsListSectionHeaderInitializer(text))
-    end
-end
 
 local function GetThemeOptions(trackKey)
     local container = Settings.CreateControlTextContainer()
@@ -35,7 +30,7 @@ function Options:Register()
     end
 
     local category = Settings.RegisterVerticalLayoutSubcategory(root, "Character Sheet")
-    AddHeader(category, "Rarity Icons")
+    SettingsHelpers:AddHeader(category, "Rarity Icons")
 
     local function RegisterTrackSetting(track)
         local trackKey = track.key
@@ -63,7 +58,7 @@ function Options:Register()
         RegisterTrackSetting(track)
     end
 
-    AddHeader(category, "Permanent Changes")
+    SettingsHelpers:AddHeader(category, "Permanent Changes")
     core:AddSettingsSummary(
         category,
         "- Displays item levels and abbreviated upgrade tracks beside equipped items.\n"

@@ -4,12 +4,6 @@ if not junk then return end
 
 local settingsRegistered = false
 
-local function addHeader(category, text)
-  if SettingsPanel and SettingsPanel.GetLayout and type(CreateSettingsListSectionHeaderInitializer) == "function" then
-    SettingsPanel:GetLayout(category):AddInitializer(CreateSettingsListSectionHeaderInitializer(text))
-  end
-end
-
 local function layoutButtonRow(frame)
   local controls = frame.autoJunkControls
   if not controls then return end
@@ -130,39 +124,30 @@ function junk:RegisterSettings()
     or not SettingsPanel.GetLayout then
     return
   end
-  local rootCategory = core.GetRootCategory and core:GetRootCategory()
-  if not rootCategory then return end
+  local parentCategory = core.InventoryManager and core.InventoryManager:GetSettingsCategory()
+  if not parentCategory then return end
 
   settingsRegistered = true
-  local category = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "Auto Junk Loot")
+  local category = Settings.RegisterVerticalLayoutSubcategory(parentCategory, "Junk")
 
   local function settingChanged()
     if junk.Rules then junk.Rules:RefreshAll() end
   end
 
   local function addCheckbox(id, label, key, defaultValue, tooltip, callback)
-    local setting = Settings.RegisterProxySetting(
-      category,
-      id,
-      Settings.VarType.Boolean,
-      label,
-      defaultValue and Settings.Default.True or Settings.Default.False,
+    core.SettingsHelpers:AddCheckbox(
+      category, id, label, defaultValue,
       function() return junk:GetSetting(key) == true end,
       function(value)
         junk:SetSetting(key, value == true)
         settingChanged()
         if callback then callback() end
-      end
+      end,
+      tooltip
     )
-    Settings.CreateCheckbox(category, setting, tooltip)
   end
 
-  addHeader(category, "General")
-  addButtonRow(category, {
-    leftText = "Manage Junk Items",
-    leftCallback = function() junk:ShowManager("junk") end,
-    hint = "You can also open the manager with /what junk.",
-  })
+  core.SettingsHelpers:AddHeader(category, "General")
   addCheckbox(
     "WHATEVROCD_JUNK_AUTO_SELL", "Auto Sell Marked Junk", "autoSell", true,
     "Automatically sells items selected by these rules when you visit a merchant."
@@ -189,18 +174,18 @@ function junk:RegisterSettings()
   )
   addCheckbox(
     "WHATEVROCD_JUNK_MERCHANT_BUTTON", "Add Button to Merchants", "showMerchantButton", true,
-    "Adds a Junk Lists button beside the merchant filter.",
+    "Adds an Inventory Manager button beside the merchant filter.",
     function() junk:UpdateMerchantButton() end
   )
 
-  addHeader(category, "Mass Auto Include")
+  core.SettingsHelpers:AddHeader(category, "Mass Auto Include")
   addCheckbox(
     "WHATEVROCD_JUNK_ITEM_LEVEL_ENABLED", "Enable Mass Auto Include", "itemLevelEnabled", false,
     "Automatically includes equipment below the configured item level and at or below the selected rarity."
   )
   addNumberRow(category, "Include Below Item Level")
 
-  local raritySetting = Settings.RegisterProxySetting(
+  local raritySetting = core.SettingsHelpers:RegisterProxy(
     category,
     "WHATEVROCD_JUNK_MAX_RARITY",
     Settings.VarType.Number,
@@ -218,7 +203,7 @@ function junk:RegisterSettings()
     return options:GetData()
   end, "Highest rarity included by Mass Auto Include.")
 
-  addHeader(category, "Manage Lists")
+  core.SettingsHelpers:AddHeader(category, "Manage Lists")
   addButtonRow(category, {
     leftText = "Export Warband List",
     leftCallback = function() junk:ShowExport("warband") end,
@@ -230,12 +215,6 @@ function junk:RegisterSettings()
     leftCallback = function() junk:ShowExport("character") end,
     rightText = "Import Character List",
     rightCallback = function() junk:ShowImport("character") end,
-  })
-  addButtonRow(category, {
-    leftText = "Export Never Sell List",
-    leftCallback = function() junk:ShowExport("protected") end,
-    rightText = "Import Never Sell List",
-    rightCallback = function() junk:ShowImport("protected") end,
   })
   Settings.RegisterAddOnCategory(category)
 end

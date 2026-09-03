@@ -1,18 +1,43 @@
 local addonName, core = ...
 
 core.modules = core.modules or {}
+core.moduleOrder = core.moduleOrder or {}
+core.databaseMigrations = core.databaseMigrations or {}
 core.slashSubcommands = core.slashSubcommands or {}
 core.generalSettings = core.generalSettings or {}
 core.inventoryBatchListeners = core.inventoryBatchListeners or {}
+core.SettingsHelpers = core.SettingsHelpers or {}
+core.databaseRootKeys = core.databaseRootKeys or { account = {}, character = {} }
 
 local inventoryBatchOwners = {}
 local baganatorRefreshQueued = false
 local baganatorFullRefresh = false
 local baganatorRefreshReasons = {}
 
+local function reportError(message)
+  local errorHandler = geterrorhandler and geterrorhandler()
+  if type(errorHandler) == "function" then errorHandler(message) end
+end
+
+local function registerUnique(registry, kind, id, value)
+  if registry[id] ~= nil then
+    reportError(("WhatevrOCD duplicate %s registration '%s'"):format(kind, tostring(id)))
+    return false
+  end
+  registry[id] = value
+  return true
+end
+
 function core:RegisterInventoryBatchListener(id, handler)
   if type(id) ~= "string" or id == "" or type(handler) ~= "function" then return end
-  self.inventoryBatchListeners[id] = handler
+  return registerUnique(self.inventoryBatchListeners, "inventory batch listener", id, handler)
+end
+
+function core:UnregisterInventoryBatchListener(id, handler)
+  if type(id) ~= "string" or (handler ~= nil and self.inventoryBatchListeners[id] ~= handler) then return false end
+  if self.inventoryBatchListeners[id] == nil then return false end
+  self.inventoryBatchListeners[id] = nil
+  return true
 end
 
 function core:IsInventoryBatchActive()
@@ -20,12 +45,19 @@ function core:IsInventoryBatchActive()
 end
 
 local function notifyInventoryBatchListeners(active)
-  for _, handler in pairs(core.inventoryBatchListeners) do
-    local succeeded, message = pcall(handler, active)
-    if not succeeded and geterrorhandler then
-      local errorHandler = geterrorhandler()
-      if type(errorHandler) == "function" then errorHandler(message) end
-    end
+  local listeners = {}
+  for id, handler in pairs(core.inventoryBatchListeners) do
+    listeners[#listeners + 1] = { id=id, handler=handler }
+  end
+  table.sort(listeners, function(left, right) return left.id < right.id end)
+  for _, listener in ipairs(listeners) do
+    local id, handler = listener.id, listener.handler
+    local succeeded, message = xpcall(function()
+      handler(active)
+    end, function(errorMessage)
+      return ("WhatevrOCD inventory listener '%s' failed: %s"):format(id, tostring(errorMessage))
+    end)
+    if not succeeded then reportError(message) end
   end
 end
 
@@ -40,10 +72,6 @@ function core:EndInventoryBatch(owner)
   if type(owner) ~= "string" or not inventoryBatchOwners[owner] then return end
   inventoryBatchOwners[owner] = nil
   if not next(inventoryBatchOwners) then notifyInventoryBatchListeners(false) end
-end
-
-function core:SetInventoryBatchActive(active)
-  if active then self:BeginInventoryBatch("legacy") else self:EndInventoryBatch("legacy") end
 end
 
 function core:RequestBaganatorRefresh(reason)
@@ -75,15 +103,33 @@ function core:RegisterSlashSubcommand(command, handler)
   if type(command) ~= "string" or command == "" or type(handler) ~= "function" then
     return
   end
-  self.slashSubcommands[command:lower()] = handler
+  return registerUnique(self.slashSubcommands, "slash subcommand", command:lower(), handler)
+end
+
+function core:UnregisterSlashSubcommand(command, handler)
+  if type(command) ~= "string" then return false end
+  command = command:lower()
+  if handler ~= nil and self.slashSubcommands[command] ~= handler then return false end
+  if self.slashSubcommands[command] == nil then return false end
+  self.slashSubcommands[command] = nil
+  return true
 end
 
 function core:RegisterGeneralSetting(definition)
   if type(definition) ~= "table" or type(definition.id) ~= "string" or definition.id == "" then
     return
   end
-  self.generalSettings[definition.id] = definition
+  return registerUnique(self.generalSettings, "general setting", definition.id, definition)
 end
+
+function core:RegisterDatabaseRootKey(scope, key)
+  local registry = self.databaseRootKeys[scope]
+  if not registry or type(key) ~= "string" or key == "" then return false end
+  registry[key] = true
+  return true
+end
+
+core:RegisterDatabaseRootKey("account", "core")
 
 SLASH_WHATEVROCD1 = "/what"
 
@@ -92,7 +138,12 @@ local function dispatchWhatCommand(message)
   command = command and command:lower() or ""
   local handler = core.slashSubcommands[command]
   if handler then
-    handler(message)
+    local succeeded, errorMessage = xpcall(function()
+      handler(message)
+    end, function(reason)
+      return ("WhatevrOCD slash subcommand '%s' failed: %s"):format(command, tostring(reason))
+    end)
+    if not succeeded then reportError(errorMessage) end
     return
   end
 
@@ -113,54 +164,57 @@ function core:PruneDatabaseTable(database, allowedKeys)
   end
 end
 
-local ACCOUNT_DATABASE_KEYS = {
-  actionBarTweaks=true,
-  auctionHouse=true,
-  autoQuest=true,
-  bankDeposits=true,
-  characterSheet=true,
-  convenience=true,
-  automation=true,
-  blizzardUI=true,
-  combatIndicators=true,
-  mapTools=true,
-  integrations=true,
-  core=true,
-  damageMeter=true,
-  favoriteContacts=true,
-  friendNotes=true,
-  junkSeller=true,
-  paragonReputation=true,
-  petReminderState=true,
-  potionMacros=true,
-  rightClickModifier=true,
-  stackTracker=true,
-  tooltipID=true,
-  worldQuests=true,
-}
-
-local CHARACTER_DATABASE_KEYS = {
-  bankDeposits=true,
-  currency=true,
-  junkSeller=true,
-  restocking=true,
-}
-
-local function ensureCoreDB()
+local function ensureDatabaseContainers()
   WhatevrOCDDB = type(WhatevrOCDDB) == "table" and WhatevrOCDDB or {}
   WhatevrOCDCharDB = type(WhatevrOCDCharDB) == "table" and WhatevrOCDCharDB or {}
-  core:PruneDatabaseTable(WhatevrOCDDB, ACCOUNT_DATABASE_KEYS)
-  core:PruneDatabaseTable(WhatevrOCDCharDB, CHARACTER_DATABASE_KEYS)
-  core:PruneDatabaseTable(WhatevrOCDDB.favoriteContacts, { version=true, realms=true })
   WhatevrOCDDB.core = type(WhatevrOCDDB.core) == "table" and WhatevrOCDDB.core or {}
   WhatevrOCDDB.core.modulesEnabled = type(WhatevrOCDDB.core.modulesEnabled) == "table"
     and WhatevrOCDDB.core.modulesEnabled or {}
-  core:PruneDatabaseTable(WhatevrOCDDB.core, { modulesEnabled = true, featureDomainsMigrationVersion = true })
+end
+
+local function pruneDatabases()
+  core:PruneDatabaseTable(WhatevrOCDDB, core.databaseRootKeys.account)
+  core:PruneDatabaseTable(WhatevrOCDCharDB, core.databaseRootKeys.character)
+  core:PruneDatabaseTable(WhatevrOCDDB.favoriteContacts, { version=true, store=true, realms=true })
+  core:PruneDatabaseTable(WhatevrOCDDB.core, { modulesEnabled = true })
+end
+
+function core:RegisterDatabaseMigration(id, priority, handler)
+  if type(id) ~= "string" or id == "" or type(handler) ~= "function" then return end
+  return registerUnique(self.databaseMigrations, "database migration", id, {
+    id = id,
+    priority = tonumber(priority) or 100,
+    handler = handler,
+  })
+end
+
+local function runDatabaseMigrations()
+  local migrations = {}
+  for _, migration in pairs(core.databaseMigrations) do migrations[#migrations + 1] = migration end
+  table.sort(migrations, function(left, right)
+    if left.priority == right.priority then return left.id < right.id end
+    return left.priority < right.priority
+  end)
+  for _, migration in ipairs(migrations) do
+    local succeeded, message = xpcall(migration.handler, function(errorMessage)
+      return ("WhatevrOCD database migration '%s' failed: %s"):format(migration.id, tostring(errorMessage))
+    end)
+    if not succeeded then
+      reportError(message)
+      return false
+    end
+  end
+  return true
 end
 
 function core:RegisterModule(moduleID, moduleDef)
   if type(moduleID) ~= "string" or moduleID == "" or type(moduleDef) ~= "table" then
     return
+  end
+
+  if self.modules[moduleID] then
+    reportError(("WhatevrOCD duplicate module registration '%s'"):format(moduleID))
+    return false
   end
 
   moduleDef.id = moduleID
@@ -171,7 +225,9 @@ function core:RegisterModule(moduleID, moduleDef)
     moduleDef.showInModules = true
   end
 
+  self.moduleOrder[#self.moduleOrder + 1] = moduleID
   self.modules[moduleID] = moduleDef
+  return true
 end
 
 function core:GetRootCategory()
@@ -192,12 +248,47 @@ function core:IsModuleEnabled(moduleID)
   return db.core.modulesEnabled[moduleID] == true
 end
 
+local function storeModuleEnabled(moduleID, moduleDef, enabled)
+  WhatevrOCDDB.core.modulesEnabled[moduleID] = enabled ~= (moduleDef.defaultEnabled == true) and enabled or nil
+end
+
 function core:SetModuleEnabled(moduleID, enabled)
-  ensureCoreDB()
+  ensureDatabaseContainers()
   local moduleDef = self.modules[moduleID]
   if not moduleDef then return false end
   enabled = enabled == true
-  WhatevrOCDDB.core.modulesEnabled[moduleID] = enabled ~= (moduleDef.defaultEnabled == true) and enabled or nil
+  local settings = WhatevrOCDDB.core.modulesEnabled
+  local previousStored = rawget(settings, moduleID)
+  local previousEnabled = self:IsModuleEnabled(moduleID)
+  if previousEnabled == enabled then return true end
+
+  storeModuleEnabled(moduleID, moduleDef, enabled)
+  local lifecycleMethod = enabled and moduleDef.OnEnable or moduleDef.OnDisable
+  if type(lifecycleMethod) == "function" then
+    local succeeded, errorMessage = xpcall(function()
+      lifecycleMethod(moduleDef)
+    end, function(message)
+      return ("WhatevrOCD module '%s' failed to %s: %s"):format(
+        moduleID, enabled and "enable" or "disable", tostring(message)
+      )
+    end)
+    if not succeeded then
+      settings[moduleID] = previousStored
+      local rollbackMethod = enabled and moduleDef.OnDisable or moduleDef.OnEnable
+      if type(rollbackMethod) == "function" then
+        local rollbackSucceeded, rollbackError = xpcall(function()
+          rollbackMethod(moduleDef)
+        end, function(message)
+          return ("WhatevrOCD module '%s' rollback failed: %s"):format(moduleID, tostring(message))
+        end)
+        if not rollbackSucceeded then reportError(rollbackError) end
+      end
+      moduleDef.runtimeEnabled = previousEnabled
+      reportError(errorMessage)
+      return false
+    end
+  end
+  moduleDef.runtimeEnabled = enabled
   return true
 end
 
@@ -211,11 +302,46 @@ local function normalizeModuleSettings()
   end
 end
 
-local function addHeader(category, text)
-  if SettingsPanel and SettingsPanel.GetLayout and type(CreateSettingsListSectionHeaderInitializer) == "function" then
-    local layout = SettingsPanel:GetLayout(category)
-    layout:AddInitializer(CreateSettingsListSectionHeaderInitializer(text))
+function core.SettingsHelpers:AddHeader(category, text)
+  if not SettingsPanel or not SettingsPanel.GetLayout then return end
+  local initializer
+  if type(CreateSettingsListSectionHeaderInitializer) == "function" then
+    initializer = CreateSettingsListSectionHeaderInitializer(text)
+  elseif type(CreateSettingsListHeaderInitializer) == "function" then
+    initializer = CreateSettingsListHeaderInitializer(text)
   end
+  if initializer then SettingsPanel:GetLayout(category):AddInitializer(initializer) end
+end
+
+function core.SettingsHelpers:CanRegister(...)
+  if not Settings then return false end
+  for index = 1, select("#", ...) do
+    if type(Settings[select(index, ...)]) ~= "function" then return false end
+  end
+  return true
+end
+
+function core.SettingsHelpers:RegisterProxy(category, id, valueType, label, default, getter, setter)
+  if not self:CanRegister("RegisterProxySetting") then return nil end
+  local settingDefault = default
+  if valueType == Settings.VarType.Boolean then
+    settingDefault = default and Settings.Default.True or Settings.Default.False
+  end
+  return Settings.RegisterProxySetting(category, id, valueType, label, settingDefault, getter, setter)
+end
+
+function core.SettingsHelpers:AddCheckbox(category, id, label, default, getter, setter, tooltip)
+  if not self:CanRegister("RegisterProxySetting", "CreateCheckbox") then return nil end
+  local setting = self:RegisterProxy(category, id, Settings.VarType.Boolean, label, default, getter, setter)
+  return setting and Settings.CreateCheckbox(category, setting, tooltip), setting
+end
+
+function core.SettingsHelpers:AddSlider(category, id, label, default, getter, setter, minimum, maximum, step, tooltip)
+  if not self:CanRegister("RegisterProxySetting", "CreateSlider", "CreateSliderOptions") then return nil end
+  local setting = self:RegisterProxy(category, id, Settings.VarType.Number, label, default, getter, setter)
+  if not setting then return nil end
+  local options = Settings.CreateSliderOptions(minimum, maximum, step)
+  return Settings.CreateSlider(category, setting, options, tooltip), setting
 end
 
 function core:AddSettingsSummary(category, text)
@@ -272,7 +398,7 @@ local function createCoreSettingsPage()
   local category = Settings.RegisterVerticalLayoutCategory("WhatevrOCD")
   core.rootCategory = category
 
-  addHeader(category, "Modules")
+  core.SettingsHelpers:AddHeader(category, "Modules")
 
   local moduleIDs = {}
   for moduleID, moduleDef in pairs(core.modules) do
@@ -291,23 +417,22 @@ local function createCoreSettingsPage()
 
   for _, moduleID in ipairs(moduleIDs) do
     local moduleDef = core.modules[moduleID]
+    local settingModuleID = moduleID
+    local settingModuleDef = moduleDef
     local setting = Settings.RegisterProxySetting(
       category,
-      "WHATEVROCD_MODULE_" .. moduleID:upper(),
+      "WHATEVROCD_MODULE_" .. settingModuleID:upper(),
       Settings.VarType.Boolean,
-      moduleDef.name or moduleID,
-      moduleDef.defaultEnabled and Settings.Default.True or Settings.Default.False,
+      settingModuleDef.name or settingModuleID,
+      settingModuleDef.defaultEnabled and Settings.Default.True or Settings.Default.False,
       function()
-        return core:IsModuleEnabled(moduleID)
+        return core:IsModuleEnabled(settingModuleID)
       end,
       function(value)
-        core:SetModuleEnabled(moduleID, value)
-        if StaticPopup_Show then
-          StaticPopup_Show("CONFIG_RL")
-        end
+        core:SetModuleEnabled(settingModuleID, value)
       end
     )
-    Settings.CreateCheckbox(category, setting, "Requires reload to apply module enable state.")
+    Settings.CreateCheckbox(category, setting, "Applies immediately.")
   end
 
   Settings.RegisterAddOnCategory(category)
@@ -319,50 +444,48 @@ local function createCoreSettingsPage()
 end
 
 local function enableModules()
+  local registrationIndex = {}
   local moduleIDs = {}
-  for moduleID in pairs(core.modules) do
-    moduleIDs[#moduleIDs + 1] = moduleID
+  for index, moduleID in ipairs(core.moduleOrder) do
+    if core.modules[moduleID] then
+      registrationIndex[moduleID] = index
+      moduleIDs[#moduleIDs + 1] = moduleID
+    end
   end
 
   table.sort(moduleIDs, function(leftID, rightID)
     local left = core.modules[leftID]
     local right = core.modules[rightID]
-    local leftIsGeneral = leftID == "general"
-    local rightIsGeneral = rightID == "general"
-
-    if leftIsGeneral ~= rightIsGeneral then
-      return leftIsGeneral
-    end
-
-    local leftName = (left.settingsName or left.name or leftID):lower()
-    local rightName = (right.settingsName or right.name or rightID):lower()
-    if leftName == rightName then
-      return leftID < rightID
-    end
-    return leftName < rightName
+    local leftPriority = tonumber(left.lifecyclePriority) or 100
+    local rightPriority = tonumber(right.lifecyclePriority) or 100
+    if leftPriority ~= rightPriority then return leftPriority < rightPriority end
+    return registrationIndex[leftID] < registrationIndex[rightID]
   end)
 
   for _, moduleID in ipairs(moduleIDs) do
     local moduleDef = core.modules[moduleID]
     local enabled = core:IsModuleEnabled(moduleID)
-    local lifecycleMethod = enabled and moduleDef.OnEnable or moduleDef.OnDisable
-    if type(lifecycleMethod) == "function" then
+    if enabled and type(moduleDef.OnEnable) == "function" then
       local succeeded, errorMessage = xpcall(function()
-        lifecycleMethod(moduleDef)
+        moduleDef:OnEnable()
       end, function(message)
-        return ("WhatevrOCD module '%s' failed to %s: %s"):format(
-          moduleID,
-          enabled and "enable" or "disable",
-          tostring(message)
-        )
+        return ("WhatevrOCD module '%s' failed to enable: %s"):format(moduleID, tostring(message))
       end)
       if not succeeded then
-        local errorHandler = geterrorhandler and geterrorhandler()
-        if type(errorHandler) == "function" then
-          errorHandler(errorMessage)
+        storeModuleEnabled(moduleID, moduleDef, false)
+        if type(moduleDef.OnDisable) == "function" then
+          local cleanupSucceeded, cleanupError = xpcall(function()
+            moduleDef:OnDisable()
+          end, function(message)
+            return ("WhatevrOCD module '%s' startup cleanup failed: %s"):format(moduleID, tostring(message))
+          end)
+          if not cleanupSucceeded then reportError(cleanupError) end
         end
+        reportError(errorMessage)
+        enabled = false
       end
     end
+    moduleDef.runtimeEnabled = enabled
   end
 end
 
@@ -374,7 +497,9 @@ startup:SetScript("OnEvent", function(self, _, loadedAddon)
   end
 
   self:UnregisterEvent("ADDON_LOADED")
-  ensureCoreDB()
+  ensureDatabaseContainers()
+  if not runDatabaseMigrations() then return end
+  pruneDatabases()
   normalizeModuleSettings()
   createCoreSettingsPage()
   enableModules()

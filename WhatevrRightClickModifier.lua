@@ -1,27 +1,20 @@
 -- WhatevrRightClickModifier.lua
 
 local _, core = ...
+core:RegisterDatabaseRootKey("account", "rightClickModifier")
 
 local MODE_ALWAYS = "always"
 local MODE_DEBOUNCED = "debounced"
 local MODE_NEVER = "never"
 local VALID_MODES = { [MODE_ALWAYS]=true, [MODE_DEBOUNCED]=true, [MODE_NEVER]=true }
-local DB_SCHEMA = 1
-local DB_KEYS = { schema=true, enabled=true, inCombat=true, outOfCombat=true, debounceSeconds=true }
+local DB_KEYS = { enabled=true, inCombat=true, outOfCombat=true, debounceSeconds=true }
 local db
+local hookInstalled = false
+local runtimeEnabled = false
 
 local function EnsureDatabase()
   WhatevrOCDDB = WhatevrOCDDB or {}
-  if type(WhatevrOCDDB.rightClickModifier) ~= "table"
-    or WhatevrOCDDB.rightClickModifier.schema ~= DB_SCHEMA then
-    WhatevrOCDDB.rightClickModifier = {
-      schema = DB_SCHEMA,
-      enabled = true,
-      inCombat = MODE_DEBOUNCED,
-      outOfCombat = MODE_NEVER,
-      debounceSeconds = 0.2,
-    }
-  end
+  if type(WhatevrOCDDB.rightClickModifier) ~= "table" then WhatevrOCDDB.rightClickModifier = {} end
   db = WhatevrOCDDB.rightClickModifier
   if type(db.enabled) ~= "boolean" then db.enabled = true end
   db.inCombat = VALID_MODES[db.inCombat] and db.inCombat or MODE_DEBOUNCED
@@ -41,13 +34,19 @@ local function ShouldStopMouselook(mode, currentTime)
 end
 
 local function HandleWorldMouseUp(_, button)
-  if button ~= "RightButton" or not db.enabled or not IsMouselooking() then return end
+  if button ~= "RightButton" or not runtimeEnabled or not db.enabled or not IsMouselooking() then return end
   local mode = UnitAffectingCombat("player") and db.inCombat or db.outOfCombat
   local currentTime = GetTime()
   if ShouldStopMouselook(mode, currentTime) then
     lastStopTime = currentTime
     MouselookStop()
   end
+end
+
+local function EnsureHook()
+  if hookInstalled then return end
+  WorldFrame:HookScript("OnMouseUp", HandleWorldMouseUp)
+  hookInstalled = true
 end
 
 core:RegisterGeneralSetting({
@@ -59,12 +58,17 @@ core:RegisterGeneralSetting({
   settingsCategory = "blizzardUI",
   settingsSection = "Mouse and Camera",
   get = function() return GetDatabase().enabled end,
-  set = function(value) GetDatabase().enabled = value == true end,
+  set = function(value)
+    GetDatabase().enabled = value == true
+    if runtimeEnabled and db.enabled then EnsureHook() end
+  end,
 })
 
 local module = { id="rightClickModifier", name="Right Click Modifier", defaultEnabled=true, showInModules=false }
 function module:OnEnable()
   EnsureDatabase()
-  WorldFrame:HookScript("OnMouseUp", HandleWorldMouseUp)
+  runtimeEnabled = true
+  if db.enabled then EnsureHook() end
 end
+function module:OnDisable() runtimeEnabled = false end
 core:RegisterModule(module.id, module)

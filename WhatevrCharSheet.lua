@@ -2,6 +2,7 @@ local _, core = ...
 
 local CharacterSheet = core.CharacterSheet
 local inventoryRefreshPending = false
+local inventoryListenerRegistered = false
 local Controller = {
     dirty = {},
     dirtyEquipmentSlots = {},
@@ -73,6 +74,10 @@ function Controller:Flush()
     if dirty.baganator then
         CharacterSheet.Integrations:RefreshBaganator()
     end
+    if dirty.settings then
+        CharacterSheet.UI:ClearAllSignatures()
+        CharacterSheet.Integrations:RefreshAllVisible()
+    end
     if dirty.background then
         CharacterSheet.UI:HideBackground()
     end
@@ -95,13 +100,11 @@ local function RequestInventoryRefresh()
     Controller:Request("flyout")
 end
 
-if core.RegisterInventoryBatchListener then
-    core:RegisterInventoryBatchListener("characterSheet", function(active)
-        if not active and inventoryRefreshPending then
-            inventoryRefreshPending = false
-            RequestInventoryRefresh()
-        end
-    end)
+local function HandleInventoryBatch(active)
+    if not active and inventoryRefreshPending then
+        inventoryRefreshPending = false
+        RequestInventoryRefresh()
+    end
 end
 
 eventFrame:SetScript("OnEvent", function(_, event, ...)
@@ -172,6 +175,9 @@ function module:OnEnable()
     end
     CharacterSheet.Model:InitializeDatabase()
     Controller.active = true
+    if not inventoryListenerRegistered then
+        inventoryListenerRegistered = core:RegisterInventoryBatchListener("characterSheet", HandleInventoryBatch) == true
+    end
     RegisterEvents()
     CharacterSheet.Integrations:InitializeAvailable()
     CharacterSheet.Options:Register()
@@ -181,6 +187,15 @@ end
 
 function module:OnDisable()
     Controller.active = false
+    inventoryRefreshPending = false
+    if inventoryListenerRegistered then
+        inventoryListenerRegistered = not core:UnregisterInventoryBatchListener("characterSheet", HandleInventoryBatch)
+    end
+    eventFrame:UnregisterAllEvents()
+    Controller.eventsRegistered = false
+    ResetDirtyState(Controller)
+    CharacterSheet.Integrations:Shutdown()
+    CharacterSheet.UI:ClearCharacterSlots()
     CharacterSheet.UI:RestoreBackground()
 end
 

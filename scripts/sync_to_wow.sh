@@ -25,6 +25,7 @@ if command -v rsync >/dev/null 2>&1; then
     --exclude='AGENTS.md' \
     --exclude='Sample/' \
     --exclude='scripts/' \
+    --exclude='tests/' \
     --exclude='update_all_addons_toc_commit_tag_prompt.md' \
     --exclude='*.swp' \
     "${SRC_DIR}/" "${DEST_DIR}/"
@@ -48,6 +49,7 @@ else
     --exclude='./AGENTS.md' \
     --exclude='./Sample' \
     --exclude='./scripts' \
+    --exclude='./tests' \
     --exclude='./update_all_addons_toc_commit_tag_prompt.md' \
     --exclude='*.swp' \
     -cf - -C "${SRC_DIR}" . | tar -xf - -C "${DEST_DIR}"

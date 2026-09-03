@@ -111,12 +111,7 @@ function tracker:RefreshSettings()
 end
 
 local function AddBooleanSetting(category, id, label, defaultValue, getter, setter, tooltip)
-  local setting = Settings.RegisterProxySetting(
-    category, id, Settings.VarType.Boolean, label,
-    defaultValue and Settings.Default.True or Settings.Default.False,
-    getter, setter
-  )
-  return Settings.CreateCheckbox(category, setting, tooltip)
+  return core.SettingsHelpers:AddCheckbox(category, id, label, defaultValue, getter, setter, tooltip)
 end
 
 function tracker:AddSettings(category, parentInitializer)
@@ -154,7 +149,7 @@ function tracker:AddSettings(category, parentInitializer)
     "Uses the native cooldown formatter for tenths of a second below 10 seconds."
   )
 
-  local scopeSetting = Settings.RegisterProxySetting(
+  local scopeSetting = core.SettingsHelpers:RegisterProxy(
     category,
     "WHATEVROCD_STACK_TRACKER_COUNT_SCOPE",
     Settings.VarType.String,
@@ -206,16 +201,9 @@ function tracker:RegisterSettings()
   local definition=core.generalSettings and core.generalSettings.WHATEVROCD_FEATURE_STACKTRACKER
   local enableInitializer
   if definition then
-    local setting=Settings.RegisterProxySetting(
-      category,
-      definition.id,
-      Settings.VarType.Boolean,
-      definition.label,
-      definition.default and Settings.Default.True or Settings.Default.False,
-      definition.get,
-      definition.set
+    enableInitializer=core.SettingsHelpers:AddCheckbox(
+      category,definition.id,definition.label,definition.default,definition.get,definition.set,definition.tooltip
     )
-    enableInitializer=Settings.CreateCheckbox(category,setting,definition.tooltip)
   end
   self:AddSettings(category,enableInitializer)
   Settings.RegisterAddOnCategory(category)

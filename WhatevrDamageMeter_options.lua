@@ -3,12 +3,7 @@ local _, core = ...
 local DamageMeterModule = core.DamageMeter
 local Options = {}
 DamageMeterModule.Options = Options
-
-local function AddHeader(category, text)
-    if SettingsPanel and SettingsPanel.GetLayout and type(CreateSettingsListSectionHeaderInitializer) == "function" then
-        SettingsPanel:GetLayout(category):AddInitializer(CreateSettingsListSectionHeaderInitializer(text))
-    end
-end
+local SettingsHelpers = core.SettingsHelpers
 
 local function GetTextureOptions()
     local container = Settings.CreateControlTextContainer()
@@ -41,9 +36,9 @@ function Options:Register()
     local defaults = DamageMeterModule.DEFAULTS
     local category = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "Damage Meter")
 
-    AddHeader(category, "Appearance")
+    SettingsHelpers:AddHeader(category, "Appearance")
 
-    local textureSetting = Settings.RegisterProxySetting(
+    local textureSetting = SettingsHelpers:RegisterProxy(
         category,
         "WHATEVROCD_DAMAGE_METER_TEXTURE",
         Settings.VarType.String,
@@ -66,7 +61,7 @@ function Options:Register()
         "Texture used by the main and source-detail Damage Meter bars."
     )
 
-    local titleSizeSetting = Settings.RegisterProxySetting(
+    local titleSizeSetting = SettingsHelpers:RegisterProxy(
         category,
         "WHATEVROCD_DAMAGE_METER_TITLE_SIZE",
         Settings.VarType.Number,
@@ -91,56 +86,49 @@ function Options:Register()
         "Font size for the meter type, session, and timer in every Damage Meter window."
     )
 
-    AddHeader(category, "Visibility")
+    SettingsHelpers:AddHeader(category, "Visibility")
 
-    local hideOutsideSetting = Settings.RegisterProxySetting(
+    SettingsHelpers:AddCheckbox(
         category,
         "WHATEVROCD_DAMAGE_METER_HIDE_OUTSIDE_INSTANCE",
-        Settings.VarType.Boolean,
         "Hide Damage Meter outside Instances",
-        Settings.Default.False,
+        defaults.hideOutsideInstance,
         function()
             return DamageMeterModule.db.hideOutsideInstance == true
         end,
         function(value)
             DamageMeterModule.db.hideOutsideInstance = value == true
             DamageMeterModule.Controller:RequestVisibility()
-        end
-    )
-    Settings.CreateCheckbox(
-        category,
-        hideOutsideSetting,
+        end,
         "Adds an instance-only restriction to Blizzard's visibility mode. The meter remains available in Edit Mode."
     )
 
-    AddHeader(category, "Window Layout")
+    SettingsHelpers:AddHeader(category, "Window Layout")
 
-    local windowTweaksSetting = Settings.RegisterProxySetting(
+    SettingsHelpers:AddCheckbox(
         category,
         "WHATEVROCD_DAMAGE_METER_WINDOW_TWEAKS",
-        Settings.VarType.Boolean,
-        "Compact Matching Windows",
-        Settings.Default.False,
+        "Lock and Link Windows",
+        defaults.windowTweaks,
         function() return DamageMeterModule.db.windowTweaks == true end,
         function(value)
             DamageMeterModule.db.windowTweaks = value == true
             DamageMeterModule.Controller:RequestStyle()
-        end
+        end,
+        "Locks meter sizing, matches secondary windows to the first, and attaches window 2 four pixels to the right of window 1."
     )
-    Settings.CreateCheckbox(category, windowTweaksSetting, "Matches secondary windows to the first window and replaces the bulky header treatment.")
 
-    AddHeader(category, "Sessions")
+    SettingsHelpers:AddHeader(category, "Sessions")
 
-    local resetSetting = Settings.RegisterProxySetting(
+    SettingsHelpers:AddCheckbox(
         category,
-        "WHATEVROCD_DAMAGE_METER_ASK_RESET",
-        Settings.VarType.Boolean,
-        "Ask to Reset on Instance Entry",
-        Settings.Default.False,
-        function() return DamageMeterModule.db.askResetOnInstance == true end,
-        function(value) DamageMeterModule.db.askResetOnInstance = value == true end
+        "WHATEVROCD_DAMAGE_METER_AUTO_RESET",
+        "Automatic Session Resets",
+        defaults.autoReset,
+        function() return DamageMeterModule.db.autoReset == true end,
+        function(value) DamageMeterModule.db.autoReset = value == true end,
+        "Automatically resets at instance entry, Mythic+ start, and each raid boss pull. Mythic+ dungeon bosses do not reset Overall."
     )
-    Settings.CreateCheckbox(category, resetSetting, "Prompts once when entering an instance if the built-in meter has existing sessions.")
 
     Settings.RegisterAddOnCategory(category)
     self.registered = true

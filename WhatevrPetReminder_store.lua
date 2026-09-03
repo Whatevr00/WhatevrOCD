@@ -1,4 +1,5 @@
 local _, core = ...
+core:RegisterDatabaseRootKey("account", "petReminderState")
 
 local _, playerClass = UnitClass("player")
 local supported = playerClass == "HUNTER" or playerClass == "WARLOCK" or playerClass == "DEATHKNIGHT"

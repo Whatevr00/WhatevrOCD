@@ -7,17 +7,14 @@ local DEFAULTS = {
   bigWigsEnhancedBarColors = false,
 }
 
-domains:RegisterDomain("integrations", "integrations", DEFAULTS, {
-  preferZygorWaypoints = "preferZygorWaypoints",
-  bigWigsAbilityNameColors = "bigWigsAbilityNameColors",
-  bigWigsEnhancedBarColors = "bigWigsEnhancedBarColors",
-})
+domains:RegisterDomain("integrations", "integrations", DEFAULTS)
 
 local eventFrame = CreateFrame("Frame")
 local optionHooksInstalled = false
 local barHooksInstalled = false
 local widgets = setmetatable({}, { __mode="k" })
 local receiver = {}
+local lastPreferZygor
 
 local function Enabled(key)
   return domains:IsEnabled("integrations",key)
@@ -121,19 +118,34 @@ end
 
 local function ApplyAll()
   if BigWigsEnabled() then
-    if C_AddOns.IsAddOnLoaded("BigWigs") then InstallBarHooks() end
-    if C_AddOns.IsAddOnLoaded("BigWigs_Options") then InstallOptionHooks() end
+    if Enabled("bigWigsEnhancedBarColors") and C_AddOns.IsAddOnLoaded("BigWigs") then InstallBarHooks() end
+    if Enabled("bigWigsAbilityNameColors") and C_AddOns.IsAddOnLoaded("BigWigs_Options") then InstallOptionHooks() end
   end
   RefreshWidgets()
-  domains:Apply("map")
+  local preferZygor = domains:Get("integrations", "preferZygorWaypoints") == true
+  if lastPreferZygor ~= preferZygor then
+    lastPreferZygor = preferZygor
+    domains:Apply("map")
+  end
 end
 
 eventFrame:SetScript("OnEvent",function(_,_,addonName)
   if not domains.active then return end
-  if addonName=="BigWigs" then InstallBarHooks()
-  elseif addonName=="BigWigs_Options" then InstallOptionHooks()
+  if addonName=="BigWigs" and Enabled("bigWigsEnhancedBarColors") then InstallBarHooks()
+  elseif addonName=="BigWigs_Options" and Enabled("bigWigsAbilityNameColors") then InstallOptionHooks()
   elseif addonName=="ZygorGuidesViewer" or addonName=="TomTom" then domains:Apply("map") end
 end)
-eventFrame:RegisterEvent("ADDON_LOADED")
 
-domains:RegisterController("integrations",{Initialize=ApplyAll,Apply=ApplyAll,Disable=RefreshWidgets})
+local function RefreshEvents()
+  eventFrame:UnregisterAllEvents()
+  if not domains.active then return end
+  if Enabled("preferZygorWaypoints") or Enabled("bigWigsAbilityNameColors") or Enabled("bigWigsEnhancedBarColors") then
+    eventFrame:RegisterEvent("ADDON_LOADED")
+  end
+end
+
+domains:RegisterController("integrations",{
+  Initialize=function() RefreshEvents(); ApplyAll() end,
+  Apply=function() RefreshEvents(); ApplyAll() end,
+  Disable=function() eventFrame:UnregisterAllEvents(); RefreshWidgets() end,
+})

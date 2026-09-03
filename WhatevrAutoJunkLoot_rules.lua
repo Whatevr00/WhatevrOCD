@@ -164,8 +164,6 @@ function rules:Classify(bagID, slotID, suppliedInfo)
 
   if itemInfo.hasNoValue then return "protect", "no-value", matchReason, static end
   if self:IsBagExcluded(bagID) then return "protect", "bag-excluded", matchReason, static end
-  if junk:IsNeverSell(itemID) then return "protect", "never-sell", matchReason, static end
-
   local location = getLocation(bagID, slotID)
   local refundable = safeItemBoolean(C_Item and C_Item.CanBeRefunded, location)
   if refundable == nil then return nil, "unresolved" end

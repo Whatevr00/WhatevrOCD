@@ -1,6 +1,7 @@
 -- WhatevrFriendNotes.lua
 
 local addonName, core = ...
+core:RegisterDatabaseRootKey("account", "friendNotes")
 local db
 local eventFrame
 local hooked = false

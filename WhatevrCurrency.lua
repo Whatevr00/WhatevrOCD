@@ -1,5 +1,6 @@
 -- WhatevrCurrency: compact currency/item tracker above the bag bar.
 local _, core = ...
+core:RegisterDatabaseRootKey("character", "currency")
 
 local TRACKER_NAME, GAP, SECTION_GAP, ICON_SIZE = "WhatevrOCDCurrencyAnchor", -2, 14, 34
 local GROW_UP, FADE_SECONDS = true, 0.40
@@ -262,8 +263,15 @@ local queuedCurrencyID, queuedItemID
 local refreshAllCurrencies, refreshAllItems = false, false
 local inventoryUpdatePending, runtimeEnabled = false, false
 local itemsStale = false
+local runtimeEvents
+local slashRegistered = false
+local inventoryListenerRegistered = false
 local function FlushUpdates()
   updateQueued=false
+  if not runtimeEnabled then
+    wipe(dirty); queuedCurrencyID,queuedItemID=nil,nil; refreshAllCurrencies,refreshAllItems=false,false
+    return
+  end
   local shouldShow=ShouldShowTracker()
   if dirty.metadata then RefreshAllMetadata() end
   if dirty.full or dirty.professions then RefreshProfessions() end
@@ -298,6 +306,7 @@ function QueueUpdate(kind,id)
 end
 local anchorRetries=0
 local function AnchorWhenReady()
+  if not runtimeEnabled then anchorRetries=0; return end
   if AnchorTracker() then anchorRetries=0; return end
   if anchorRetries>=10 then return end
   anchorRetries=anchorRetries+1; C_Timer.After(0.10,AnchorWhenReady)
@@ -316,15 +325,13 @@ local function HandleEvent(_,event,...)
     if succeeded and entry then RefreshMetadata(entry); QueueUpdate("render") end
   end
 end
-if core.RegisterInventoryBatchListener then
-  core:RegisterInventoryBatchListener("currency",function(active)
-    if not active and inventoryUpdatePending then
-      inventoryUpdatePending=false
-      if runtimeEnabled then
-        if ShouldShowTracker() then QueueUpdate("items") else itemsStale=true end
-      end
+local function HandleInventoryBatch(active)
+  if not active and inventoryUpdatePending then
+    inventoryUpdatePending=false
+    if runtimeEnabled then
+      if ShouldShowTracker() then QueueUpdate("items") else itemsStale=true end
     end
-  end)
+  end
 end
 
 -- API consumed by WhatevrCurrency_options.lua
@@ -356,15 +363,31 @@ end
 
 local module={id="currency",name="Currency",description="Shows selected currencies and items beside the bag bar while resting.",defaultEnabled=true}
 function module:OnEnable()
+  if runtimeEnabled then return end
   runtimeEnabled=true
   InitializeDatabase(); RefreshAllMetadata(); CreateTracker()
   if type(shared.InitializeSettings)=="function" then shared.InitializeSettings() end
-  local events=CreateFrame("Frame")
-  for _,event in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_UPDATE_RESTING","CURRENCY_DISPLAY_UPDATE","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED","ITEM_DATA_LOAD_RESULT"}) do events:RegisterEvent(event) end
-  events:SetScript("OnEvent",HandleEvent)
-  if type(core.RegisterSlashSubcommand)=="function" then core:RegisterSlashSubcommand("currency",HandleSlash) end
+  runtimeEvents = runtimeEvents or CreateFrame("Frame")
+  for _,event in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_UPDATE_RESTING","CURRENCY_DISPLAY_UPDATE","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED","ITEM_DATA_LOAD_RESULT"}) do runtimeEvents:RegisterEvent(event) end
+  runtimeEvents:SetScript("OnEvent",HandleEvent)
+  if not inventoryListenerRegistered then
+    inventoryListenerRegistered = core:RegisterInventoryBatchListener("currency", HandleInventoryBatch) == true
+  end
+  if not slashRegistered and type(core.RegisterSlashSubcommand)=="function" then
+    slashRegistered = core:RegisterSlashSubcommand("currency",HandleSlash) == true
+  end
 end
 function module:OnDisable()
-  runtimeEnabled=false; inventoryUpdatePending=false
+  runtimeEnabled=false; inventoryUpdatePending=false; anchorRetries=0
+  if runtimeEvents then runtimeEvents:UnregisterAllEvents(); runtimeEvents:SetScript("OnEvent",nil) end
+  if inventoryListenerRegistered then
+    inventoryListenerRegistered = not core:UnregisterInventoryBatchListener("currency", HandleInventoryBatch)
+  end
+  if tracker then
+    if tracker.fadeInGroup then tracker.fadeInGroup:Stop() end
+    if tracker.fadeOutGroup then tracker.fadeOutGroup:Stop() end
+    tracker:Hide()
+  end
+  if slashRegistered then slashRegistered = not core:UnregisterSlashSubcommand("currency", HandleSlash) end
 end
 core:RegisterModule(module.id,module)

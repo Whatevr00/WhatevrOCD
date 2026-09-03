@@ -8,6 +8,10 @@ local BAG_ICON_SIZE = 12
 local BAGANATOR_WIDGET_ID = "whatevr_char_sheet_upgrade_icons"
 local initialized = {}
 
+local function IsActive()
+    return CharacterSheet.Controller and CharacterSheet.Controller.active == true
+end
+
 local function GetButtonLocation(button)
     if not button then
         return nil
@@ -32,7 +36,7 @@ local function RefreshContainerFrame(frame)
         return
     end
     for _, button in frame:EnumerateValidItems() do
-        CharacterSheet.UI:ApplyUpgradeIcon(button, GetButtonLocation(button), BAG_ICON_SIZE)
+        CharacterSheet.UI:ApplyUpgradeIcon(button, IsActive() and GetButtonLocation(button) or nil, BAG_ICON_SIZE)
     end
 end
 
@@ -63,6 +67,10 @@ function Integrations:RefreshVisibleBags()
 end
 
 local function RefreshBankButton(button)
+    if not IsActive() then
+        CharacterSheet.UI:ApplyUpgradeIcon(button, nil, BAG_ICON_SIZE)
+        return
+    end
     local source = GetButtonLocation(button)
     if not source and button.GetBankTabID and button.GetContainerSlotID then
         source = CharacterSheet.Model:CreateBagLocation(button:GetBankTabID(), button:GetContainerSlotID())
@@ -79,7 +87,7 @@ function Integrations:RefreshLoot()
             return frame.GetSlotIndex and frame:GetSlotIndex() == slotID
         end)
         if element and element.Item then
-            CharacterSheet.UI:ApplyUpgradeIcon(element.Item, GetLootSlotLink(slotID), BAG_ICON_SIZE)
+            CharacterSheet.UI:ApplyUpgradeIcon(element.Item, IsActive() and GetLootSlotLink(slotID) or nil, BAG_ICON_SIZE)
         end
     end
 end
@@ -121,7 +129,7 @@ function Integrations:RefreshFlyout()
     end
     for _, button in ipairs(frame.buttons) do
         if button then
-            CharacterSheet.UI:ApplyUpgradeIcon(button, ResolveFlyoutLocation(button.location), BAG_ICON_SIZE)
+            CharacterSheet.UI:ApplyUpgradeIcon(button, IsActive() and ResolveFlyoutLocation(button.location) or nil, BAG_ICON_SIZE)
         end
     end
 end
@@ -154,6 +162,7 @@ function Integrations:InitializeBaganator()
 
     Baganator.API.RegisterCornerWidget("Whatevr Upgrade Icons", BAGANATOR_WIDGET_ID, function(text, details)
         text:SetText("")
+        if not IsActive() then return false end
         local snapshot = details and details.itemLink
             and CharacterSheet.Model:GetSnapshot(details.itemLink)
             or nil
@@ -200,6 +209,7 @@ function Integrations:InitializeTooltips()
     local upgradeType = Enum.TooltipDataLineType.ItemUpgradeLevel
     if itemLevelType then
         TooltipDataProcessor.AddLinePreCall(itemLevelType, function(tooltip, lineData)
+            if not IsActive() then return end
             if processedItemLevelLines[lineData] then
                 return
             end
@@ -219,6 +229,7 @@ function Integrations:InitializeTooltips()
 
     if upgradeType then
         TooltipDataProcessor.AddLinePreCall(upgradeType, function(tooltip, lineData)
+            if not IsActive() then return end
             if processedUpgradeLines[lineData] then
                 return
             end
@@ -244,7 +255,7 @@ function Integrations:InitializeBlizzardBags()
     end
     if EventRegistry and EventRegistry.RegisterCallback then
         EventRegistry:RegisterCallback("ContainerFrame.OpenBag", function()
-            if CharacterSheet.Controller then
+            if IsActive() then
                 CharacterSheet.Controller:Request("bags")
             end
         end, self)
@@ -265,21 +276,21 @@ function Integrations:InitializeFlyout()
         return
     end
     EquipmentFlyoutFrame:HookScript("OnShow", function()
-        if CharacterSheet.Controller then
+        if IsActive() then
             CharacterSheet.Controller:Request("flyout")
         end
         C_Timer.After(0, function()
-            CharacterSheet.UI:RefreshEquipmentFlyoutButtonStyle()
+            if IsActive() then CharacterSheet.UI:RefreshEquipmentFlyoutButtonStyle() end
         end)
     end)
     EquipmentFlyoutFrame:HookScript("OnHide", function()
         C_Timer.After(0, function()
-            CharacterSheet.UI:RefreshEquipmentFlyoutButtonStyle()
+            if IsActive() then CharacterSheet.UI:RefreshEquipmentFlyoutButtonStyle() end
         end)
     end)
     if type(EquipmentFlyout_UpdateItems) == "function" then
         hooksecurefunc("EquipmentFlyout_UpdateItems", function()
-            if CharacterSheet.Controller then
+            if IsActive() then
                 CharacterSheet.Controller:Request("flyout")
             end
         end)
@@ -292,6 +303,7 @@ function Integrations:InitializeCharacterFrame()
         return
     end
     CharacterFrame:HookScript("OnShow", function()
+        if not IsActive() then return end
         CharacterSheet.UI:HideBackground()
         CharacterSheet.UI:ShowEquipmentFlyoutButtons()
         if CharacterSheet.Controller then
@@ -301,7 +313,7 @@ function Integrations:InitializeCharacterFrame()
     end)
     if PaperDollSidebarTab1 then
         PaperDollSidebarTab1:HookScript("OnClick", function()
-            CharacterSheet.UI:ShowEquipmentFlyoutButtons()
+            if IsActive() then CharacterSheet.UI:ShowEquipmentFlyoutButtons() end
         end)
     end
     initialized.character = true
@@ -325,4 +337,13 @@ function Integrations:RefreshAllVisible()
     self:RefreshFlyout()
     self:RefreshBaganator()
     CharacterSheet.UI:HideBackground()
+end
+
+function Integrations:Shutdown()
+    if initialized.bags and EventRegistry and type(EventRegistry.UnregisterCallback) == "function" then
+        EventRegistry:UnregisterCallback("ContainerFrame.OpenBag", self)
+        initialized.bags = false
+    end
+    self:RefreshAllVisible()
+    CharacterSheet.UI:RestoreEquipmentFlyoutButtonStyle()
 end

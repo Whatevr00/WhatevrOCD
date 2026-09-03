@@ -1,4 +1,6 @@
 local _, core = ...
+core:RegisterDatabaseRootKey("account", "bankDeposits")
+core:RegisterDatabaseRootKey("character", "bankDeposits")
 
 local bankDeposit = core.AutoBankDeposit or {}
 core.AutoBankDeposit = bankDeposit
@@ -8,20 +10,10 @@ local characterDB
 local managedItems = {}
 local restockingItems = {}
 local restockingCacheSynced = false
+local VALID_DESTINATIONS = { personal=true, warband=true }
 
-local function removeJunkAssignments(itemID)
-  local junk = core.AutoJunkLoot
-  if junk and junk.RemoveItemFromAllLists then junk:RemoveItemFromAllLists(itemID) end
-end
-
-local function beginJunkOwnershipUpdate()
-  local junk = core.AutoJunkLoot
-  if junk and junk.BeginOwnershipUpdate then junk:BeginOwnershipUpdate() end
-end
-
-local function endJunkOwnershipUpdate()
-  local junk = core.AutoJunkLoot
-  if junk and junk.EndOwnershipUpdate then junk:EndOwnershipUpdate() end
+local function withOwnershipTransaction(callback)
+  return core.ItemOwnership:WithTransaction(callback)
 end
 
 local function updateManagedItem(itemID)
@@ -97,30 +89,11 @@ function bankDeposit:InitializeStore()
   wipe(managedItems)
   for itemID in pairs(accountDB.warbandItems) do managedItems[itemID] = true end
   for itemID in pairs(characterDB.personalItems) do managedItems[itemID] = true end
-  beginJunkOwnershipUpdate()
-  for itemID in pairs(accountDB.warbandItems) do removeJunkAssignments(itemID) end
-  for itemID in pairs(characterDB.personalItems) do removeJunkAssignments(itemID) end
-  endJunkOwnershipUpdate()
-end
-
-function bankDeposit:GetItemID(value)
-  if type(value) == "number" then
-    value = math.floor(value)
-    return value > 0 and value or nil
-  end
-  if type(value) ~= "string" then
-    return nil
-  end
-
-  local itemID = value:match("|Hitem:(%d+):")
-    or value:match("item:(%d+)")
-    or value:match("^%s*(%d+)%s*$")
-  itemID = tonumber(itemID)
-  return itemID and itemID > 0 and math.floor(itemID) or nil
 end
 
 function bankDeposit:GetItemSet(destination)
   self:InitializeStore()
+  if not VALID_DESTINATIONS[destination] then return nil end
   if destination == "personal" then
     return characterDB.personalItems
   end
@@ -128,11 +101,13 @@ function bankDeposit:GetItemSet(destination)
 end
 
 function bankDeposit:GetOtherItemSet(destination)
+  if not VALID_DESTINATIONS[destination] then return nil end
   return self:GetItemSet(destination == "personal" and "warband" or "personal")
 end
 
 function bankDeposit:IsDestinationEnabled(destination)
   self:InitializeStore()
+  if not VALID_DESTINATIONS[destination] then return false end
   if destination == "personal" then
     return accountDB.personalEnabled
   end
@@ -140,7 +115,7 @@ function bankDeposit:IsDestinationEnabled(destination)
 end
 
 function bankDeposit:IsItemManaged(value)
-  local itemID = self:GetItemID(value)
+  local itemID = core.ItemOwnership:ParseItemID(value)
   if not itemID then return false end
   self:InitializeStore()
   if not restockingCacheSynced then
@@ -152,7 +127,7 @@ function bankDeposit:IsItemManaged(value)
 end
 
 function bankDeposit:SetRestockingManaged(value, managed)
-  local itemID = self:GetItemID(value)
+  local itemID = core.ItemOwnership:ParseItemID(value)
   if not itemID then return end
   self:InitializeStore()
   restockingItems[itemID] = managed == true or nil
@@ -161,48 +136,50 @@ end
 
 function bankDeposit:SetDestinationEnabled(destination, enabled)
   self:InitializeStore()
+  if not VALID_DESTINATIONS[destination] then return false end
   if destination == "personal" then
     accountDB.personalEnabled = enabled == true
   else
     accountDB.warbandEnabled = enabled == true
   end
+  return true
 end
 
 function bankDeposit:AddItem(value, destination)
-  local itemID = self:GetItemID(value)
-  if not itemID then
+  local itemID = core.ItemOwnership:ParseItemID(value)
+  if not itemID or not VALID_DESTINATIONS[destination] then
     return nil
-  end
-
-  local restocking = core.Restocking
-  if restocking and restocking.HasRule and restocking:HasRule(itemID) then
-    return itemID, false, false, "restocking"
   end
 
   local itemSet = self:GetItemSet(destination)
   local otherSet = self:GetOtherItemSet(destination)
-  local wasPresent = itemSet[itemID] == true
-  local wasMoved = otherSet[itemID] == true
-  otherSet[itemID] = nil
-  itemSet[itemID] = true
-  updateManagedItem(itemID)
-  removeJunkAssignments(itemID)
+  local claimed, status, wasPresent, wasMoved = core.ItemOwnership:Claim(itemID, core.ItemOwnership.Owner.BANK, function()
+    local present = itemSet[itemID] == true
+    local moved = otherSet[itemID] == true
+    otherSet[itemID] = nil
+    itemSet[itemID] = true
+    updateManagedItem(itemID)
+    return present, moved
+  end)
+  if not claimed then return itemID, false, false, status end
   return itemID, wasPresent, wasMoved
 end
 
 function bankDeposit:RemoveItem(itemID, destination)
-  itemID = self:GetItemID(itemID)
-  if not itemID then
+  itemID = core.ItemOwnership:ParseItemID(itemID)
+  if not itemID or not VALID_DESTINATIONS[destination] then
     return false
   end
   local itemSet = self:GetItemSet(destination)
   local removed = itemSet[itemID] == true
   itemSet[itemID] = nil
   updateManagedItem(itemID)
+  if removed then core.ItemOwnership:Release(itemID, core.ItemOwnership.Owner.BANK) end
   return removed
 end
 
 function bankDeposit:ExportItems(destination)
+  if not VALID_DESTINATIONS[destination] then return "" end
   local itemIDs = {}
   for itemID in pairs(self:GetItemSet(destination)) do
     itemIDs[#itemIDs + 1] = itemID
@@ -212,13 +189,16 @@ function bankDeposit:ExportItems(destination)
 end
 
 function bankDeposit:ImportItems(text, destination)
+  if not VALID_DESTINATIONS[destination] then
+    return { added=0, duplicate=0, conflict=0, invalid=1, changed={} }
+  end
   local itemSet = self:GetItemSet(destination)
   local otherSet = self:GetOtherItemSet(destination)
   local parsed = {}
   local invalid = 0
 
   for line in tostring(text or ""):gmatch("[^\r\n]+") do
-    local itemID = self:GetItemID(line)
+    local itemID = core.ItemOwnership:ParseItemID(line)
     if itemID then
       parsed[itemID] = true
     elseif line:match("%S") then
@@ -228,26 +208,26 @@ function bankDeposit:ImportItems(text, destination)
 
   local added, duplicate, conflict = 0, 0, 0
   local changed = {}
-  beginJunkOwnershipUpdate()
-  for itemID in pairs(parsed) do
-    local restocking = core.Restocking
-    local hasConflict = restocking and restocking.HasRule and restocking:HasRule(itemID)
-    if hasConflict then
-      conflict = conflict + 1
-    elseif itemSet[itemID] then
-      duplicate = duplicate + 1
-    else
-      added = added + 1
-      changed[#changed + 1] = itemID
+  withOwnershipTransaction(function()
+    for itemID in pairs(parsed) do
+      local allowed = core.ItemOwnership:CanClaim(itemID, core.ItemOwnership.Owner.BANK)
+      if not allowed then
+        conflict = conflict + 1
+      elseif itemSet[itemID] then
+        duplicate = duplicate + 1
+      else
+        added = added + 1
+        changed[#changed + 1] = itemID
+      end
+      if allowed then
+        core.ItemOwnership:Claim(itemID, core.ItemOwnership.Owner.BANK, function()
+          otherSet[itemID] = nil
+          itemSet[itemID] = true
+          updateManagedItem(itemID)
+        end)
+      end
     end
-    if not hasConflict then
-      otherSet[itemID] = nil
-      itemSet[itemID] = true
-      updateManagedItem(itemID)
-      removeJunkAssignments(itemID)
-    end
-  end
-  endJunkOwnershipUpdate()
+  end)
 
   return {
     added = added,

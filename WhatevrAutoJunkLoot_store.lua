@@ -1,12 +1,13 @@
 local _, core = ...
+core:RegisterDatabaseRootKey("account", "junkSeller")
+core:RegisterDatabaseRootKey("character", "junkSeller")
 
 local junk = core.AutoJunkLoot or {}
 core.AutoJunkLoot = junk
 
 local accountDB
 local characterDB
-local ownershipUpdateDepth = 0
-local pendingOwnershipScopes = {}
+local VALID_LIST_SCOPES = { warband=true, character=true }
 
 local function newAccountDB()
   return {
@@ -21,7 +22,6 @@ local function newAccountDB()
     itemLevelThreshold = 10,
     itemLevelMaxQuality = Enum and Enum.ItemQuality and Enum.ItemQuality.Uncommon or 2,
     warbandJunk = {},
-    neverSell = {},
   }
 end
 
@@ -65,7 +65,6 @@ function junk:InitializeStore()
   if not maxQuality or maxQuality < 0 or maxQuality > 5 then maxQuality = defaults.itemLevelMaxQuality end
   accountDB.itemLevelMaxQuality = math.floor(maxQuality)
   accountDB.warbandJunk = validateItemSet(accountDB.warbandJunk)
-  accountDB.neverSell = validateItemSet(accountDB.neverSell)
   characterDB.characterJunk = validateItemSet(characterDB.characterJunk)
   core:PruneDatabaseTable(accountDB, {
     autoSell=true,
@@ -79,7 +78,6 @@ function junk:InitializeStore()
     itemLevelThreshold=true,
     itemLevelMaxQuality=true,
     warbandJunk=true,
-    neverSell=true,
   })
   core:PruneDatabaseTable(characterDB, { characterJunk=true })
 
@@ -93,23 +91,10 @@ function junk:GetDB()
   return accountDB, characterDB
 end
 
-function junk:GetItemID(value)
-  if type(value) == "number" then
-    value = math.floor(value)
-    return value > 0 and value or nil
-  end
-  if type(value) ~= "string" then return nil end
-  local itemID = value:match("|Hitem:(%d+):")
-    or value:match("item:(%d+)")
-    or value:match("^%s*(%d+)%s*$")
-  itemID = tonumber(itemID)
-  return itemID and itemID > 0 and math.floor(itemID) or nil
-end
-
 function junk:GetList(scope)
   self:InitializeStore()
+  if not VALID_LIST_SCOPES[scope] then return nil end
   if scope == "character" then return characterDB.characterJunk end
-  if scope == "protected" then return accountDB.neverSell end
   return accountDB.warbandJunk
 end
 
@@ -118,83 +103,51 @@ function junk:IsManualJunk(itemID)
   return accountDB.warbandJunk[itemID] == true or characterDB.characterJunk[itemID] == true
 end
 
-function junk:IsNeverSell(itemID)
-  self:InitializeStore()
-  return accountDB.neverSell[itemID] == true
-end
-
-local function isBankManaged(itemID)
-  local bankDeposit = core.AutoBankDeposit
-  return bankDeposit and bankDeposit.IsItemManaged and bankDeposit:IsItemManaged(itemID) == true
-end
-
 function junk:AddItem(value, scope)
-  local itemID = self:GetItemID(value)
-  if not itemID then return nil end
-  if isBankManaged(itemID) then return itemID, false, {}, "bank-managed" end
+  local itemID = core.ItemOwnership:ParseItemID(value)
+  if not itemID or not VALID_LIST_SCOPES[scope] then return nil, false, {}, "invalid" end
 
   local destination = self:GetList(scope)
-  local wasPresent = destination[itemID] == true
-  local changedScopes = { [scope] = true }
-  destination[itemID] = true
-  if scope ~= "protected" then
+  local claimed, status, wasPresent, changedScopes = core.ItemOwnership:Claim(itemID, core.ItemOwnership.Owner.JUNK, function()
+    local present = destination[itemID] == true
+    local scopes = { [scope] = true }
+    destination[itemID] = true
     local otherScope = scope == "character" and "warband" or "character"
     local other = self:GetList(otherScope)
-    if other[itemID] then changedScopes[otherScope] = true end
+    if other[itemID] then scopes[otherScope] = true end
     other[itemID] = nil
-    if accountDB.neverSell[itemID] then changedScopes.protected = true end
-    accountDB.neverSell[itemID] = nil
-  end
+    return present, scopes
+  end)
+  if not claimed then return itemID, false, {}, status end
   return itemID, wasPresent, changedScopes
 end
 
-local function flushOwnershipChanges()
-  if ownershipUpdateDepth > 0 or not next(pendingOwnershipScopes) then return end
-  local changedScopes = pendingOwnershipScopes
-  pendingOwnershipScopes = {}
-  if junk.Rules then junk.Rules:RefreshAll() end
-  if junk.OnBankOwnershipChanged then junk:OnBankOwnershipChanged(changedScopes) end
-end
-
-function junk:BeginOwnershipUpdate()
-  ownershipUpdateDepth = ownershipUpdateDepth + 1
-end
-
-function junk:EndOwnershipUpdate()
-  ownershipUpdateDepth = math.max(0, ownershipUpdateDepth - 1)
-  flushOwnershipChanges()
-end
-
 function junk:RemoveItemFromAllLists(value)
-  local itemID = self:GetItemID(value)
+  local itemID = core.ItemOwnership:ParseItemID(value)
   if not itemID then return nil end
   self:InitializeStore()
 
   local changedScopes = {}
   if accountDB.warbandJunk[itemID] then changedScopes.warband = true end
   if characterDB.characterJunk[itemID] then changedScopes.character = true end
-  if accountDB.neverSell[itemID] then changedScopes.protected = true end
   accountDB.warbandJunk[itemID] = nil
   characterDB.characterJunk[itemID] = nil
-  accountDB.neverSell[itemID] = nil
 
-  if next(changedScopes) then
-    for scope in pairs(changedScopes) do pendingOwnershipScopes[scope] = true end
-    flushOwnershipChanges()
-  end
   return changedScopes
 end
 
 function junk:RemoveItem(value, scope)
-  local itemID = self:GetItemID(value)
-  if not itemID then return false end
+  local itemID = core.ItemOwnership:ParseItemID(value)
+  if not itemID or not VALID_LIST_SCOPES[scope] then return false end
   local list = self:GetList(scope)
   local removed = list[itemID] == true
   list[itemID] = nil
+  if removed then core.ItemOwnership:Release(itemID, core.ItemOwnership.Owner.JUNK) end
   return removed
 end
 
 function junk:ExportItems(scope)
+  if not VALID_LIST_SCOPES[scope] then return "" end
   local itemIDs = {}
   for itemID in pairs(self:GetList(scope)) do itemIDs[#itemIDs + 1] = itemID end
   table.sort(itemIDs)
@@ -202,9 +155,12 @@ function junk:ExportItems(scope)
 end
 
 function junk:ImportItems(text, scope)
+  if not VALID_LIST_SCOPES[scope] then
+    return { added=0, duplicate=0, conflict=0, invalid=1, changedItems={}, changedScopes={} }
+  end
   local parsed, invalid = {}, 0
   for line in tostring(text or ""):gmatch("[^\r\n]+") do
-    local itemID = self:GetItemID(line)
+    local itemID = core.ItemOwnership:ParseItemID(line)
     if itemID then
       parsed[itemID] = true
     elseif line:match("%S") then
@@ -214,16 +170,18 @@ function junk:ImportItems(text, scope)
 
   local added, duplicate, conflict = 0, 0, 0
   local changedItems, changedScopes = {}, {}
-  for itemID in pairs(parsed) do
-    local _, wasPresent, scopes, reason = self:AddItem(itemID, scope)
-    if reason == "bank-managed" then
-      conflict = conflict + 1
-    else
-      if wasPresent then duplicate = duplicate + 1 else added = added + 1 end
-      changedItems[#changedItems + 1] = itemID
-      for changedScope in pairs(scopes) do changedScopes[changedScope] = true end
+  core.ItemOwnership:WithTransaction(function()
+    for itemID in pairs(parsed) do
+      local _, wasPresent, scopes, reason = self:AddItem(itemID, scope)
+      if reason == "bank-managed" then
+        conflict = conflict + 1
+      else
+        if wasPresent then duplicate = duplicate + 1 else added = added + 1 end
+        changedItems[#changedItems + 1] = itemID
+        for changedScope in pairs(scopes) do changedScopes[changedScope] = true end
+      end
     end
-  end
+  end)
   return {
     added = added,
     duplicate = duplicate,

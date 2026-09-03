@@ -1,22 +1,18 @@
 local _, core = ...
+core:RegisterDatabaseRootKey("account", "worldQuests")
 
 local worldQuests = core.worldQuests
 local Model = worldQuests.Model
 local UI = worldQuests.UI
 local Adapter = worldQuests.Adapter
 
-local SCHEMA_VERSION = 2
-local DB_KEYS = { schemaVersion=true, enabled=true, collapsed=true }
+local DB_KEYS = { enabled=true, collapsed=true }
 
 local function GetDatabase()
   WhatevrOCDDB = WhatevrOCDDB or {}
   local db = WhatevrOCDDB.worldQuests
-  if type(db) ~= "table" or db.schemaVersion ~= SCHEMA_VERSION then
-    db = {
-      schemaVersion = SCHEMA_VERSION,
-      enabled = true,
-      collapsed = false,
-    }
+  if type(db) ~= "table" then
+    db = {}
     WhatevrOCDDB.worldQuests = db
   end
   if type(db.enabled) ~= "boolean" then db.enabled = true end
@@ -39,9 +35,11 @@ worldQuests.Controller = Controller
 local eventFrame = CreateFrame("Frame")
 local loader = CreateFrame("Frame")
 local ticker
+local adapterCallbacks
 
 local DATA_EVENTS = {
   "PLAYER_ENTERING_WORLD",
+  "PLAYER_REGEN_ENABLED",
   "QUEST_DATA_LOAD_RESULT",
   "QUEST_LOG_UPDATE",
   "QUEST_POI_UPDATE",
@@ -137,7 +135,7 @@ function Controller:Flush()
     UI:UpdateTracking(self.entries)
   end
   if dirty.time then
-    local changed, orderChanged = Model:RefreshTimes(self.entries)
+    local orderChanged = Model:RefreshTimes(self.entries)
     if orderChanged then
       wipe(self.byQuestID)
       for _, entry in ipairs(self.entries) do self.byQuestID[entry.questID] = entry end
@@ -196,7 +194,7 @@ function Controller:OnHide()
 end
 
 function Controller:TryInitialize()
-  if self.initialized then return true end
+  if self.initialized then return Adapter:Attach(adapterCallbacks) end
   if not Adapter:IsReady() then return false end
 
   local actions = {
@@ -205,12 +203,13 @@ function Controller:TryInitialize()
     toggleCollapsed = function() self:ToggleCollapsed() end,
   }
   if not UI:Initialize(actions) then return false end
-  if not Adapter:Attach({
+  adapterCallbacks = adapterCallbacks or {
     onQuestLogUpdate = function() self:MarkDirty("structure") end,
     onShow = function() self:OnShow() end,
     onHide = function() self:OnHide() end,
     onSizeChanged = function() self:MarkDirty("layout") end,
-  }) then return false end
+  }
+  if not Adapter:Attach(adapterCallbacks) then return false end
 
   self.initialized = true
   if self.enabled then
@@ -221,18 +220,38 @@ function Controller:TryInitialize()
   return true
 end
 
+function Controller:StartLoader()
+  loader:RegisterEvent("PLAYER_LOGIN")
+  loader:RegisterEvent("ADDON_LOADED")
+  loader:SetScript("OnEvent", function(_, event, loadedAddon)
+    if event == "ADDON_LOADED"
+      and loadedAddon ~= "Blizzard_WorldMap"
+      and loadedAddon ~= "Blizzard_QuestMap"
+      and loadedAddon ~= "Blizzard_UIPanels_Game" then return end
+    if self.enabled and self:TryInitialize() then
+      loader:UnregisterAllEvents()
+      self:RegisterEvents()
+      self:StartTicker()
+      self:MarkDirty("structure")
+    end
+  end)
+end
+
 function Controller:SetEnabled(value)
   local enabled = value == true
   GetDatabase().enabled = enabled
   self.enabled = enabled
-  self:TryInitialize()
-  if not self.initialized then return end
-
   if enabled then
+    if not self:TryInitialize() then
+      self:StartLoader()
+      return
+    end
     self:RegisterEvents()
     self:StartTicker()
     self:MarkDirty("structure")
   else
+    Adapter:Detach()
+    loader:UnregisterAllEvents()
     eventFrame:UnregisterAllEvents()
     self:StopTicker()
     self:ClearDirtyFlags()
@@ -247,26 +266,28 @@ function Controller:Start()
   if self.started then return end
   self.started = true
   self.enabled = GetDatabase().enabled == true
-  if self:TryInitialize() then return end
-
-  loader:RegisterEvent("PLAYER_LOGIN")
-  loader:RegisterEvent("ADDON_LOADED")
-  loader:SetScript("OnEvent", function(_, event, loadedAddon)
-    if event == "ADDON_LOADED"
-      and loadedAddon ~= "Blizzard_WorldMap"
-      and loadedAddon ~= "Blizzard_QuestMap"
-      and loadedAddon ~= "Blizzard_UIPanels_Game" then return end
-    if self:TryInitialize() then loader:UnregisterAllEvents() end
-  end)
+  if not self.enabled then return end
+  if self:TryInitialize() then
+    self:RegisterEvents()
+    self:StartTicker()
+    self:MarkDirty("structure")
+    return
+  end
+  self:StartLoader()
 end
 
 function Controller:Stop()
+  self.started = false
   self.enabled = false
+  Adapter:Detach()
   eventFrame:UnregisterAllEvents()
   loader:UnregisterAllEvents()
   self:StopTicker()
   self:ClearDirtyFlags()
   UI:Clear()
+  wipe(self.entries)
+  wipe(self.byQuestID)
+  Model:ClearVolatileCaches()
 end
 
 eventFrame:SetScript("OnEvent", function(_, event, ...)

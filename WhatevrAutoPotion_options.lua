@@ -64,12 +64,6 @@ local function addStatusRow(category)
   SettingsPanel:GetLayout(category):AddInitializer(initializer)
 end
 
-local function addHeader(category, text)
-  if type(CreateSettingsListSectionHeaderInitializer) == "function" then
-    SettingsPanel:GetLayout(category):AddInitializer(CreateSettingsListSectionHeaderInitializer(text))
-  end
-end
-
 function potion:RegisterSettings()
   if settingsRegistered then return end
   if not Settings
@@ -87,26 +81,19 @@ function potion:RegisterSettings()
   settingsRegistered = true
   local category = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "Auto Potion")
 
-  addHeader(category, "Macro Status")
+  core.SettingsHelpers:AddHeader(category, "Macro Status")
   addStatusRow(category)
 
   for catalogIndex = #self.Catalog, 1, -1 do
     local definition = self.Catalog[catalogIndex]
-    addHeader(category, definition.label)
+    core.SettingsHelpers:AddHeader(category, definition.label)
     for priority, item in ipairs(definition.items) do
       local currentDefinition, currentPriority, currentItem = definition, priority, item
-      local setting = Settings.RegisterProxySetting(
-        category,
-        "WHATEVROCD_AUTO_POTION_" .. currentDefinition.name:upper() .. "_" .. currentItem.id,
-        Settings.VarType.Boolean,
-        ("%d. %s"):format(currentPriority, currentItem.name),
-        Settings.Default.True,
+      core.SettingsHelpers:AddCheckbox(
+        category, "WHATEVROCD_AUTO_POTION_" .. currentDefinition.name:upper() .. "_" .. currentItem.id,
+        ("%d. %s"):format(currentPriority, currentItem.name), true,
         function() return potion:IsItemEnabled(currentItem.id) end,
-        function(value) setItemEnabled(currentItem.id, value == true) end
-      )
-      Settings.CreateCheckbox(
-        category,
-        setting,
+        function(value) setItemEnabled(currentItem.id, value == true) end,
         "Include this item in the generated " .. currentDefinition.name .. " macro."
       )
     end

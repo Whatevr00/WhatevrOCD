@@ -10,6 +10,7 @@
 --   - Ensure your .toc loads core FIRST, then options.
 
 local _, core = ...
+core:RegisterDatabaseRootKey("account", "actionBarTweaks")
 local DB
 
 local MODE_DARK = "dark"
@@ -46,6 +47,22 @@ local ACTION_BAR_DEFAULTS = {
 local ACTION_BAR_KEYS = { barDimMode = true }
 for key in pairs(ACTION_BAR_DEFAULTS) do ACTION_BAR_KEYS[key] = true end
 
+core:RegisterDatabaseMigration("actionBarTweaksLegacy", 10, function()
+    local legacy = type(WhatevrOCDDB.convenience) == "table" and WhatevrOCDDB.convenience or nil
+    if not legacy then return end
+    local database = type(WhatevrOCDDB.actionBarTweaks) == "table" and WhatevrOCDDB.actionBarTweaks or {}
+    WhatevrOCDDB.actionBarTweaks = database
+    if type(database.extraActionArtClickThrough) == "boolean" then return end
+    local legacyValue = rawget(legacy, "extraActionArtClickThrough")
+    local legacyModules = WhatevrOCDDB.core and WhatevrOCDDB.core.modulesEnabled
+    local legacyActive = type(legacyModules) == "table" and rawget(legacyModules, "convenience") == true
+    if legacyValue ~= nil then
+        database.extraActionArtClickThrough = legacyActive and legacyValue == true
+    else
+        database.extraActionArtClickThrough = legacyActive
+    end
+end)
+
 local function EnsureActionBarDatabase()
     if type(WhatevrOCDDB) ~= "table" then
         WhatevrOCDDB = {}
@@ -55,17 +72,6 @@ local function EnsureActionBarDatabase()
     end
 
     local database = WhatevrOCDDB.actionBarTweaks
-    if type(database.extraActionArtClickThrough) ~= "boolean" then
-        local legacy = type(WhatevrOCDDB.convenience) == "table" and WhatevrOCDDB.convenience or nil
-        local legacyValue = legacy and rawget(legacy, "extraActionArtClickThrough")
-        local legacyModules = WhatevrOCDDB.core and WhatevrOCDDB.core.modulesEnabled
-        local legacyActive = type(legacyModules) == "table" and rawget(legacyModules, "convenience") == true
-        if legacyValue ~= nil then
-            database.extraActionArtClickThrough = legacyActive and legacyValue == true
-        else
-            database.extraActionArtClickThrough = legacy ~= nil and legacyActive
-        end
-    end
     for key, defaultValue in pairs(ACTION_BAR_DEFAULTS) do
         if type(database[key]) ~= "boolean" then
             database[key] = defaultValue
@@ -121,6 +127,8 @@ local SHOW_COOLDOWN_DECIMALS = false
 local SHOW_OUT_OF_RANGE_TINT = true
 local USE_CLASS_COLOR_COOLDOWN_TEXT = true
 local EXTRA_ACTION_ART_CLICK_THROUGH = false
+local runtimeEnabled = false
+local runtimeGeneration = 0
 local pendingExtraActionMouseUpdate = false
 local originalExtraActionMouse = setmetatable({}, {__mode = "k"})
 
@@ -303,6 +311,7 @@ local function EnsureRangeIndicatorHook()
 
     rangeIndicatorHookInstalled = true
     hooksecurefunc("ActionButton_UpdateRangeIndicator", function(button, checksRange, inRange)
+        if not runtimeEnabled then return end
         SetButtonOutOfRange(button, checksRange == true and inRange == false)
     end)
 end
@@ -412,6 +421,7 @@ local function InitializeButtonVisuals(btn)
     -- Hard block "[]": Blizzard may briefly set it on hover/update
     if hotkey then
         hooksecurefunc(hotkey, "SetText", function(fs, txt)
+            if not runtimeEnabled then return end
             if txt == "[]" or not SHOW_KEYBINDS then
                 if txt ~= "" then
                     fs:SetText("")
@@ -707,15 +717,19 @@ local queuedCooldownButtons = {}
 local refreshAllCooldownButtons = false
 
 local function QueueButtonRefresh(includeCooldowns)
+    if not runtimeEnabled then return end
     if includeCooldowns then
         buttonRefreshIncludesCooldowns = true
     end
     if buttonRefreshQueued then return end
     buttonRefreshQueued = true
+    local generation = runtimeGeneration
     C_Timer.After(0.15, function()
+        if generation ~= runtimeGeneration then return end
         buttonRefreshQueued = false
         local refreshCooldowns = buttonRefreshIncludesCooldowns
         buttonRefreshIncludesCooldowns = false
+        if not runtimeEnabled then return end
 
         IterateButtons(ApplyButtonSettings)
         if refreshCooldowns then
@@ -733,6 +747,7 @@ local function QueueButtonSettingsRefresh()
 end
 
 local function QueueCooldownVisualRefresh(button)
+    if not runtimeEnabled then return end
     if button then
         queuedCooldownButtons[button] = true
     else
@@ -740,8 +755,15 @@ local function QueueCooldownVisualRefresh(button)
     end
     if cooldownRefreshQueued then return end
     cooldownRefreshQueued = true
+    local generation = runtimeGeneration
     C_Timer.After(0.05, function()
+        if generation ~= runtimeGeneration then return end
         cooldownRefreshQueued = false
+        if not runtimeEnabled then
+            refreshAllCooldownButtons = false
+            wipe(queuedCooldownButtons)
+            return
+        end
         if refreshAllCooldownButtons then
             refreshAllCooldownButtons = false
             wipe(queuedCooldownButtons)
@@ -828,11 +850,13 @@ local function HookButton(btn)
     btn.__WAB_ButtonHooked = true
     if type(btn.UpdateCooldown) == "function" then
         hooksecurefunc(btn, "UpdateCooldown", function(updatedButton)
+            if not runtimeEnabled then return end
             QueueCooldownVisualRefresh(updatedButton)
         end)
     end
     if type(btn.UpdateAction) == "function" then
         hooksecurefunc(btn, "UpdateAction", function(updatedButton)
+            if not runtimeEnabled then return end
             QueueCooldownVisualRefresh(updatedButton)
             if updatedButton.__WAB_RangeAction ~= updatedButton.action then
                 updatedButton.__WAB_RangeAction = updatedButton.action
@@ -843,6 +867,7 @@ local function HookButton(btn)
     end
     if btn.cooldown then
         btn.cooldown:HookScript("OnCooldownDone", function(cooldown)
+            if not runtimeEnabled then return end
             local owner = cooldown:GetParent()
             if owner then
                 HandleButtonCooldownDone(owner)
@@ -866,7 +891,7 @@ end
 ------------------------------------------------------------
 -- Public apply function (used by Options file)
 ------------------------------------------------------------
-function _G.WhatevrOCD_ActionBarTweaks_ApplySettings()
+function core.ActionBarTweaksShared.ApplySettings()
     if not DB then return end
     SHOW_MACRO_NAMES = (DB.showMacroNames ~= false)
     SHOW_KEYBINDS    = (DB.showKeybinds   ~= false)
@@ -876,6 +901,7 @@ function _G.WhatevrOCD_ActionBarTweaks_ApplySettings()
     USE_CLASS_COLOR_COOLDOWN_TEXT = (DB.useClassColorCooldownText ~= false)
     EXTRA_ACTION_ART_CLICK_THROUGH = (DB.extraActionArtClickThrough == true)
 
+    if not runtimeEnabled then return end
     QueueFullButtonRefresh()
     ApplyExtraActionClickThrough()
 end
@@ -889,18 +915,20 @@ local events = {
     "ACTIONBAR_PAGE_CHANGED","UPDATE_VEHICLE_ACTIONBAR","UPDATE_MACROS","BAG_UPDATE_COOLDOWN",
     "PLAYER_REGEN_ENABLED",
 }
+local eventFrame = CreateFrame("Frame")
 local function HandleEvent(_, evt, ...)
+    if evt == "PLAYER_REGEN_ENABLED" and pendingExtraActionMouseUpdate then
+        ApplyExtraActionClickThrough()
+        if not runtimeEnabled and not pendingExtraActionMouseUpdate then eventFrame:UnregisterAllEvents() end
+        return
+    end
+    if not runtimeEnabled then return end
     if evt == "PLAYER_ENTERING_WORLD" then
         InitCurves()
         cachedButtons = nil
         InitialSetup()
         QueueFullButtonRefresh()
         ApplyExtraActionClickThrough()
-        return
-    end
-
-    if evt == "PLAYER_REGEN_ENABLED" then
-        if pendingExtraActionMouseUpdate then ApplyExtraActionClickThrough() end
         return
     end
 
@@ -922,6 +950,7 @@ local function HandleEvent(_, evt, ...)
         QueueButtonSettingsRefresh()
     end
 end
+eventFrame:SetScript("OnEvent", HandleEvent)
 
 local module = {
     id = "actionBarTweaks",
@@ -932,7 +961,10 @@ local module = {
 }
 
 function module:OnEnable()
+    if runtimeEnabled then return end
     DB = EnsureActionBarDatabase()
+    runtimeEnabled = true
+    runtimeGeneration = runtimeGeneration + 1
 
     SHOW_MACRO_NAMES = DB.showMacroNames
     SHOW_KEYBINDS = DB.showKeybinds
@@ -942,15 +974,44 @@ function module:OnEnable()
     USE_CLASS_COLOR_COOLDOWN_TEXT = DB.useClassColorCooldownText
     EXTRA_ACTION_ART_CLICK_THROUGH = DB.extraActionArtClickThrough
 
-    local eventFrame = CreateFrame("Frame")
     for _, event in ipairs(events) do
         eventFrame:RegisterEvent(event)
     end
-    eventFrame:SetScript("OnEvent", HandleEvent)
+    InitCurves()
+    cachedButtons = nil
+    InitialSetup()
+    QueueFullButtonRefresh()
+    ApplyExtraActionClickThrough()
 
-    if type(_G.WhatevrOCD_ActionBarTweaks_CreateSettings) == "function" then
-        _G.WhatevrOCD_ActionBarTweaks_CreateSettings()
+    if type(core.ActionBarTweaksShared.CreateSettings) == "function" then
+        core.ActionBarTweaksShared.CreateSettings()
     end
+end
+
+function module:OnDisable()
+    runtimeEnabled = false
+    runtimeGeneration = runtimeGeneration + 1
+    eventFrame:UnregisterAllEvents()
+    buttonRefreshQueued = false
+    buttonRefreshIncludesCooldowns = false
+    cooldownRefreshQueued = false
+    refreshAllCooldownButtons = false
+    wipe(queuedCooldownButtons)
+
+    SHOW_BACKDROP = false
+    SHOW_OUT_OF_RANGE_TINT = false
+    EXTRA_ACTION_ART_CLICK_THROUGH = false
+    IterateButtons(function(button)
+        UpdateIconBackdrop(button)
+        UpdateOutOfRangeTint(button)
+        if button.icon then
+            button.icon:SetDesaturation(0)
+            button.icon:SetAlpha(1)
+        end
+        button:SetAlpha(1)
+    end)
+    ApplyExtraActionClickThrough()
+    if pendingExtraActionMouseUpdate then eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED") end
 end
 
 core:RegisterModule(module.id, module)

@@ -39,20 +39,7 @@ local DEFAULTS = {
   alertY = 150,
 }
 
-domains:RegisterDomain("combatIndicators", "combatIndicators", DEFAULTS, {
-  mountableIndicator = "mountableIndicator",
-  spellCooldownIndicator = "spellCooldownIndicator",
-  failedActionAlerts = "failedActionAlerts",
-  preyProgressBar = "preyProgressBar",
-  mountIndicatorPoint = "mountIndicatorPoint",
-  mountIndicatorRelativePoint = "mountIndicatorRelativePoint",
-  mountIndicatorX = "mountIndicatorX",
-  mountIndicatorY = "mountIndicatorY",
-  cooldownIndicatorPoint = "cooldownIndicatorPoint",
-  cooldownIndicatorRelativePoint = "cooldownIndicatorRelativePoint",
-  cooldownIndicatorX = "cooldownIndicatorX",
-  cooldownIndicatorY = "cooldownIndicatorY",
-})
+domains:RegisterDomain("combatIndicators", "combatIndicators", DEFAULTS)
 
 local eventFrame = CreateFrame("Frame")
 local mountFrame, cooldownFrame, alertFrame, preyFrame
@@ -79,6 +66,11 @@ local PREY_PERCENT = { [1]=0, [2]=33, [3]=66, [4]=100 }
 
 local function Enabled(key)
   return domains:IsEnabled("combatIndicators", key)
+end
+
+local function AnyIndicatorEnabled()
+  return Enabled("mountableIndicator") or Enabled("spellCooldownIndicator")
+    or Enabled("failedActionAlerts") or Enabled("preyProgressBar")
 end
 
 local function CurrentLayoutKey()
@@ -207,6 +199,7 @@ local function RegisterEditableFrame(frame, definition)
 end
 
 local function SetEditMode(active)
+  if not AnyIndicatorEnabled() then active = false end
   editMode.active = active == true
   if not editMode.active and editMode.dialog then editMode.dialog:Hide() end
   editMode.selected = nil
@@ -219,7 +212,7 @@ local function SetEditMode(active)
     entry.selection:SetShown(editMode.active and Enabled(entry.enabledKey))
     if editMode.active and Enabled(entry.enabledKey) then entry.frame:Show() end
   end
-  if not editMode.active and domains.active then domains:Apply("combatIndicators") end
+  if not editMode.active and domains.active and AnyIndicatorEnabled() then domains:Apply("combatIndicators") end
 end
 
 local function RegisterEditModeCallbacks()
@@ -420,12 +413,13 @@ local function CreatePreyFrame()
 end
 
 local ScanPreyWidgets
+local preyVisibilityHooks = setmetatable({}, { __mode = "k" })
 
 local function SetPreyStage(stage)
   CreatePreyFrame()
   local anchor = _G.UIWidgetPowerBarContainerFrame
-  if anchor and not anchor.whatevrPreyVisibilityHooked then
-    anchor.whatevrPreyVisibilityHooked = true
+  if anchor and not preyVisibilityHooks[anchor] then
+    preyVisibilityHooks[anchor] = true
     anchor:HookScript("OnHide",function() if preyFrame then preyFrame:Hide() end end)
     anchor:HookScript("OnShow",function()
       C_Timer.After(0,function() if domains.active and ScanPreyWidgets then ScanPreyWidgets() end end)
@@ -465,13 +459,29 @@ ScanPreyWidgets = function(widgetInfo)
 end
 
 local function ApplyAll()
-  CreateMountFrame(); CreateCooldownFrame(); CreateAlertFrame(); CreatePreyFrame()
-  RefreshMount(); ApplyCooldownStyle(); ApplyAlertFont(); ScanPreyWidgets()
-  cooldownFrame:SetScale(domains:Get("combatIndicators","spellCooldownScale")); alertFrame:SetScale(domains:Get("combatIndicators","alertScale"))
-  cooldownFrame:SetAlpha(domains:Get("combatIndicators","spellCooldownAlpha")); alertFrame:SetAlpha(domains:Get("combatIndicators","alertAlpha"))
+  if AnyIndicatorEnabled() then RegisterEditModeCallbacks() end
+  if Enabled("mountableIndicator") then CreateMountFrame() end
+  if Enabled("spellCooldownIndicator") then CreateCooldownFrame() end
+  if Enabled("failedActionAlerts") then CreateAlertFrame() end
+  if Enabled("preyProgressBar") then CreatePreyFrame() end
+  if mountFrame then RefreshMount() end
+  if cooldownFrame then
+    ApplyCooldownStyle()
+    cooldownFrame:SetScale(domains:Get("combatIndicators","spellCooldownScale"))
+    cooldownFrame:SetAlpha(domains:Get("combatIndicators","spellCooldownAlpha"))
+  end
+  if alertFrame then
+    ApplyAlertFont()
+    alertFrame:SetScale(domains:Get("combatIndicators","alertScale"))
+    alertFrame:SetAlpha(domains:Get("combatIndicators","alertAlpha"))
+  end
+  if preyFrame or Enabled("preyProgressBar") then ScanPreyWidgets() end
+  if editMode.active then SetEditMode(true) end
   if not editMode.active then
-    if not cooldownFrame.pulseActive then cooldownFrame:Hide() end
-    if not Enabled("failedActionAlerts") then alertFrame:Hide() end
+    if cooldownFrame and not cooldownFrame.pulseActive then cooldownFrame:Hide() end
+    if alertFrame and not Enabled("failedActionAlerts") then alertFrame:Hide() end
+    if mountFrame and not Enabled("mountableIndicator") then mountFrame:Hide() end
+    if preyFrame and not Enabled("preyProgressBar") then preyFrame:Hide() end
   end
 end
 
@@ -486,15 +496,35 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
   else RefreshMount() end
 end)
 
-eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_FAILED","player")
-eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED","player","pet")
 local castUnits={"player","pet","target","focus","mouseover","boss1","boss2","boss3","boss4","boss5","arena1","arena2","arena3","arena4","arena5"}
-eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED",unpack(castUnits))
-eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP",unpack(castUnits))
-for _,event in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED","MOUNT_JOURNAL_USABILITY_CHANGED","PLAYER_MOUNT_DISPLAY_CHANGED","UPDATE_SHAPESHIFT_FORM","UPDATE_UI_WIDGET","UPDATE_ALL_UI_WIDGETS","ADDON_LOADED"}) do eventFrame:RegisterEvent(event) end
+
+local function RefreshEvents()
+  eventFrame:UnregisterAllEvents()
+  if not domains.active then return end
+  local cooldownEnabled=Enabled("spellCooldownIndicator")
+  local alertsEnabled=Enabled("failedActionAlerts")
+  local mountEnabled=Enabled("mountableIndicator")
+  local preyEnabled=Enabled("preyProgressBar")
+  if cooldownEnabled then eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_FAILED","player") end
+  if cooldownEnabled or alertsEnabled then eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED","player","pet") end
+  if alertsEnabled then
+    eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED",unpack(castUnits))
+    eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP",unpack(castUnits))
+  end
+  if mountEnabled then
+    for _,event in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED","MOUNT_JOURNAL_USABILITY_CHANGED","PLAYER_MOUNT_DISPLAY_CHANGED","UPDATE_SHAPESHIFT_FORM"}) do
+      eventFrame:RegisterEvent(event)
+    end
+  end
+  if preyEnabled then
+    eventFrame:RegisterEvent("UPDATE_UI_WIDGET")
+    eventFrame:RegisterEvent("UPDATE_ALL_UI_WIDGETS")
+  end
+  if cooldownEnabled or alertsEnabled or mountEnabled or preyEnabled then eventFrame:RegisterEvent("ADDON_LOADED") end
+end
 
 domains:RegisterController("combatIndicators",{
-  Initialize=function() RegisterEditModeCallbacks(); ApplyAll() end,
-  Apply=ApplyAll,
-  Disable=function() interruptToken=0; alertToken=alertToken+1; if mountFrame then mountFrame:Hide() end; if cooldownFrame then cooldownFrame.fade:Stop(); cooldownFrame:Hide() end; if alertFrame then alertFrame.fade:Stop(); alertFrame:Hide() end; if preyFrame then preyFrame:Hide() end end,
+  Initialize=function() RefreshEvents(); ApplyAll() end,
+  Apply=function() RefreshEvents(); ApplyAll() end,
+  Disable=function() eventFrame:UnregisterAllEvents(); interruptToken=0; alertToken=alertToken+1; if mountFrame then mountFrame:Hide() end; if cooldownFrame then cooldownFrame.fade:Stop(); cooldownFrame:Hide() end; if alertFrame then alertFrame.fade:Stop(); alertFrame:Hide() end; if preyFrame then preyFrame:Hide() end end,
 })

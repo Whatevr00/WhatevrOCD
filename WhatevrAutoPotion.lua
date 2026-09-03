@@ -5,6 +5,7 @@ if not potion then return end
 local eventFrame = CreateFrame("Frame")
 local runtimeEnabled = false
 local inventoryUpdatePending = false
+local inventoryListenerRegistered = false
 
 local function scheduleInventoryUpdate()
   if core.IsInventoryBatchActive and core:IsInventoryBatchActive() then
@@ -14,13 +15,11 @@ local function scheduleInventoryUpdate()
   if potion:HaveCatalogCountsChanged() then potion:ScheduleMacroUpdate() end
 end
 
-if core.RegisterInventoryBatchListener then
-  core:RegisterInventoryBatchListener("autoPotion", function(active)
-    if not active and inventoryUpdatePending then
-      inventoryUpdatePending = false
-      if runtimeEnabled then scheduleInventoryUpdate() end
-    end
-  end)
+local function HandleInventoryBatch(active)
+  if not active and inventoryUpdatePending then
+    inventoryUpdatePending = false
+    if runtimeEnabled then scheduleInventoryUpdate() end
+  end
 end
 
 local function onEvent(_, event, ...)
@@ -68,11 +67,17 @@ local module = {
 function module:OnEnable()
   potion:InitializeStore()
   potion:RegisterSettings()
+  if not inventoryListenerRegistered then
+    inventoryListenerRegistered = core:RegisterInventoryBatchListener("autoPotion", HandleInventoryBatch) == true
+  end
   enableRuntime()
 end
 
 function module:OnDisable()
   disableRuntime()
+  if inventoryListenerRegistered then
+    inventoryListenerRegistered = not core:UnregisterInventoryBatchListener("autoPotion", HandleInventoryBatch)
+  end
 end
 
 core:RegisterModule(module.id, module)

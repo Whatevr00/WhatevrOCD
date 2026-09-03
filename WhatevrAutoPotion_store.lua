@@ -1,4 +1,5 @@
 local _, core = ...
+core:RegisterDatabaseRootKey("account", "potionMacros")
 local potion = core.AutoPotion
 if not potion then return end
 
@@ -60,9 +61,4 @@ end
 function potion:SetOwnedMacroBody(macroName, body)
   self:InitializeStore()
   db.ownedMacros[macroName] = { body = body }
-end
-
-function potion:ClearMacroOwnership(macroName)
-  self:InitializeStore()
-  db.ownedMacros[macroName] = nil
 end

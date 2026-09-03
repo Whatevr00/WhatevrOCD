@@ -17,9 +17,41 @@ local function cursorIsEmpty()
   return not GetCursorInfo or GetCursorInfo() == nil
 end
 
+local function isInteger(value)
+  return type(value) == "number" and value == math.floor(value)
+end
+
+local function isValidAction(action)
+  if type(action) ~= "table" or not isInteger(action.sourceBag)
+    or not isInteger(action.sourceSlot) or action.sourceSlot < 1
+    or not isInteger(action.itemID) or action.itemID < 1 then return false end
+  local hasDestination = action.destinationBag ~= nil or action.destinationSlot ~= nil
+  if action.mode ~= nil and action.mode ~= "placed" then return false end
+  if action.mode == "placed" and not hasDestination then return false end
+  if hasDestination then
+    if not isInteger(action.destinationBag) or not isInteger(action.destinationSlot)
+      or action.destinationSlot < 1 then return false end
+    if action.sourceBag == action.destinationBag and action.sourceSlot == action.destinationSlot then return false end
+  end
+  return true
+end
+
 local function reportError(message)
   local handler = geterrorhandler and geterrorhandler()
   if type(handler) == "function" then handler(message) end
+end
+
+local function invokeCallback(callback, succeeded, reason, serial)
+  if type(callback) ~= "function" then return true end
+  local callbackSucceeded, errorMessage = xpcall(function()
+    callback(succeeded, reason)
+  end, function(message)
+    return ("WhatevrOCD bank transfer callback failed: %s"):format(tostring(message))
+  end)
+  if callbackSucceeded then return true end
+  reportError(errorMessage)
+  if serial and coordinator:IsCycleActive(serial) then coordinator:CancelCycle() end
+  return false
 end
 
 local function hasEnabledPhase()
@@ -32,10 +64,6 @@ end
 local function cancelPending()
   if pending and pending.ownsCursor and ClearCursor then ClearCursor() end
   pending = nil
-end
-
-function coordinator:IsBankOpen()
-  return bankOpen
 end
 
 function coordinator:IsCycleActive(serial)
@@ -95,6 +123,18 @@ function coordinator:StartCycle()
     retryAfterCursor = true
     return
   end
+  local ownership = core.ItemOwnership
+  if ownership and ownership.Reconcile then
+    local succeeded, corrected = xpcall(function() return ownership:Reconcile() end, function(message)
+      return ("WhatevrOCD ownership reconciliation failed: %s"):format(tostring(message))
+    end)
+    if not succeeded then reportError(corrected); return end
+    if corrected > 0 then
+      print(("|cff80c0ffWhatevrOCD|r: Corrected %d item ownership conflict%s before bank transfers."):format(
+        corrected, corrected == 1 and "" or "s"
+      ))
+    end
+  end
 
   local phaseList = {}
   for _, phase in pairs(phases) do
@@ -130,7 +170,7 @@ end
 local function completePending(operation, succeeded, reason)
   if pending ~= operation then return end
   pending = nil
-  if operation.callback then operation.callback(succeeded, reason) end
+  invokeCallback(operation.callback, succeeded, reason, operation.serial)
 end
 
 function coordinator:CheckPending()
@@ -190,11 +230,11 @@ end
 function coordinator:ExecuteTransfer(action, callback, serial)
   serial = serial or (activeCycle and activeCycle.serial)
   if not serial or not self:IsCycleActive(serial) or pending then
-    if callback then callback(false, "inactive") end
+    invokeCallback(callback, false, "inactive", serial)
     return
   end
   if not bankOpen or InCombatLockdown() then
-    if callback then callback(false, "unavailable") end
+    invokeCallback(callback, false, "unavailable", serial)
     return
   end
   if not cursorIsEmpty() then
@@ -202,16 +242,15 @@ function coordinator:ExecuteTransfer(action, callback, serial)
     self:CancelCycle()
     return
   end
-  if type(action) ~= "table" or type(action.sourceBag) ~= "number"
-    or type(action.sourceSlot) ~= "number" or type(action.itemID) ~= "number" then
-    if callback then callback(false, "invalid") end
+  if not isValidAction(action) then
+    invokeCallback(callback, false, "invalid", serial)
     return
   end
 
   local info = C_Container.GetContainerItemInfo(action.sourceBag, action.sourceSlot)
   local amount = math.floor(tonumber(action.amount) or 0)
   if not info or info.itemID ~= action.itemID or amount < 1 or amount > (info.stackCount or 0) then
-    if callback then callback(false, "changed") end
+    invokeCallback(callback, false, "changed", serial)
     return
   end
 
@@ -227,8 +266,8 @@ function coordinator:ExecuteTransfer(action, callback, serial)
   }
   if type(action.destinationBag) == "number" and type(action.destinationSlot) == "number" then
     local destinationInfo = C_Container.GetContainerItemInfo(action.destinationBag, action.destinationSlot)
-    if action.requireEmptyDestination and destinationInfo then
-      if callback then callback(false, "destination changed") end
+    if destinationInfo and (action.requireEmptyDestination or destinationInfo.itemID ~= action.itemID) then
+      invokeCallback(callback, false, "destination changed", serial)
       return
     end
     operation.destinationBag = action.destinationBag
@@ -300,17 +339,23 @@ end
 
 function coordinator:RegisterPhase(id, priority, handler)
   if type(id) ~= "string" or id == "" or type(handler) ~= "function" then return end
-  local phase = phases[id] or { id = id, enabled = false }
-  phase.priority = tonumber(priority) or 100
-  phase.handler = handler
-  phases[id] = phase
+  if phases[id] then
+    reportError(("WhatevrOCD duplicate bank phase registration '%s'"):format(id))
+    return false
+  end
+  phases[id] = { id=id, enabled=false, priority=tonumber(priority) or 100, handler=handler }
+  return true
 end
 
 function coordinator:SetPhaseEnabled(id, enabled)
   local phase = phases[id]
-  if not phase then return end
+  if not phase then
+    reportError(("WhatevrOCD cannot set unknown bank phase '%s'"):format(tostring(id)))
+    return false
+  end
   phase.enabled = enabled == true
   updateRuntime()
+  return true
 end
 
 eventFrame:SetScript("OnEvent", function(_, event)

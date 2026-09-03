@@ -11,7 +11,6 @@ local activeRun
 local reasonLabels = {
   ["bank-managed"] = "bank-managed",
   ["bag-excluded"] = "bag-excluded",
-  ["never-sell"] = "Never Sell",
   refundable = "refundable",
   ["equipment-set"] = "equipment-set",
   warbound = "Warbound",

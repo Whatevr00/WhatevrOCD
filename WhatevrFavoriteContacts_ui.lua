@@ -9,8 +9,8 @@ FavoriteContacts.UI = UI
 local DEFAULT_ICON = "INV_Misc_GroupLooking"
 local EMPTY_ICON = 4701874
 local BUTTON_SIZE, BUTTON_SPACING = 36, 3
-local ICON_BUTTON_SIZE, ICON_GRID_STEP, ICON_COLUMNS, ICON_VISIBLE_ROWS = 42, 45, 8, 8
-local DELETE_DIALOG = ADDON_NAME .. "_FAVORITE_CONTACTS_REMOVE"
+local ICON_BUTTON_SIZE, ICON_GRID_STEP, ICON_COLUMNS = 42, 45, 8
+local DELETE_DIALOG = ADDON_NAME .. "_FAVORITE_CONTACTS_DELETE"
 local LAYOUTS = {
   mail = { columns = 2, rows = 11, label = "Mail" },
   craftOrder = { columns = 1, rows = 11, label = "Crafting Order" },
@@ -18,8 +18,13 @@ local LAYOUTS = {
 
 local containers = {}
 local masque, masqueGroups = nil, {}
-local editor
+local manager, editor
 local dragState, dragIcon
+
+local function HideButtonFramePortrait(frame)
+  if frame.PortraitContainer then frame.PortraitContainer:Hide() end
+  if frame.portrait then frame.portrait:Hide() end
+end
 
 local function GetMasqueGroup(key, label)
   if not masque then return nil end
@@ -27,39 +32,25 @@ local function GetMasqueGroup(key, label)
   return masqueGroups[key]
 end
 
-local function SetPanelsEnabled(enabled)
-  for _, container in pairs(containers) do
-    for _, button in ipairs(container.buttons) do button:SetDisabled(not enabled) end
-  end
-end
-
 local function InitializeVisualButton(button, size)
   button:SetSize(size, size)
-
-  local background = button:CreateTexture(nil, "BACKGROUND")
-  background:SetAllPoints()
-  background:SetColorTexture(0, 0, 0, 0.82)
-
   local icon = button:CreateTexture(nil, "ARTWORK")
   icon:SetPoint("TOPLEFT", 3, -3)
   icon:SetPoint("BOTTOMRIGHT", -3, 3)
   icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-
   button:SetNormalTexture("Interface\\Buttons\\UI-Quickslot2")
   local normal = button:GetNormalTexture()
   normal:ClearAllPoints()
-  normal:SetAllPoints()
-
+  normal:SetPoint("CENTER")
+  normal:SetSize(size * 1.65, size * 1.65)
   button:SetPushedTexture("Interface\\Buttons\\UI-Quickslot-Depress")
   local pushed = button:GetPushedTexture()
   pushed:ClearAllPoints()
   pushed:SetAllPoints()
-
   button:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
   local highlight = button:GetHighlightTexture()
   highlight:ClearAllPoints()
   highlight:SetAllPoints()
-
   local checked
   if type(button.SetCheckedTexture) == "function" then
     button:SetCheckedTexture("Interface\\Buttons\\CheckButtonHilight", "ADD")
@@ -67,13 +58,7 @@ local function InitializeVisualButton(button, size)
     checked:ClearAllPoints()
     checked:SetAllPoints()
   end
-
-  button.Icon = icon
-  button.Background = background
-  button.Normal = normal
-  button.Pushed = pushed
-  button.Highlight = highlight
-  button.Checked = checked
+  button.Icon, button.Normal, button.Pushed, button.Highlight, button.Checked = icon, normal, pushed, highlight, checked
   return button
 end
 
@@ -84,43 +69,45 @@ end
 local function AddButtonToMasque(button, group)
   if not group then return end
   group:AddButton(button, {
-    Icon = button.Icon,
-    Normal = button.Normal,
-    Pushed = button.Pushed,
-    Highlight = button.Highlight,
-    Checked = button.Checked,
+    Icon = button.Icon, Normal = button.Normal, Pushed = button.Pushed,
+    Highlight = button.Highlight, Checked = button.Checked,
   }, "Action")
 end
 
 local function RefreshContainer(container)
   for slot, button in ipairs(container.buttons) do
-    local contact, contactID = Store:GetContact(container.context, slot)
-    button.contactID = contactID
+    local contact = Store:GetContact(container.context, slot)
     if contact then
       Icons:Apply(button.Icon, contact.icon)
-      button.Icon:SetVertexColor(1, 1, 1, button.disabled and 0.5 or 1)
     else
       button.Icon:SetTexture(EMPTY_ICON)
       button.Icon:SetTexCoord(0, 1, 0, 1)
-      button.Icon:SetVertexColor(1, 1, 1, button.disabled and 0.5 or 1)
     end
+    button.Icon:SetVertexColor(1, 1, 1, button.disabled and 0.5 or 1)
   end
   if container.masqueGroup then container.masqueGroup:ReSkin(true) end
 end
 
 function UI:RefreshAll()
   for _, container in pairs(containers) do RefreshContainer(container) end
+  if manager and manager:IsShown() then self:RefreshManager() end
 end
 
 local function ShowContactTooltip(button)
   local contact = Store:GetContact(button.container.context, button.slot)
-  if not contact then return end
   GameTooltip:SetOwner(button, "ANCHOR_NONE")
   GameTooltip:SetPoint("TOPLEFT", button, "TOPRIGHT", 6, 2)
-  GameTooltip:SetText(contact.recipient)
-  if contact.note and contact.note ~= "" then
-    GameTooltip:AddLine(contact.note, GRAY_FONT_COLOR.r, GRAY_FONT_COLOR.g, GRAY_FONT_COLOR.b, true)
+  if contact then
+    GameTooltip:SetText(contact.recipient)
+    if contact.note and contact.note ~= "" then
+      GameTooltip:AddLine(contact.note, GRAY_FONT_COLOR.r, GRAY_FONT_COLOR.g, GRAY_FONT_COLOR.b, true)
+    end
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Drag to reorder", 0.6, 0.8, 1)
+  else
+    GameTooltip:SetText("Empty contact slot")
   end
+  GameTooltip:AddLine("Manage contacts in WhatevrOCD settings", 0.6, 0.8, 1)
   GameTooltip:Show()
 end
 
@@ -137,8 +124,7 @@ local function CreateDragIcon()
   dragIcon.Icon = dragIcon:CreateTexture(nil, "ARTWORK")
   dragIcon.Icon:SetAllPoints()
   dragIcon:SetScript("OnUpdate", function(self)
-    local scale = UIParent:GetEffectiveScale()
-    local x, y = GetCursorPosition()
+    local scale, x, y = UIParent:GetEffectiveScale(), GetCursorPosition()
     self:ClearAllPoints()
     self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / scale, y / scale)
   end)
@@ -153,9 +139,7 @@ end
 local function FindDropTarget()
   for _, container in pairs(containers) do
     if container:IsShown() then
-      for _, button in ipairs(container.buttons) do
-        if button:IsMouseOver() then return button end
-      end
+      for _, button in ipairs(container.buttons) do if button:IsMouseOver() then return button end end
     end
   end
 end
@@ -172,35 +156,12 @@ end
 
 local function FinishDrag()
   if not dragState then return end
-  local source = dragState
-  local target = FindDropTarget()
+  local source, target = dragState, FindDropTarget()
   CancelDrag()
   if not target or target.disabled then return end
-
-  local targetID = Store:GetContactID(target.container.context, target.slot)
-  local copy = IsShiftKeyDown() and targetID == nil
-  if Store:MovePlacement(source.context, source.slot, target.container.context, target.slot, copy) then
-    UI:RefreshAll()
-  end
-end
-
-local function BuildAutocompleteFlags()
-  local flags = Enum and Enum.AutoCompleteEntryFlag
-  if not flags then return 407 end
-  return (flags.InGroup or 1)
-    + (flags.InGuild or 2)
-    + (flags.Friend or 4)
-    + (flags.InteractedWith or 16)
-    + (flags.AccountCharacter or 128)
-    + (flags.RecentPlayer or 256)
-end
-
-local AUTOCOMPLETE_FLAGS = BuildAutocompleteFlags()
-
-local function IsRecognizedRecipient(recipient)
-  if not C_AutoComplete or type(C_AutoComplete.IsRecognizedName) ~= "function" or recipient == "" then return nil end
-  local ok, recognized = pcall(C_AutoComplete.IsRecognizedName, recipient, AUTOCOMPLETE_FLAGS, 0)
-  return ok and recognized or false
+  local targetContact = Store:GetContact(target.container.context, target.slot)
+  local copy = IsShiftKeyDown() and targetContact == nil
+  if Store:MovePlacement(source.context, source.slot, target.container.context, target.slot, copy) then UI:RefreshAll() end
 end
 
 local function CreateLabeledEditBox(parent, label, width, maxLetters)
@@ -217,235 +178,112 @@ local function CreateLabeledEditBox(parent, label, width, maxLetters)
   return editBox
 end
 
-local function CreateAutocompletePopup(window)
-  local popup = CreateFrame("Frame", nil, window, "BackdropTemplate")
-  popup:SetSize(270, 8 * 20 + 8)
-  popup:SetPoint("TOPLEFT", window.Recipient, "BOTTOMLEFT", 0, -2)
-  popup:SetFrameLevel(window:GetFrameLevel() + 20)
-  popup:SetBackdrop({
-    bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
-    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-    edgeSize = 12,
-    insets = { left = 3, right = 3, top = 3, bottom = 3 },
-  })
-  popup.buttons = {}
-  popup.results = {}
-  popup.selectedIndex = nil
-
-  for index = 1, 8 do
-    local button = CreateFrame("Button", nil, popup)
-    button:SetHeight(20)
-    button:SetPoint("TOPLEFT", 4, -4 - ((index - 1) * 20))
-    button:SetPoint("TOPRIGHT", -4, -4 - ((index - 1) * 20))
-    button.Text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    button.Text:SetPoint("LEFT", 5, 0)
-    button.Text:SetPoint("RIGHT", -5, 0)
-    button.Text:SetJustifyH("LEFT")
-    button.Highlight = button:CreateTexture(nil, "HIGHLIGHT")
-    button.Highlight:SetAllPoints()
-    button.Highlight:SetColorTexture(1, 1, 1, 0.12)
-    button:SetScript("OnClick", function()
-      local result = popup.results[index]
-      if result then
-        window.suppressAutocomplete = true
-        window.Recipient:SetText(result.name)
-        window.Recipient:SetCursorPosition(window.Recipient:GetNumLetters())
-        window.suppressAutocomplete = nil
-        popup:Hide()
-        window.Note:SetFocus()
-      end
-    end)
-    popup.buttons[index] = button
-  end
-  popup:Hide()
-  return popup
-end
-
-local function SetSuggestionSelection(window, index)
-  local popup = window.Autocomplete
-  local count = #popup.results
-  if count == 0 then return end
-  popup.selectedIndex = ((index - 1) % count) + 1
-  for buttonIndex, button in ipairs(popup.buttons) do
-    if buttonIndex == popup.selectedIndex then button:LockHighlight() else button:UnlockHighlight() end
-  end
-end
-
-local function UpdateAutocomplete(window)
-  local popup = window.Autocomplete
-  popup:Hide()
-  wipe(popup.results)
-  popup.selectedIndex = nil
-  if window.suppressAutocomplete or not window:IsShown() or not window.Recipient:HasFocus() then return end
-  if not C_AutoComplete or type(C_AutoComplete.GetAutoCompleteResults) ~= "function" then return end
-
-  local text = window.Recipient:GetText()
-  if text == "" then return end
-  local ok, results = pcall(
-    C_AutoComplete.GetAutoCompleteResults,
-    text,
-    8,
-    window.Recipient:GetCursorPosition(),
-    false,
-    AUTOCOMPLETE_FLAGS,
-    0
-  )
-  if not ok or type(results) ~= "table" or #results == 0 then return end
-
-  for index = 1, math.min(8, #results) do popup.results[index] = results[index] end
-  for index, button in ipairs(popup.buttons) do
-    local result = popup.results[index]
-    button:SetShown(result ~= nil)
-    button.Text:SetText(result and result.name or "")
-  end
-  popup:Show()
-end
-
-local function UpdateRecipientStatus(window)
-  local recipient = Store:Trim(window.Recipient:GetText())
-  local recognized = IsRecognizedRecipient(recipient)
-  if recipient == "" then
-    window.RecipientStatus:SetText("")
-  elseif recognized == false then
-    window.RecipientStatus:SetText("Name is not currently recognized; it can still be saved.")
-    window.RecipientStatus:SetTextColor(1, 0.82, 0)
-  else
-    window.RecipientStatus:SetText(recognized and "Recognized character" or "")
-    window.RecipientStatus:SetTextColor(0.35, 1, 0.35)
-  end
-end
-
-local function SelectEditorIcon(window, entry, button)
-  if window.SelectedIconButton and window.SelectedIconButton ~= button then window.SelectedIconButton:SetChecked(false) end
-  window.SelectedIconButton = button
-  if button then button:SetChecked(true) end
-  window.suppressIconUpdate = true
-  window.IconName:SetText(entry.value)
-  window.suppressIconUpdate = nil
-  Icons:Apply(window.Preview, entry.value)
-  window.IconError:SetText("")
-end
-
-local function RefreshIconButtons(window, force)
-  local scrollOffset = window.IconScroll:GetVerticalScroll() or 0
-  local firstRow = math.floor(scrollOffset / ICON_GRID_STEP)
-  if not force and firstRow == window.DisplayedFirstRow then return end
-  window.DisplayedFirstRow = firstRow
-  window.IconButtonPool:ReleaseAll()
-  window.SelectedIconButton = nil
-
-  local firstIndex = firstRow * ICON_COLUMNS + 1
-  local lastIndex = math.min(firstIndex + (ICON_COLUMNS * (ICON_VISIBLE_ROWS + 1)) - 1, #window.FilteredIcons)
-  local masqueGroup = GetMasqueGroup("editor", "Contact Editor")
-  local selectedValue = window.IconName:GetText():lower()
-
-  for index = firstIndex, lastIndex do
-    local button, isNew = window.IconButtonPool:Acquire()
-    if isNew then
-      InitializeVisualButton(button, ICON_BUTTON_SIZE)
-      button:SetScript("OnClick", function(self) SelectEditorIcon(window, self.entry, self) end)
-      button:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(self.entry.label)
-        GameTooltip:AddLine(self.entry.value, 0.6, 0.6, 0.6)
-        GameTooltip:Show()
-      end)
-      button:SetScript("OnLeave", function() GameTooltip:Hide() end)
-      AddButtonToMasque(button, masqueGroup)
-    end
-    local entry = window.FilteredIcons[index]
-    button.entry = entry
+local function RefreshIconButtons(picker)
+  local filtered = Icons:Filter(picker.IconSearch:GetText())
+  local selectedValue = tostring(picker.owner.selectedIcon or ""):lower()
+  for _, button in ipairs(picker.IconButtons) do button:Hide() end
+  for index, entry in ipairs(filtered) do
+    local button = picker.ButtonByEntry[entry]
     local zeroIndex = index - 1
     button:ClearAllPoints()
     button:SetPoint("TOPLEFT", (zeroIndex % ICON_COLUMNS) * ICON_GRID_STEP, -math.floor(zeroIndex / ICON_COLUMNS) * ICON_GRID_STEP)
-    Icons:Apply(button.Icon, entry.value)
-    button:SetChecked(entry.value:lower() == selectedValue)
-    if button:GetChecked() then window.SelectedIconButton = button end
+    button:SetChecked(tostring(entry.value):lower() == selectedValue)
     button:Show()
   end
-  if masqueGroup then masqueGroup:ReSkin(true) end
 end
 
-local function ApplyIconFilter(window)
-  window.FilteredIcons = Icons:Filter(window.IconSearch:GetText(), window.IconCategory)
-  local rows = math.max(1, math.ceil(#window.FilteredIcons / ICON_COLUMNS))
-  window.IconCanvas:SetHeight(rows * ICON_GRID_STEP)
-  window.IconScroll:SetVerticalScroll(0)
-  window.DisplayedFirstRow = nil
-  RefreshIconButtons(window, true)
-end
-
-local function ShowCategoryMenu(window)
-  local description = MenuUtil.CreateRootMenuDescription(MenuVariants.GetDefaultContextMenuMixin())
-  description:CreateRadio("All categories", function() return window.IconCategory == nil end, function()
-    window.IconCategory = nil
-    window.CategoryButton:SetText("Category: All")
-    ApplyIconFilter(window)
-  end)
-  for _, category in ipairs(Icons:GetCategories()) do
-    local option = category
-    description:CreateRadio(option, function() return window.IconCategory == option end, function()
-      window.IconCategory = option
-      window.CategoryButton:SetText("Category: " .. option)
-      ApplyIconFilter(window)
+local function CreateIconPicker(owner)
+  local picker = CreateFrame("Frame", "WhatevrOCDFavoriteContactsIconPicker", UIParent, "ButtonFrameTemplate")
+  picker:SetSize(430, 510)
+  picker:SetFrameStrata("DIALOG")
+  picker:SetFrameLevel(owner:GetFrameLevel() + 20)
+  picker:SetClampedToScreen(true)
+  picker:SetTitle("Choose Class or Specialization Icon")
+  picker.owner = owner
+  HideButtonFramePortrait(picker)
+  picker.IconSearch = CreateLabeledEditBox(picker, "Find icon:", 250, 64)
+  picker.IconSearch:SetPoint("TOPLEFT", 135, -64)
+  picker.IconGrid = CreateFrame("Frame", nil, picker)
+  picker.IconGrid:SetPoint("TOPLEFT", 31, -100)
+  picker.IconGrid:SetSize(ICON_COLUMNS * ICON_GRID_STEP, 8 * ICON_GRID_STEP)
+  picker.IconButtons, picker.ButtonByEntry = {}, {}
+  local masqueGroup = GetMasqueGroup("picker", "Contact Icon Picker")
+  for _, entry in ipairs(Icons:Filter("")) do
+    local button = InitializeVisualButton(CreateFrame("CheckButton", nil, picker.IconGrid), ICON_BUTTON_SIZE)
+    button.entry = entry
+    button:SetScript("OnClick", function(self)
+      owner.selectedIcon = self.entry.value
+      Icons:Apply(owner.IconButton.Icon, self.entry.value)
+      picker:Hide()
     end)
+    button:SetScript("OnEnter", function(self)
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:SetText(self.entry.label)
+      GameTooltip:Show()
+    end)
+    button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    AddButtonToMasque(button, masqueGroup)
+    Icons:Apply(button.Icon, entry.value)
+    picker.IconButtons[#picker.IconButtons + 1], picker.ButtonByEntry[entry] = button, button
   end
-  local anchor = CreateAnchor("TOPLEFT", window.CategoryButton, "BOTTOMLEFT", 0, 0)
-  Menu.GetManager():OpenMenu(window.CategoryButton, description, anchor)
+  if masqueGroup then masqueGroup:ReSkin(true) end
+  picker.CloseButton = CreateFrame("Button", nil, picker, "UIPanelButtonTemplate")
+  picker.CloseButton:SetSize(90, 22)
+  picker.CloseButton:SetPoint("BOTTOMRIGHT", -8, 8)
+  picker.CloseButton:SetText(CLOSE)
+  picker.CloseButton:SetScript("OnClick", function() picker:Hide() end)
+  picker.IconSearch:SetScript("OnTextChanged", function() RefreshIconButtons(picker) end)
+  picker.IconSearch:SetScript("OnEscapePressed", function(self) self:SetText(""); self:ClearFocus() end)
+  picker:SetScript("OnHide", function()
+    GameTooltip:Hide()
+    if owner.pickerOpen then owner.pickerOpen = nil; owner:Show() end
+  end)
+  picker:Hide()
+  tinsert(UISpecialFrames, picker:GetName())
+  RefreshIconButtons(picker)
+  return picker
+end
+
+local function CreateIconPreview(parent, size)
+  local button = CreateFrame("Button", nil, parent)
+  button:SetSize(size, size)
+  button.Icon = button:CreateTexture(nil, "ARTWORK")
+  button.Icon:SetPoint("TOPLEFT", 3, -3)
+  button.Icon:SetPoint("BOTTOMRIGHT", -3, 3)
+  button:SetNormalTexture("Interface\\Buttons\\UI-Quickslot2")
+  local normal = button:GetNormalTexture()
+  normal:ClearAllPoints()
+  normal:SetPoint("CENTER")
+  normal:SetSize(size * 1.65, size * 1.65)
+  button:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+  return button
 end
 
 local function CreateEditor()
   local window = CreateFrame("Frame", "WhatevrOCDFavoriteContactsEditor", UIParent, "ButtonFrameTemplate")
-  window:SetSize(480, 650)
+  window:SetSize(430, 250)
   window:SetFrameStrata("DIALOG")
   window:SetClampedToScreen(true)
+  HideButtonFramePortrait(window)
   window:Hide()
   tinsert(UISpecialFrames, window:GetName())
-
-  window.Recipient = CreateLabeledEditBox(window, "Contact name:", 270, 128)
+  window.Recipient = CreateLabeledEditBox(window, "Contact name:", 250, 128)
   window.Recipient:SetPoint("TOPLEFT", 135, -64)
-  window.Note = CreateLabeledEditBox(window, "Contact note:", 270, 255)
-  window.Note:SetPoint("TOP", window.Recipient, "BOTTOM", 0, -24)
-  window.RecipientStatus = window:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-  window.RecipientStatus:SetPoint("TOPLEFT", window.Recipient, "BOTTOMLEFT", 0, -2)
-  window.RecipientStatus:SetPoint("RIGHT", window.Recipient)
-  window.RecipientStatus:SetJustifyH("LEFT")
-
-  window.Preview = window:CreateTexture(nil, "ARTWORK")
-  window.Preview:SetSize(40, 40)
-  window.Preview:SetPoint("TOPLEFT", 20, -52)
-
-  window.IconName = CreateLabeledEditBox(window, "Custom icon:", 270, 160)
-  window.IconName:SetPoint("TOP", window.Note, "BOTTOM", 0, -18)
-  window.IconError = window:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-  window.IconError:SetPoint("TOPLEFT", window.IconName, "BOTTOMLEFT", 0, -2)
-  window.IconError:SetPoint("RIGHT", window.IconName)
-  window.IconError:SetJustifyH("LEFT")
-  window.IconError:SetTextColor(1, 0.2, 0.2)
-
-  window.IconSearch = CreateLabeledEditBox(window, "Find icon:", 170, 64)
-  window.IconSearch:SetPoint("TOPLEFT", window.IconName, "BOTTOMLEFT", 0, -27)
-  window.CategoryButton = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
-  window.CategoryButton:SetSize(140, 22)
-  window.CategoryButton:SetPoint("LEFT", window.IconSearch, "RIGHT", 8, 0)
-  window.CategoryButton:SetText("Category: All")
-  window.CategoryButton:SetScript("OnClick", function() ShowCategoryMenu(window) end)
-
-  window.IconScroll = CreateFrame("ScrollFrame", nil, window, "ScrollFrameTemplate")
-  window.IconScroll:SetPoint("TOPLEFT", 55, -230)
-  window.IconScroll:SetPoint("BOTTOMRIGHT", -48, 42)
-  window.IconCanvas = CreateFrame("Frame", nil, window.IconScroll)
-  window.IconCanvas:SetWidth(ICON_COLUMNS * ICON_GRID_STEP)
-  window.IconCanvas:SetHeight(ICON_GRID_STEP)
-  window.IconScroll:SetScrollChild(window.IconCanvas)
-  window.IconButtonPool = CreateFramePool("CheckButton", window.IconCanvas, nil, function(_, button)
-    button:Hide()
-    button:ClearAllPoints()
-    button:SetChecked(false)
-    button.entry = nil
-  end)
-  window.FilteredIcons = {}
-
+  window.Note = CreateLabeledEditBox(window, "Contact note:", 250, 255)
+  window.Note:SetPoint("TOP", window.Recipient, "BOTTOM", 0, -28)
+  window.Hint = window:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+  window.Hint:SetPoint("TOPLEFT", window.Recipient, "BOTTOMLEFT", 0, -3)
+  window.Hint:SetText("Include -Realm for characters on another realm.")
+  window.IconButton = CreateIconPreview(window, 44)
+  window.IconButton:SetPoint("TOPLEFT", 135, -153)
+  window.IconLabel = window:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+  window.IconLabel:SetText("Icon:")
+  window.IconLabel:SetWidth(90)
+  window.IconLabel:SetJustifyH("RIGHT")
+  window.IconLabel:SetPoint("RIGHT", window.IconButton, "LEFT", -10, 0)
+  window.IconHint = window:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+  window.IconHint:SetPoint("LEFT", window.IconButton, "RIGHT", 8, 0)
+  window.IconHint:SetText("Choose a class or specialization icon")
   window.CancelButton = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
   window.CancelButton:SetSize(90, 22)
   window.CancelButton:SetPoint("BOTTOMRIGHT", -8, 8)
@@ -455,111 +293,225 @@ local function CreateEditor()
   window.SaveButton:SetSize(90, 22)
   window.SaveButton:SetPoint("RIGHT", window.CancelButton, "LEFT", -4, 0)
   window.SaveButton:SetText(SAVE)
-
-  window.Autocomplete = CreateAutocompletePopup(window)
-  window.Recipient:SetScript("OnTextChanged", function()
-    UpdateRecipientStatus(window)
-    UpdateAutocomplete(window)
+  window.IconPicker = CreateIconPicker(window)
+  window.IconButton:SetScript("OnClick", function()
+    local picker = window.IconPicker
+    if picker.IconSearch:GetText() ~= "" then picker.IconSearch:SetText("") else RefreshIconButtons(picker) end
+    picker:ClearAllPoints()
+    picker:SetPoint("CENTER", UIParent, "CENTER")
+    window.pickerOpen = true
+    window:Hide()
+    picker:Show()
+    picker.IconSearch:SetFocus()
   end)
-  window.Recipient:SetScript("OnArrowPressed", function(_, key)
-    if not window.Autocomplete:IsShown() then return end
-    local index = window.Autocomplete.selectedIndex or (key == "UP" and 1 or 0)
-    SetSuggestionSelection(window, index + (key == "UP" and -1 or 1))
-  end)
-  window.Recipient:SetScript("OnEnterPressed", function()
-    local selected = window.Autocomplete.selectedIndex
-    if selected and window.Autocomplete.results[selected] then
-      window.Autocomplete.buttons[selected]:Click()
-    else
-      window.Note:SetFocus()
-    end
-  end)
-  window.Recipient:SetScript("OnEscapePressed", function(self)
-    window.Autocomplete:Hide()
-    self:ClearFocus()
-  end)
-  window.Note:SetScript("OnEnterPressed", function() window.IconName:SetFocus() end)
-  window.Note:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-  window.IconName:SetScript("OnTextChanged", function(self)
-    if window.suppressIconUpdate then return end
-    local valid = Icons:Apply(window.Preview, self:GetText())
-    window.IconError:SetText(valid and "" or "Unknown icon or atlas")
-  end)
-  window.IconName:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-  window.IconSearch:SetScript("OnTextChanged", function() ApplyIconFilter(window) end)
-  window.IconSearch:SetScript("OnEscapePressed", function(self) self:SetText(""); self:ClearFocus() end)
-  window.IconScroll:HookScript("OnVerticalScroll", function() RefreshIconButtons(window, false) end)
-
   window.SaveButton:SetScript("OnClick", function()
-    local recipient = Store:Trim(window.Recipient:GetText())
-    if recipient == "" then
-      window.RecipientStatus:SetText("A contact name is required.")
-      window.RecipientStatus:SetTextColor(1, 0.2, 0.2)
-      window.Recipient:SetFocus()
+    local id = Store:SaveManual(window.contactID, window.Recipient:GetText(), window.selectedIcon, window.Note:GetText())
+    if not id then
+      window.Hint:SetText("Enter a contact name before saving.")
+      window.Hint:SetTextColor(1, 0.2, 0.2)
       return
     end
-    local icon = Store:Trim(window.IconName:GetText())
-    local _, _, iconValid = Icons:Resolve(icon)
-    if not iconValid then
-      window.IconError:SetText("Choose a valid icon or atlas before saving.")
-      window.IconName:SetFocus()
-      return
-    end
-    Store:SaveContact(window.context, window.slot, window.contactID, recipient, icon, window.Note:GetText())
     window:Hide()
     UI:RefreshAll()
   end)
-
   window:SetScript("OnHide", function()
-    window.Autocomplete:Hide()
-    SetPanelsEnabled(true)
+    if window.pickerOpen then return end
+    window.IconPicker:Hide()
+    if window.returnToManager and manager then
+      window.returnToManager = nil
+      manager:Show()
+    end
   end)
-  ApplyIconFilter(window)
   return window
 end
 
-function UI:ShowEditor(context, slot)
+function UI:ShowManualEditor(id)
   editor = editor or CreateEditor()
-  local contact, contactID = Store:GetContact(context, slot)
-  editor.context, editor.slot, editor.contactID = context, slot, contactID
-  editor:SetTitle(contact and "Edit Contact" or "Create Contact")
-  editor.suppressAutocomplete = true
+  local contact = id and Store:GetContactByID(id) or nil
+  if contact and contact.kind ~= "manual" then return end
+  editor.contactID = id
+  editor.returnToManager = manager and manager:IsShown()
+  if editor.returnToManager then manager:Hide() end
+  editor:SetTitle(contact and "Edit Manual Contact" or "Add Manual Contact")
   editor.Recipient:SetText(contact and contact.recipient or "")
-  editor.suppressAutocomplete = nil
   editor.Note:SetText(contact and contact.note or "")
-  editor.IconName:SetText(contact and contact.icon or DEFAULT_ICON)
-  editor.IconSearch:SetText("")
-  editor.IconCategory = nil
-  editor.CategoryButton:SetText("Category: All")
-  Icons:Apply(editor.Preview, editor.IconName:GetText())
-  editor.IconError:SetText("")
-  ApplyIconFilter(editor)
+  editor.selectedIcon = contact and contact.icon or DEFAULT_ICON
+  editor.Hint:SetText("Include -Realm for characters on another realm.")
+  editor.Hint:SetTextColor(0.5, 0.5, 0.5)
+  Icons:Apply(editor.IconButton.Icon, editor.selectedIcon)
   editor:ClearAllPoints()
   editor:SetPoint("CENTER", UIParent, "CENTER")
   editor:Show()
   editor.Recipient:SetFocus()
   editor.Recipient:HighlightText()
-  SetPanelsEnabled(false)
 end
 
-local function RequestRemove(context, slot)
-  SetPanelsEnabled(false)
-  local popup = StaticPopup_Show(DELETE_DIALOG, nil, nil, { context = context, slot = slot })
-  if not popup then SetPanelsEnabled(true) end
+local function ShowCapacityError(context)
+  local label = LAYOUTS[context] and LAYOUTS[context].label or "Contact"
+  if UIErrorsFrame then UIErrorsFrame:AddMessage(label .. " contact slots are full.", 1, 0.2, 0.2) end
 end
 
-local function ShowContextMenu(button)
-  local context, slot = button.container.context, button.slot
-  local contact = Store:GetContact(context, slot)
-  local description = MenuUtil.CreateRootMenuDescription(MenuVariants.GetDefaultContextMenuMixin())
-  if contact then
-    description:CreateButton(EDIT, function() UI:ShowEditor(context, slot) end)
-    description:CreateButton(REMOVE or DELETE, function() RequestRemove(context, slot) end)
-  else
-    description:CreateButton(CREATE, function() UI:ShowEditor(context, slot) end)
+local function SetAssignment(id, context, assigned)
+  local ok, reason = Store:SetAssigned(context, id, assigned)
+  if not ok and reason == "full" then ShowCapacityError(context) end
+  UI:RefreshAll()
+end
+
+local function CreateManagerRow(parent)
+  local row = CreateFrame("Frame", nil, parent)
+  row:SetHeight(40)
+  row.Icon = row:CreateTexture(nil, "ARTWORK")
+  row.Icon:SetSize(32, 32)
+  row.Icon:SetPoint("LEFT", 4, 0)
+  row.Name = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+  row.Name:SetPoint("LEFT", row.Icon, "RIGHT", 8, 7)
+  row.Name:SetWidth(225)
+  row.Name:SetJustifyH("LEFT")
+  row.Type = row:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+  row.Type:SetPoint("TOPLEFT", row.Name, "BOTTOMLEFT", 0, -2)
+  row.Type:SetWidth(225)
+  row.Type:SetJustifyH("LEFT")
+  row.Mail = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
+  row.Mail:SetSize(24, 24)
+  row.Mail:SetPoint("LEFT", 280, 0)
+  row.MailUp = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+  row.MailUp:SetSize(22, 22)
+  row.MailUp:SetPoint("LEFT", row.Mail, "RIGHT", 1, 0)
+  row.MailUp:SetText("^")
+  row.MailDown = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+  row.MailDown:SetSize(22, 22)
+  row.MailDown:SetPoint("LEFT", row.MailUp, "RIGHT", 1, 0)
+  row.MailDown:SetText("v")
+  row.MailOrder = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+  row.MailOrder:SetPoint("LEFT", row.MailDown, "RIGHT", 4, 0)
+  row.MailOrder:SetWidth(34)
+  row.MailOrder:SetJustifyH("LEFT")
+  row.Craft = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
+  row.Craft:SetSize(24, 24)
+  row.Craft:SetPoint("LEFT", 395, 0)
+  row.CraftUp = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+  row.CraftUp:SetSize(22, 22)
+  row.CraftUp:SetPoint("LEFT", row.Craft, "RIGHT", 1, 0)
+  row.CraftUp:SetText("^")
+  row.CraftDown = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+  row.CraftDown:SetSize(22, 22)
+  row.CraftDown:SetPoint("LEFT", row.CraftUp, "RIGHT", 1, 0)
+  row.CraftDown:SetText("v")
+  row.CraftOrder = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+  row.CraftOrder:SetPoint("LEFT", row.CraftDown, "RIGHT", 4, 0)
+  row.CraftOrder:SetWidth(34)
+  row.CraftOrder:SetJustifyH("LEFT")
+  row.Edit = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+  row.Edit:SetSize(48, 22)
+  row.Edit:SetPoint("LEFT", 505, 0)
+  row.Edit:SetText("Edit")
+  row.Delete = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+  row.Delete:SetSize(58, 22)
+  row.Delete:SetPoint("LEFT", row.Edit, "RIGHT", 4, 0)
+  return row
+end
+
+local function RefreshManagerRow(row, entry)
+  local id, contact = entry.id, entry.contact
+  Icons:Apply(row.Icon, contact.icon)
+  row.Name:SetText(contact.recipient)
+  row.Type:SetText(contact.kind == "character" and "Account character" or (contact.note ~= "" and contact.note or "Manual contact"))
+  local mailAssigned, craftAssigned = Store:IsAssigned("mail", id), Store:IsAssigned("craftOrder", id)
+  row.Mail:SetChecked(mailAssigned)
+  row.Craft:SetChecked(craftAssigned)
+  row.MailOrder:SetText(mailAssigned and ("#" .. tostring(Store:GetOrder("mail", id))) or "")
+  row.CraftOrder:SetText(craftAssigned and ("#" .. tostring(Store:GetOrder("craftOrder", id))) or "")
+  row.Mail:SetScript("OnClick", function(self) SetAssignment(id, "mail", self:GetChecked()) end)
+  row.Craft:SetScript("OnClick", function(self) SetAssignment(id, "craftOrder", self:GetChecked()) end)
+  row.MailUp:SetEnabled(mailAssigned)
+  row.MailDown:SetEnabled(mailAssigned)
+  row.CraftUp:SetEnabled(craftAssigned)
+  row.CraftDown:SetEnabled(craftAssigned)
+  row.MailUp:SetScript("OnClick", function() Store:MoveContact("mail", id, -1); UI:RefreshAll() end)
+  row.MailDown:SetScript("OnClick", function() Store:MoveContact("mail", id, 1); UI:RefreshAll() end)
+  row.CraftUp:SetScript("OnClick", function() Store:MoveContact("craftOrder", id, -1); UI:RefreshAll() end)
+  row.CraftDown:SetScript("OnClick", function() Store:MoveContact("craftOrder", id, 1); UI:RefreshAll() end)
+  row.Edit:SetShown(contact.kind == "manual")
+  row.Edit:SetScript("OnClick", function() UI:ShowManualEditor(id) end)
+  row.Delete:SetText(contact.kind == "character" and "Forget" or "Delete")
+  row.Delete:SetScript("OnClick", function() StaticPopup_Show(DELETE_DIALOG, contact.recipient, nil, id) end)
+  row:Show()
+end
+
+local function CreateManager()
+  local window = CreateFrame("Frame", "WhatevrOCDFavoriteContactsManager", UIParent, "ButtonFrameTemplate")
+  window:SetSize(680, 520)
+  window:SetFrameStrata("DIALOG")
+  window:SetClampedToScreen(true)
+  window:SetTitle("Favorite Contacts")
+  HideButtonFramePortrait(window)
+  window:Hide()
+  tinsert(UISpecialFrames, window:GetName())
+  window.Info = window:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+  window.Info:SetPoint("TOPLEFT", 28, -58)
+  window.Info:SetPoint("RIGHT", -28, 0)
+  window.Info:SetJustifyH("LEFT")
+  window.Info:SetText("Characters are learned automatically when you log into them. Choose where each contact appears and use the arrows to set its order.")
+  local headers = {
+    { "Contact", 32 }, { "Mail", 302 }, { "Crafting", 405 }, { "Manage", 525 },
+  }
+  for _, header in ipairs(headers) do
+    local text = window:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    text:SetPoint("TOPLEFT", header[2], -93)
+    text:SetText(header[1])
   end
-  local anchor = CreateAnchor("TOPLEFT", button, "BOTTOMLEFT", 0, 0)
-  Menu.GetManager():OpenMenu(button, description, anchor)
+  window.Scroll = CreateFrame("ScrollFrame", nil, window, "UIPanelScrollFrameTemplate")
+  window.Scroll:SetPoint("TOPLEFT", 24, -112)
+  window.Scroll:SetPoint("BOTTOMRIGHT", -48, 52)
+  window.Content = CreateFrame("Frame", nil, window.Scroll)
+  window.Content:SetWidth(610)
+  window.Content:SetHeight(1)
+  window.Scroll:SetScrollChild(window.Content)
+  window.Rows = {}
+  window.Add = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
+  window.Add:SetSize(150, 24)
+  window.Add:SetPoint("BOTTOMLEFT", 24, 15)
+  window.Add:SetText("Add Manual Contact")
+  window.Add:SetScript("OnClick", function() UI:ShowManualEditor() end)
+  window.Close = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
+  window.Close:SetSize(90, 24)
+  window.Close:SetPoint("BOTTOMRIGHT", -24, 15)
+  window.Close:SetText(CLOSE)
+  window.Close:SetScript("OnClick", function() window:Hide() end)
+  window:SetScript("OnShow", function() UI:RefreshManager() end)
+  return window
+end
+
+function UI:RefreshManager()
+  if not manager then return end
+  local contacts = Store:GetContacts()
+  for index, entry in ipairs(contacts) do
+    local row = manager.Rows[index]
+    if not row then
+      row = CreateManagerRow(manager.Content)
+      manager.Rows[index] = row
+    end
+    row:ClearAllPoints()
+    row:SetPoint("TOPLEFT", 0, -((index - 1) * 40))
+    row:SetPoint("RIGHT", manager.Content, "RIGHT", 0, 0)
+    RefreshManagerRow(row, entry)
+  end
+  for index = #contacts + 1, #manager.Rows do manager.Rows[index]:Hide() end
+  manager.Content:SetHeight(math.max(1, #contacts * 40))
+  manager.Empty:SetShown(#contacts == 0)
+end
+
+function UI:OpenManager()
+  manager = manager or CreateManager()
+  if not manager.Empty then
+    manager.Empty = manager.Content:CreateFontString(nil, "ARTWORK", "GameFontDisable")
+    manager.Empty:SetPoint("TOPLEFT", 8, -12)
+    manager.Empty:SetText("No contacts recorded yet. Log into an alt or add a manual contact.")
+  end
+  manager:ClearAllPoints()
+  manager:SetPoint("CENTER", UIParent, "CENTER")
+  manager:Show()
+  self:RefreshManager()
 end
 
 local function CreateContactButton(container, slot)
@@ -573,15 +525,15 @@ local function CreateContactButton(container, slot)
   button.SetDisabled = function(self, disabled)
     self.disabled = disabled == true
     self:SetEnabled(not self.disabled)
+    self:SetButtonState("NORMAL", false)
+    self:UnlockHighlight()
+    self.Pushed:Hide()
+    self.Highlight:Hide()
     self.Icon:SetVertexColor(1, 1, 1, self.disabled and 0.5 or 1)
   end
-  button:SetScript("OnClick", function(self, mouseButton)
-    if mouseButton == "RightButton" then ShowContextMenu(self); return end
+  button:SetScript("OnClick", function(_, mouseButton)
     local contact = Store:GetContact(container.context, slot)
-    if contact and container.onSelect then container.onSelect(contact) end
-  end)
-  button:SetScript("OnDoubleClick", function(self, mouseButton)
-    if mouseButton == "LeftButton" and not Store:GetContact(container.context, slot) then UI:ShowEditor(container.context, slot) end
+    if mouseButton == "LeftButton" and contact and container.onSelect then container.onSelect(contact) end
   end)
   button:SetScript("OnEnter", ShowContactTooltip)
   button:SetScript("OnLeave", HideContactTooltip)
@@ -590,10 +542,7 @@ local function CreateContactButton(container, slot)
   button:SetScript("OnReceiveDrag", function()
     if dragState then return end
     local contact = Store:GetContact(container.context, slot)
-    if contact and container.onDropItem and CursorHasItem() then
-      container.onSelect(contact)
-      container.onDropItem()
-    end
+    if contact and container.onDropItem and CursorHasItem() then container.onSelect(contact); container.onDropItem() end
   end)
   AddButtonToMasque(button, container.masqueGroup)
   return button
@@ -603,19 +552,12 @@ function UI:CreateContainer(context, parent, frameLevel, onSelect, onDropItem)
   if containers[context] then return containers[context] end
   local layout = LAYOUTS[context]
   if not layout or not parent then return nil end
-
   local container = CreateFrame("Frame", nil, parent)
   container:SetFrameStrata(parent:GetFrameStrata())
   container:SetFrameLevel(math.max(frameLevel or 0, parent:GetFrameLevel()) + 10)
-  container:SetSize(
-    layout.columns * (BUTTON_SIZE + BUTTON_SPACING),
-    layout.rows * (BUTTON_SIZE + BUTTON_SPACING)
-  )
-  container.context = context
-  container.onSelect = onSelect
-  container.onDropItem = onDropItem
-  container.buttons = {}
-  container.masqueGroup = GetMasqueGroup(context, layout.label)
+  container:SetSize(layout.columns * (BUTTON_SIZE + BUTTON_SPACING), layout.rows * (BUTTON_SIZE + BUTTON_SPACING))
+  container.context, container.onSelect, container.onDropItem = context, onSelect, onDropItem
+  container.buttons, container.masqueGroup = {}, GetMasqueGroup(context, layout.label)
   for slot = 1, Store:GetSlotLimit(context) do container.buttons[slot] = CreateContactButton(container, slot) end
   containers[context] = container
   RefreshContainer(container)
@@ -623,33 +565,26 @@ function UI:CreateContainer(context, parent, frameLevel, onSelect, onDropItem)
   return container
 end
 
-function UI:GetContainer(context)
-  return containers[context]
-end
-
 function UI:HideEditor(context)
-  if editor and editor:IsShown() and (not context or editor.context == context) then editor:Hide() end
+  if context then return end
+  if editor then editor.pickerOpen = nil; editor:Hide(); editor.IconPicker:Hide() end
 end
 
 function UI:Initialize()
   masque = _G.LibStub and _G.LibStub("Masque", true) or nil
   StaticPopupDialogs[DELETE_DIALOG] = {
-    text = "Remove this contact from the current panel?",
-    button1 = YES,
-    button2 = NO,
-    OnAccept = function(_, data)
-      if data then Store:RemovePlacement(data.context, data.slot); UI:RefreshAll() end
-    end,
-    OnHide = function() SetPanelsEnabled(true) end,
-    timeout = 0,
-    whileDead = true,
-    hideOnEscape = true,
-    preferredIndex = 3,
+    text = "Remove %s from Favorite Contacts?",
+    button1 = YES, button2 = NO,
+    OnAccept = function(_, id) Store:DeleteContact(id); UI:RefreshAll() end,
+    timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
   }
 end
 
 function UI:Shutdown()
   CancelDrag()
+  if type(StaticPopup_Hide) == "function" then StaticPopup_Hide(DELETE_DIALOG) end
+  GameTooltip:Hide()
   self:HideEditor()
+  if manager then manager:Hide() end
   for _, container in pairs(containers) do container:Hide() end
 end

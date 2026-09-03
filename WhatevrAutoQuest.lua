@@ -1,6 +1,7 @@
 -- WhatevrAutoQuest.lua
 
 local _, core = ...
+core:RegisterDatabaseRootKey("account", "autoQuest")
 local db
 local toggleFrame
 local eventFrame

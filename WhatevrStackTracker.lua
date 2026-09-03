@@ -1,4 +1,5 @@
 local _, core = ...
+core:RegisterDatabaseRootKey("account", "stackTracker")
 
 local BUTTON_SIZE = 44
 local DEFAULT_COUNT_SCOPE = "character"
@@ -26,6 +27,7 @@ local settingsCategory
 local initialized = false
 local enabled = false
 local inventoryUpdatePending = false
+local inventoryListenerRegistered = false
 
 local function GetDatabase()
   WhatevrOCDDB = WhatevrOCDDB or {}
@@ -361,16 +363,14 @@ local function HandleEvent(_, event, ...)
   end
 end
 
-if core.RegisterInventoryBatchListener then
-  core:RegisterInventoryBatchListener("stackTracker", function(active)
-    if not active and inventoryUpdatePending then
-      inventoryUpdatePending = false
-      if enabled then
-        UpdateCount(true)
-        RefreshSettings()
-      end
+local function HandleInventoryBatch(active)
+  if not active and inventoryUpdatePending then
+    inventoryUpdatePending = false
+    if enabled then
+      UpdateCount(true)
+      RefreshSettings()
     end
-  end)
+  end
 end
 
 local function RegisterRuntimeEvents()
@@ -430,15 +430,11 @@ function tracker:Initialize()
   UpdateCount(false)
   SLASH_WHATEVROCDSTACKTRACK1 = "/stacktrack"
   SlashCmdList.WHATEVROCDSTACKTRACK = SlashHandler
-  if type(core.RegisterSlashSubcommand) == "function" then
-    core:RegisterSlashSubcommand("stacktrack", function(message) SlashHandler(message:match("^%s*%S+%s*(.-)%s*$")) end)
-  end
 end
 
-function tracker:SetEnabled(value)
+function tracker:SetRuntimeEnabled(value)
   self:Initialize()
   value = value == true
-  GetDatabase().enabled = value
   if enabled == value then
     UpdateButtonVisibility()
     return
@@ -461,6 +457,12 @@ function tracker:SetEnabled(value)
     HideTooltip(button)
   end
   RefreshSettings()
+end
+
+function tracker:SetEnabled(value)
+  value = value == true
+  GetDatabase().enabled = value
+  self:SetRuntimeEnabled(value)
 end
 
 function tracker:IsEnabled() return GetDatabase().enabled == true end
@@ -511,8 +513,16 @@ core:RegisterGeneralSetting({
 local module = { id = "stackTracker", name = "Stack Tracker", defaultEnabled = true, showInModules = false }
 function module:OnEnable()
   tracker:Initialize()
-  tracker:SetEnabled(GetDatabase().enabled)
+  if not inventoryListenerRegistered then
+    inventoryListenerRegistered = core:RegisterInventoryBatchListener("stackTracker", HandleInventoryBatch) == true
+  end
+  tracker:SetRuntimeEnabled(GetDatabase().enabled)
   if type(tracker.RegisterSettings) == "function" then tracker:RegisterSettings() end
 end
-function module:OnDisable() tracker:SetEnabled(false) end
+function module:OnDisable()
+  tracker:SetRuntimeEnabled(false)
+  if inventoryListenerRegistered then
+    inventoryListenerRegistered = not core:UnregisterInventoryBatchListener("stackTracker", HandleInventoryBatch)
+  end
+end
 core:RegisterModule(module.id, module)

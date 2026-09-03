@@ -1,4 +1,5 @@
 local _, core = ...
+core:RegisterDatabaseRootKey("account", "characterSheet")
 
 local CharacterSheet = core.CharacterSheet or {}
 core.CharacterSheet = CharacterSheet
@@ -200,13 +201,7 @@ local function BuildSnapshot(itemLink)
 end
 
 function Model:InitializeDatabase()
-    if type(WhatevrOCDDB.characterSheet) ~= "table"
-        or WhatevrOCDDB.characterSheet.schemaVersion ~= 1 then
-        WhatevrOCDDB.characterSheet = {
-            schemaVersion = 1,
-            themes = {},
-        }
-    end
+    if type(WhatevrOCDDB.characterSheet) ~= "table" then WhatevrOCDDB.characterSheet = {} end
 
     local db = WhatevrOCDDB.characterSheet
     db.themes = type(db.themes) == "table" and db.themes or {}
@@ -219,7 +214,7 @@ function Model:InitializeDatabase()
         end
     end
     core:PruneDatabaseTable(db.themes, trackKeys)
-    core:PruneDatabaseTable(db, { schemaVersion=true, themes=true })
+    core:PruneDatabaseTable(db, { themes=true })
     CharacterSheet.db = db
     return db
 end

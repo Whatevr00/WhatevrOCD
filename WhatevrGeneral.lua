@@ -9,26 +9,10 @@ local SECTION_ORDER = {
   ["Additional Settings"] = 3,
 }
 
-local function AddHeader(category, text)
-  local layout = SettingsPanel:GetLayout(category)
-  if type(CreateSettingsListSectionHeaderInitializer) == "function" then
-    layout:AddInitializer(CreateSettingsListSectionHeaderInitializer(text))
-  elseif type(CreateSettingsListHeaderInitializer) == "function" then
-    layout:AddInitializer(CreateSettingsListHeaderInitializer(text))
-  end
-end
-
 local function CreateBooleanSetting(category, definition)
-  local setting = Settings.RegisterProxySetting(
-    category,
-    definition.id,
-    Settings.VarType.Boolean,
-    definition.label,
-    definition.default and Settings.Default.True or Settings.Default.False,
-    definition.get,
-    definition.set
+  core.SettingsHelpers:AddCheckbox(
+    category,definition.id,definition.label,definition.default,definition.get,definition.set,definition.tooltip
   )
-  Settings.CreateCheckbox(category, setting, definition.tooltip)
 end
 
 local function SortedDefinitions()
@@ -74,7 +58,7 @@ local function CreateSettingsPanel()
     local section = definition.section or "Features"
     if section ~= currentSection then
       currentSection = section
-      AddHeader(category, section)
+      core.SettingsHelpers:AddHeader(category, section)
     end
     if type(definition.create) == "function" then
       definition.create(category)
@@ -90,6 +74,7 @@ local module = {
   name = "General",
   defaultEnabled = true,
   showInModules = false,
+  lifecyclePriority = 0,
 }
 
 function module:OnEnable()

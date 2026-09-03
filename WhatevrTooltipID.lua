@@ -1,6 +1,6 @@
 local _, core = ...
+core:RegisterDatabaseRootKey("account", "tooltipID")
 
-local SCHEMA_VERSION = 1
 local AURA_ID_CVAR = "tooltipShowAuraSpellIDs"
 local IsSecretValue = issecretvalue or function()
     return false
@@ -52,12 +52,8 @@ local function GetDatabase()
     WhatevrOCDDB = type(WhatevrOCDDB) == "table" and WhatevrOCDDB or {}
 
     local db = WhatevrOCDDB.tooltipID
-    if type(db) ~= "table" or db.schemaVersion ~= SCHEMA_VERSION then
-        db = { schemaVersion = SCHEMA_VERSION }
-        WhatevrOCDDB.tooltipID = db
-    end
+    if type(db) ~= "table" then db = {}; WhatevrOCDDB.tooltipID = db end
     core:PruneDatabaseTable(db, {
-        schemaVersion = true,
         nativeAuraManaged = true,
         nativeAuraOriginal = true,
     })
@@ -277,21 +273,23 @@ function Controller:InstallHooks()
     return true
 end
 
+local eventFrame = CreateFrame("Frame")
+
 function Controller:SetEnabled(enabled)
     enabled = enabled == true
     if enabled then
         self:InstallHooks()
         self.active = true
+        eventFrame:RegisterEvent("PLAYER_LOGOUT")
         self:EnableNativeAuraIDs()
         return
     end
 
     self.active = false
     self:RestoreNativeAuraIDs()
+    eventFrame:UnregisterEvent("PLAYER_LOGOUT")
 end
 
-local eventFrame = CreateFrame("Frame")
-eventFrame:RegisterEvent("PLAYER_LOGOUT")
 eventFrame:SetScript("OnEvent", function()
     Controller:RestoreNativeAuraIDs()
 end)
@@ -316,9 +314,7 @@ core:RegisterGeneralSetting({
         return core:IsModuleEnabled(module.id)
     end,
     set = function(value)
-        local enabled = value == true
-        core:SetModuleEnabled(module.id, enabled)
-        Controller:SetEnabled(enabled)
+        core:SetModuleEnabled(module.id, value == true)
     end,
 })
 

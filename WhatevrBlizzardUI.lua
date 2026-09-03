@@ -14,20 +14,10 @@ local DEFAULTS = {
   channelTicks = false,
 }
 
-domains:RegisterDomain("blizzardUI", "blizzardUI", DEFAULTS, {
-  chatLinkTooltips = "chatLinkTooltips",
-  alwaysShowAltPowerText = "alwaysShowAltPowerText",
-  cleanObjectiveTracker = "cleanObjectiveTracker",
-  enhanceErrorText = "enhanceErrorText",
-  hideBagBar = "hideBagBar",
-  customizeXPBar = "customizeXPBar",
-  xpBarWidth = "xpBarWidth",
-  xpBarHeight = "xpBarHeight",
-  channelTicks = "channelTicks",
-})
+domains:RegisterDomain("blizzardUI", "blizzardUI", DEFAULTS)
 
 local eventFrame = CreateFrame("Frame")
-local hooksInstalled = false
+local hookFlags = {}
 local pendingApply = false
 local errorState
 local objectiveState
@@ -235,7 +225,7 @@ local function InstallAltPowerHooks()
 end
 
 local function ApplyAltPower()
-  InstallAltPowerHooks()
+  if Enabled("alwaysShowAltPowerText") then InstallAltPowerHooks() end
   for _, frame in ipairs(AltPowerFrames()) do StyleAltPower(frame) end
 end
 
@@ -355,21 +345,22 @@ local function StopChannel()
 end
 
 local function InstallHooks()
-  if hooksInstalled then return end
-  hooksInstalled = true
-  if type(ChatFrame_OnHyperlinkEnter) == "function" then
+  if Enabled("chatLinkTooltips") and not hookFlags.chatEnter and type(ChatFrame_OnHyperlinkEnter) == "function" then
     hooksecurefunc("ChatFrame_OnHyperlinkEnter", function(frame, link)
       if not Enabled("chatLinkTooltips") or not link then return end
       GameTooltip:SetOwner(frame, "ANCHOR_CURSOR")
       if pcall(GameTooltip.SetHyperlink, GameTooltip, link) then GameTooltip:Show() end
     end)
+    hookFlags.chatEnter = true
   end
-  if type(ChatFrame_OnHyperlinkLeave) == "function" then
+  if Enabled("chatLinkTooltips") and not hookFlags.chatLeave and type(ChatFrame_OnHyperlinkLeave) == "function" then
     hooksecurefunc("ChatFrame_OnHyperlinkLeave", function() if Enabled("chatLinkTooltips") then GameTooltip:Hide() end end)
+    hookFlags.chatLeave = true
   end
-  if _G.PlayerCastingBarFrame then
+  if Enabled("channelTicks") and not hookFlags.castingBar and _G.PlayerCastingBarFrame then
     PlayerCastingBarFrame:HookScript("OnShow", QueueChannelRefresh)
     PlayerCastingBarFrame:HookScript("OnSizeChanged", function() if activeSpellID then UpdateTicks(activeSpellID, activeStartTime, activeEndTime, activeChaining) end end)
+    hookFlags.castingBar = true
   end
 end
 
@@ -392,21 +383,51 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
   elseif event:find("^UNIT_SPELLCAST_") then QueueChannelRefresh()
   elseif event == "PLAYER_REGEN_ENABLED" then if pendingApply then ApplyAll() end
   elseif event == "PLAYER_SPECIALIZATION_CHANGED" or event == "TRAIT_CONFIG_UPDATED" or event == "SPELLS_CHANGED" then QueueChannelRefresh()
-  elseif event == "PLAYER_ENTERING_WORLD" or event == "ADDON_LOADED" then C_Timer.After(0, function() if domains.active then ApplyAll() end end) end
+  elseif event == "PLAYER_ENTERING_WORLD" then C_Timer.After(0, function() if domains.active then ApplyAll() end end)
+  elseif event == "ADDON_LOADED" then
+    local addonName = ...
+    if addonName == "Blizzard_ObjectiveTracker" or addonName == "Blizzard_ChatFrameBase"
+      or addonName == "Blizzard_PlayerFrame" or addonName == "Blizzard_ActionBar" then
+      C_Timer.After(0, function() if domains.active then ApplyAll() end end)
+    end
+  end
 end)
 
-for _, event in ipairs({ "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_CHANNEL_UPDATE", "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_STOP",
-  "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_FAILED_QUIET", "UNIT_SPELLCAST_INTERRUPTED" }) do
-  eventFrame:RegisterUnitEvent(event, "player")
+local APPEARANCE_KEYS = {
+  "alwaysShowAltPowerText", "cleanObjectiveTracker", "enhanceErrorText", "hideBagBar", "customizeXPBar",
+}
+
+local function AnyEnabled(keys)
+  for _, key in ipairs(keys) do if Enabled(key) then return true end end
+  return false
 end
-for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "PLAYER_SPECIALIZATION_CHANGED", "TRAIT_CONFIG_UPDATED", "SPELLS_CHANGED", "ADDON_LOADED" }) do
-  eventFrame:RegisterEvent(event)
+
+local function RefreshEvents()
+  eventFrame:UnregisterAllEvents()
+  if not domains.active then return end
+  local appearanceEnabled = AnyEnabled(APPEARANCE_KEYS)
+  local channelEnabled = Enabled("channelTicks")
+  if appearanceEnabled or channelEnabled then
+    eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+    eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+  end
+  if appearanceEnabled then eventFrame:RegisterEvent("ADDON_LOADED") end
+  if channelEnabled then
+    for _, event in ipairs({ "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_CHANNEL_UPDATE", "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_STOP",
+      "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_FAILED_QUIET", "UNIT_SPELLCAST_INTERRUPTED" }) do
+      eventFrame:RegisterUnitEvent(event, "player")
+    end
+    eventFrame:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
+    eventFrame:RegisterEvent("TRAIT_CONFIG_UPDATED")
+    eventFrame:RegisterEvent("SPELLS_CHANGED")
+  end
 end
 
 domains:RegisterController("blizzardUI", {
-  Initialize = function() InstallHooks(); ApplyAll() end,
-  Apply = ApplyAll,
+  Initialize = function() if Enabled("chatLinkTooltips") or Enabled("channelTicks") then InstallHooks() end; RefreshEvents(); ApplyAll() end,
+  Apply = function() if Enabled("chatLinkTooltips") or Enabled("channelTicks") then InstallHooks() end; RefreshEvents(); ApplyAll() end,
   Disable = function()
+    eventFrame:UnregisterAllEvents()
     pendingApply = false
     ApplyErrorFrame(); ApplyObjectiveTracker(); ApplyBagBar(); RestoreStatusBars()
     for _, frame in ipairs(AltPowerFrames()) do RestoreAltPower(frame) end

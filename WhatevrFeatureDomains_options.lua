@@ -1,52 +1,50 @@
 local _, core = ...
 local domains = assert(core.FeatureDomains, "WhatevrFeatureDomains.lua must load first")
+local SettingsHelpers = core.SettingsHelpers
 
 local function Header(category,text)
-  if not SettingsPanel or not SettingsPanel.GetLayout then return end
-  local layout=SettingsPanel:GetLayout(category)
-  local factory=CreateSettingsListSectionHeaderInitializer or CreateSettingsListHeaderInitializer
-  if factory then layout:AddInitializer(factory(text)) end
+  SettingsHelpers:AddHeader(category,text)
 end
 
 local function SettingID(domain,key)
   return ("WHATEVROCD_%s_%s"):format(domain,key):upper()
 end
 
-local function Apply(domain)
+local function SetAndApply(domain, key, value)
+  local previous = domains:Get(domain, key)
+  domains:Set(domain, key, value)
+  if domains:Apply(domain) ~= false then return end
+  domains:Set(domain, key, previous)
   domains:Apply(domain)
 end
 
-local function Checkbox(category,domain,key,label,tooltip,onChanged)
+local function Checkbox(category,domain,key,label,tooltip)
   local default=domains.definitions[domain].defaults[key]
-  local setting=Settings.RegisterProxySetting(category,SettingID(domain,key),Settings.VarType.Boolean,label,default and Settings.Default.True or Settings.Default.False,
+  return SettingsHelpers:AddCheckbox(category,SettingID(domain,key),label,default,
     function() return domains:Get(domain,key)==true end,
-    function(value) domains:Set(domain,key,value==true); if onChanged then onChanged(value==true) else Apply(domain) end end)
-  local initializer=Settings.CreateCheckbox(category,setting,tooltip)
-  return initializer,setting
+    function(value) SetAndApply(domain, key, value == true) end,
+    tooltip)
 end
 
 local function RegisteredSetting(category,id)
   local definition=core.generalSettings and core.generalSettings[id]
   if not definition then return end
-  local setting=Settings.RegisterProxySetting(category,definition.id,Settings.VarType.Boolean,definition.label,
-    definition.default and Settings.Default.True or Settings.Default.False,definition.get,definition.set)
-  return Settings.CreateCheckbox(category,setting,definition.tooltip),setting
+  return SettingsHelpers:AddCheckbox(category,definition.id,definition.label,definition.default,definition.get,definition.set,definition.tooltip)
 end
 
-local function Slider(category,domain,key,label,min,max,step,tooltip,onChanged)
-  local setting=Settings.RegisterProxySetting(category,SettingID(domain,key),Settings.VarType.Number,label,domains.definitions[domain].defaults[key],
+local function Slider(category,domain,key,label,min,max,step,tooltip)
+  return SettingsHelpers:AddSlider(category,SettingID(domain,key),label,domains.definitions[domain].defaults[key],
     function() return domains:Get(domain,key) end,
-    function(value) domains:Set(domain,key,value); if onChanged then onChanged(value) else Apply(domain) end end)
-  local initializer=Settings.CreateSlider(category,setting,Settings.CreateSliderOptions(min,max,step),tooltip)
-  return initializer,setting
+    function(value) SetAndApply(domain, key, value) end,
+    min,max,step,tooltip)
 end
 
-local function Dropdown(category,domain,key,label,values,tooltip,onChanged)
+local function Dropdown(category,domain,key,label,values,tooltip)
   local container=Settings.CreateControlTextContainer()
   for _,entry in ipairs(values) do container:Add(entry.value,entry.label) end
-  local setting=Settings.RegisterProxySetting(category,SettingID(domain,key),Settings.VarType.String,label,domains.definitions[domain].defaults[key],
+  local setting=SettingsHelpers:RegisterProxy(category,SettingID(domain,key),Settings.VarType.String,label,domains.definitions[domain].defaults[key],
     function() return domains:Get(domain,key) end,
-    function(value) domains:Set(domain,key,value); if onChanged then onChanged(value) else Apply(domain) end end)
+    function(value) SetAndApply(domain, key, value) end)
   return Settings.CreateDropdown(category,setting,function() return container:GetData() end,tooltip),setting
 end
 
@@ -163,14 +161,6 @@ local function RegisterMap(root)
   local category=NewCategory(root,"Map")
   Header(category,"Waypoints")
   Checkbox(category,"map","waypointCommands","Waypoint Commands","Adds /way, /zway, /clearway, and /cway without overwriting another addon's commands.")
-  Header(category,"World Map")
-  Checkbox(category,"map","worldQuestRewardIcons","World Quest Reward Icons","Replaces supported World Quest pins with their primary reward texture.")
-  Header(category,"Battlefield Map")
-  local enhanced=Checkbox(category,"map","enhancedBattlefieldMap","Enhanced Battlefield Map","Adds standard World Map providers, quest pins, optional HandyNotes pins, click navigation, and scaling.",function(value)
-    Apply("map"); if not value and StaticPopup_Show then StaticPopup_Show("CONFIG_RL") end
-  end)
-  local scale=Slider(category,"map","battlefieldMapScale","Battlefield Map Scale",1,2.5,0.1,"Scale applied to the Shift+M Battlefield Map.")
-  Link(scale,enhanced,function() return domains:Get("map","enhancedBattlefieldMap") end)
   Settings.RegisterAddOnCategory(category)
 end
 

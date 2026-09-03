@@ -73,7 +73,16 @@ end
 
 function Adapter:RequestLayout()
   local contents = self:GetContents()
-  if contents and contents.Layout then contents:Layout() end
+  if not contents or not contents.Layout then return end
+
+  local scrollOffset = QuestScrollFrame.GetVerticalScroll and QuestScrollFrame:GetVerticalScroll()
+  contents:Layout()
+  if scrollOffset and QuestScrollFrame.SetVerticalScroll then
+    local scrollRange = QuestScrollFrame.GetVerticalScrollRange
+      and QuestScrollFrame:GetVerticalScrollRange()
+      or scrollOffset
+    QuestScrollFrame:SetVerticalScroll(math.min(scrollOffset, scrollRange))
+  end
 end
 
 function Adapter:HideEmptyMessages()
@@ -140,6 +149,14 @@ function Adapter:Attach(newCallbacks)
     if callbacks and callbacks.onSizeChanged then callbacks.onSizeChanged() end
   end)
   return true
+end
+
+function Adapter:Detach()
+  callbacks = nil
+end
+
+function Adapter:RestoreEmptyMessages()
+  if type(QuestLogQuests_Update) == "function" then QuestLogQuests_Update() end
 end
 
 local UI = { rowsByQuestID = {}, order = {} }
@@ -296,6 +313,9 @@ end
 local function CreateHeader()
   local contents = Adapter:GetContents()
   header = CreateFrame("Button", nil, contents, "QuestLogHeaderTemplate")
+  -- Give the layout engine a resolvable initial rect. Once laid out, its
+  -- anchor must remain untouched until the next layout pass.
+  header:SetPoint("TOPLEFT")
   header:SetText(TRACKER_HEADER_WORLD_QUESTS)
   header.topPadding = 6
   header.titleFramePool = rowPool
@@ -341,9 +361,8 @@ function UI:Render(entries, collapsed)
   end
 
   local layoutIndex = Adapter:GetInsertionLayoutIndex()
+  if header.layoutIndex ~= layoutIndex then needsLayout = true end
   header.layoutIndex = layoutIndex
-  header:ClearAllPoints()
-  header:SetPoint("TOPLEFT", Adapter:GetContents(), "TOPLEFT", 1, -6)
   header:Show()
   layoutIndex = layoutIndex + 0.001
   wipe(self.order)
@@ -392,5 +411,8 @@ function UI:Clear()
   wipe(self.rowsByQuestID)
   wipe(self.order)
   if header then header:Hide() end
-  if hadContent then Adapter:RequestLayout() end
+  if hadContent then
+    Adapter:RestoreEmptyMessages()
+    Adapter:RequestLayout()
+  end
 end

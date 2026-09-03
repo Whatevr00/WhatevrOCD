@@ -3,17 +3,9 @@
 
 local _, core = ...
 local shared = assert(core.CurrencyShared, "WhatevrCurrency.lua must load before its options file")
+local SettingsHelpers = core.SettingsHelpers
 
 local settingsCategory
-
-local function AddHeader(category, text)
-  local layout = SettingsPanel:GetLayout(category)
-  if type(CreateSettingsListSectionHeaderInitializer) == "function" then
-    layout:AddInitializer(CreateSettingsListSectionHeaderInitializer(text))
-  elseif type(CreateSettingsListHeaderInitializer) == "function" then
-    layout:AddInitializer(CreateSettingsListHeaderInitializer(text))
-  end
-end
 
 local function MakeSettingID(prefix, entry)
   local entryType = entry.type == "item" and "ITEM" or "CURR"
@@ -21,16 +13,7 @@ local function MakeSettingID(prefix, entry)
 end
 
 local function AddBooleanSetting(category, settingID, label, defaultValue, getter, setter, tooltip)
-  local setting = Settings.RegisterProxySetting(
-    category,
-    settingID,
-    Settings.VarType.Boolean,
-    label,
-    defaultValue and Settings.Default.True or Settings.Default.False,
-    getter,
-    setter
-  )
-  Settings.CreateCheckbox(category, setting, tooltip)
+  SettingsHelpers:AddCheckbox(category, settingID, label, defaultValue, getter, setter, tooltip)
 end
 
 local function AddEntryControls(category, entry)
@@ -78,7 +61,7 @@ local function AddEntryControls(category, entry)
   end
 
   if entry.isCrest and Settings.CreateSlider and Settings.CreateSliderOptions then
-    local setting = Settings.RegisterProxySetting(
+    local setting = SettingsHelpers:RegisterProxy(
       category,
       MakeSettingID("MIN", entry),
       Settings.VarType.Number,
@@ -120,7 +103,7 @@ function shared.InitializeSettings()
   settingsCategory = category
   shared.settingsCategoryID = category:GetID()
 
-  AddHeader(category, "General")
+  SettingsHelpers:AddHeader(category, "General")
   AddBooleanSetting(
     category,
     "WC_GENERAL_DEBUG_SHOW_ALL",
@@ -153,7 +136,7 @@ function shared.InitializeSettings()
   )
 
   for _, section in ipairs(shared.sections) do
-    AddHeader(category, section.name)
+    SettingsHelpers:AddHeader(category, section.name)
     for _, entry in ipairs(section.entries) do
       AddEntryControls(category, entry)
     end

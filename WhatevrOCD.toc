@@ -17,6 +17,8 @@ WhatevrMap.lua
 WhatevrIntegrations.lua
 WhatevrFeatureDomains_options.lua
 WhatevrGeneral.lua
+WhatevrDarkMode.lua
+WhatevrDarkMode_options.lua
 WhatevrRightClickModifier.lua
 WhatevrAuctionHouse.lua
 WhatevrAutoQuest.lua
@@ -29,6 +31,7 @@ WhatevrFavoriteContacts_store.lua
 WhatevrFavoriteContacts_icons.lua
 WhatevrFavoriteContacts_ui.lua
 WhatevrFavoriteContacts_integrations.lua
+WhatevrFavoriteContacts_options.lua
 WhatevrFavoriteContacts.lua
 WhatevrWorldQuests_model.lua
 WhatevrWorldQuests_ui.lua
@@ -45,6 +48,8 @@ WhatevrDamageMeter.lua
 WhatevrDamageMeter_options.lua
 WhatevrTooltipID.lua
 WhatevrBankCoordinator.lua
+WhatevrItemOwnership.lua
+WhatevrInventoryManager.lua
 WhatevrAutoBankDeposit_store.lua
 WhatevrAutoBankDeposit_ui.lua
 WhatevrAutoBankDeposit_options.lua

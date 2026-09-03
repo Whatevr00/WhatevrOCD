@@ -1,11 +1,14 @@
 -- WhatevrAuctionHouse.lua
 
 local _, core = ...
+core:RegisterDatabaseRootKey("account", "auctionHouse")
 local db
 local totalsFrame
 local auctionsFrame
 local uiAttached = false
 local UpdateTotals
+local runtimeEnabled = false
+local events = CreateFrame("Frame")
 
 local function EnsureDatabase()
   WhatevrOCDDB = WhatevrOCDDB or {}
@@ -54,7 +57,7 @@ local function CalculateTotals()
 end
 
 UpdateTotals = function()
-  if not GetDatabase().showOwnedAuctionTotals then
+  if not runtimeEnabled or not GetDatabase().showOwnedAuctionTotals then
     if totalsFrame then totalsFrame:Hide() end
     return
   end
@@ -70,6 +73,32 @@ UpdateTotals = function()
   totalsFrame.Text:SetText(("Sold: %s\nListed: %s"):format(GetMoneyString(sold, true), GetMoneyString(listed, true)))
 end
 
+local function RefreshEvents()
+  events:UnregisterAllEvents()
+  if not runtimeEnabled or not GetDatabase().showOwnedAuctionTotals then return end
+  events:RegisterEvent("AUCTION_HOUSE_SHOW")
+  events:RegisterEvent("OWNED_AUCTIONS_UPDATED")
+  if C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("Blizzard_AuctionHouseUI") then
+    AttachAuctionHouseUI()
+  else
+    events:RegisterEvent("ADDON_LOADED")
+  end
+end
+
+events:SetScript("OnEvent", function(self, event, loadedAddon)
+  if not runtimeEnabled or not GetDatabase().showOwnedAuctionTotals then return end
+  if event == "ADDON_LOADED" then
+    if loadedAddon ~= "Blizzard_AuctionHouseUI" then return end
+    self:UnregisterEvent("ADDON_LOADED")
+    AttachAuctionHouseUI()
+  elseif event == "AUCTION_HOUSE_SHOW" then
+    AttachAuctionHouseUI()
+    UpdateTotals()
+  elseif auctionsFrame and auctionsFrame:IsShown() then
+    UpdateTotals()
+  end
+end)
+
 core:RegisterGeneralSetting({
   id = "WHATEVROCD_AUCTION_SHOW_OWNED_TOTALS",
   label = "Show Sold and Listed Totals",
@@ -79,31 +108,22 @@ core:RegisterGeneralSetting({
   settingsCategory = "blizzardUI",
   settingsSection = "Auction House",
   get = function() return GetDatabase().showOwnedAuctionTotals == true end,
-  set = function(value) GetDatabase().showOwnedAuctionTotals = value == true; UpdateTotals() end,
+  set = function(value)
+    GetDatabase().showOwnedAuctionTotals = value == true
+    RefreshEvents()
+    UpdateTotals()
+  end,
 })
 
 local module = { id="auctionHouse", name="Auction House", defaultEnabled=true, showInModules=false }
 function module:OnEnable()
   EnsureDatabase()
-  local events = CreateFrame("Frame")
-  events:RegisterEvent("AUCTION_HOUSE_SHOW")
-  events:RegisterEvent("OWNED_AUCTIONS_UPDATED")
-  if not (C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("Blizzard_AuctionHouseUI")) then
-    events:RegisterEvent("ADDON_LOADED")
-  else
-    AttachAuctionHouseUI()
-  end
-  events:SetScript("OnEvent", function(self, event, loadedAddon)
-    if event == "ADDON_LOADED" then
-      if loadedAddon ~= "Blizzard_AuctionHouseUI" then return end
-      self:UnregisterEvent("ADDON_LOADED")
-      AttachAuctionHouseUI()
-    elseif event == "AUCTION_HOUSE_SHOW" then
-      AttachAuctionHouseUI()
-      UpdateTotals()
-    elseif auctionsFrame and auctionsFrame:IsShown() then
-      UpdateTotals()
-    end
-  end)
+  runtimeEnabled = true
+  RefreshEvents()
+end
+function module:OnDisable()
+  runtimeEnabled = false
+  events:UnregisterAllEvents()
+  if totalsFrame then totalsFrame:Hide() end
 end
 core:RegisterModule(module.id, module)

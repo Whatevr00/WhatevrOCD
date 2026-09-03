@@ -6,6 +6,20 @@ if not restocking or not coordinator then return end
 local runtimeEnabled = false
 local runs = {}
 
+local function scheduleContinuation(serial, label, callback)
+  C_Timer.After(0, function()
+    if not coordinator:IsCycleActive(serial) then return end
+    local succeeded, errorMessage = xpcall(callback, function(message)
+      return ("WhatevrOCD restocking %s callback failed: %s"):format(label, tostring(message))
+    end)
+    if succeeded then return end
+    local errorHandler = geterrorhandler and geterrorhandler()
+    if type(errorHandler) == "function" then errorHandler(errorMessage) end
+    runs[serial] = nil
+    coordinator:CancelCycle()
+  end)
+end
+
 local function markReason(stats, reason, itemID)
   stats.reasons[reason] = stats.reasons[reason] or {}
   stats.reasons[reason][itemID] = true
@@ -72,7 +86,7 @@ end
 local function runDepositPhase(serial, done)
   local stats = runs[serial] or newStats()
   runs[serial] = stats
-  if not runtimeEnabled or not restocking:IsEnabled() then runs[serial] = nil done() return end
+  if not runtimeEnabled then runs[serial] = nil done() return end
   local itemIDs, index, processRule = restocking:GetSortedRuleIDs(), 1
   local function finishRule()
     index = index + 1
@@ -86,7 +100,7 @@ local function runDepositPhase(serial, done)
 
   processRule = function()
     if not coordinator:IsCycleActive(serial) then return end
-    if not runtimeEnabled or not restocking:IsEnabled() then runs[serial] = nil done() return end
+    if not runtimeEnabled then runs[serial] = nil done() return end
     local itemID = itemIDs[index]
     if not itemID then finishPhase() return end
     local rule = currentRule(itemID)
@@ -130,7 +144,7 @@ local function runDepositPhase(serial, done)
     }
     if amount < sourceCount then
       local destinationBag, destinationSlot, capacity = restocking:FindDestination(
-        itemID, restocking:GetBankBags(rule.bank), false
+        itemID, restocking:GetBankBags(rule.bank)
       )
       if not destinationBag then
         stats.excesses[itemID] = excess
@@ -155,7 +169,7 @@ local function runDepositPhase(serial, done)
       if succeeded then
         stats.deposited = stats.deposited + amount
         stats.depositedItems[itemID] = true
-        C_Timer.After(0, processRule)
+        scheduleContinuation(serial, "deposit", processRule)
       else
         stats.excesses[itemID] = math.max(0, restocking:GetCarriedCount(itemID) - rule.target)
         markFailure(stats, itemID, reason)
@@ -172,7 +186,7 @@ local function runWithdrawalPhase(serial, done)
   end
   local stats = newStats()
   runs[serial] = stats
-  if not runtimeEnabled or not restocking:IsEnabled() then runs[serial] = nil done() return end
+  if not runtimeEnabled then runs[serial] = nil done() return end
   local actions = {}
   local reservedDestinations = {}
   local itemIDs = restocking:GetSortedRuleIDs()
@@ -187,7 +201,7 @@ local function runWithdrawalPhase(serial, done)
       if not restocking:IsBankUsable(rule.bank) then
         markReason(stats, "unavailable", itemID)
       else
-        local sources = restocking:GetSources(itemID, restocking:GetBankBags(rule.bank), true)
+        local sources = restocking:GetSources(itemID, restocking:GetBankBags(rule.bank))
         if #sources == 0 then
           markReason(stats, "insufficient", itemID)
         else
@@ -196,7 +210,7 @@ local function runWithdrawalPhase(serial, done)
           for _, source in ipairs(sources) do
             if remaining <= 0 then break end
             local destinationBag, destinationSlot = restocking:FindEmptyDestination(
-              itemID, restocking:GetCarriedBags(), true, reservedDestinations
+              itemID, restocking:GetCarriedBags(), reservedDestinations
             )
             if not destinationBag then
               markReason(stats, "bagsFull", itemID)
@@ -237,7 +251,7 @@ local function runWithdrawalPhase(serial, done)
   local processAction
   processAction = function()
     if not coordinator:IsCycleActive(serial) then return end
-    if not runtimeEnabled or not restocking:IsEnabled() then runs[serial] = nil done() return end
+    if not runtimeEnabled then runs[serial] = nil done() return end
     local action = actions[actionIndex]
     if not action then finishPhase() return end
     coordinator:ExecuteTransfer(action, function(succeeded, reason)
@@ -249,7 +263,7 @@ local function runWithdrawalPhase(serial, done)
         markFailure(stats, action.itemID, reason)
       end
       actionIndex = actionIndex + 1
-      C_Timer.After(0, processAction)
+      scheduleContinuation(serial, "withdrawal", processAction)
     end, serial)
   end
   processAction()
@@ -259,9 +273,8 @@ coordinator:RegisterPhase("restockingWithdrawals", 20, runWithdrawalPhase)
 coordinator:RegisterPhase("restockingDeposits", 30, runDepositPhase)
 
 function restocking:RefreshRuntime()
-  local enabled = runtimeEnabled and self:IsEnabled()
-  coordinator:SetPhaseEnabled("restockingDeposits", enabled)
-  coordinator:SetPhaseEnabled("restockingWithdrawals", enabled)
+  coordinator:SetPhaseEnabled("restockingDeposits", runtimeEnabled)
+  coordinator:SetPhaseEnabled("restockingWithdrawals", runtimeEnabled)
 end
 
 function restocking:SetRuntimeEnabled(value)
