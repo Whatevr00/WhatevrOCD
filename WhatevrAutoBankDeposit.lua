@@ -4,9 +4,10 @@ local coordinator = core.BankCoordinator
 if not bankDeposit or not coordinator then return end
 
 local runtimeEnabled = false
+local DEFER_KEY = "autoBankDeposit.continuation"
 
 local function scheduleContinuation(serial, callback)
-  C_Timer.After(0, function()
+  core:Defer(DEFER_KEY, 0, function()
     if not coordinator:IsCycleActive(serial) then return end
     local succeeded, message = xpcall(callback, function(errorMessage)
       return ("WhatevrOCD auto-bank continuation failed: %s"):format(tostring(errorMessage))
@@ -15,7 +16,7 @@ local function scheduleContinuation(serial, callback)
     local errorHandler = geterrorhandler and geterrorhandler()
     if type(errorHandler) == "function" then errorHandler(message) end
     coordinator:CancelCycle()
-  end)
+  end, "inventoryAutomation")
 end
 
 local function sourceBags()
@@ -85,7 +86,7 @@ local function report(stats)
     if stats.failed > 0 then reasons[#reasons + 1] = stats.failed .. " failed" end
     parts[#parts + 1] = ("skipped %d (%s)"):format(skipped, table.concat(reasons, ", "))
   end
-  print("|cff80c0ffWhatevrOCD|r: Bank deposits " .. table.concat(parts, "; ") .. ".")
+  core:Print("Bank deposits " .. table.concat(parts, "; ") .. ".")
 end
 
 local function runDepositPhase(serial, done)

@@ -5,6 +5,8 @@ core:RegisterDatabaseRootKey("account", "autoQuest")
 local db
 local toggleFrame
 local eventFrame
+local editModeLoader
+local ensureEditModeIntegration
 local QUEST_EVENTS = {
   "GOSSIP_SHOW",
   "QUEST_DETAIL",
@@ -12,6 +14,19 @@ local QUEST_EVENTS = {
   "QUEST_COMPLETE",
   "QUEST_ACCEPT_CONFIRM",
 }
+local IsSecretValue = issecretvalue or function() return false end
+local function SafeCall(func, ...)
+  if type(func) ~= "function" then return nil end
+  local succeeded, first, second, third, fourth = pcall(func, ...)
+  if not succeeded or IsSecretValue(first) or IsSecretValue(second)
+    or IsSecretValue(third) or IsSecretValue(fourth) then return nil end
+  return first, second, third, fourth
+end
+local function SafeField(value, key)
+  if type(value) ~= "table" or IsSecretValue(value) then return nil end
+  local succeeded, field = pcall(function() return value[key] end)
+  return succeeded and not IsSecretValue(field) and field or nil
+end
 
 local function EnsureDatabase()
   WhatevrOCDDB = WhatevrOCDDB or {}
@@ -48,30 +63,35 @@ end
 
 local function HandleQuestEvent(_, event)
   if event == "GOSSIP_SHOW" then
-    for _, questInfo in ipairs(C_GossipInfo.GetActiveQuests() or {}) do
-      if questInfo.isComplete then
-        C_GossipInfo.SelectActiveQuest(questInfo.questID)
+    local activeQuests = SafeCall(C_GossipInfo and C_GossipInfo.GetActiveQuests)
+    for _, questInfo in ipairs(type(activeQuests) == "table" and activeQuests or {}) do
+      local questID = SafeField(questInfo, "questID")
+      if SafeField(questInfo, "isComplete") == true and type(questID) == "number" then
+        SafeCall(C_GossipInfo.SelectActiveQuest, questID)
         return
       end
     end
-    for _, questInfo in ipairs(C_GossipInfo.GetAvailableQuests() or {}) do
-      if not questInfo.isIgnored then
-        C_GossipInfo.SelectAvailableQuest(questInfo.questID)
+    local availableQuests = SafeCall(C_GossipInfo and C_GossipInfo.GetAvailableQuests)
+    for _, questInfo in ipairs(type(availableQuests) == "table" and availableQuests or {}) do
+      local questID = SafeField(questInfo, "questID")
+      if SafeField(questInfo, "isIgnored") == false and type(questID) == "number" then
+        SafeCall(C_GossipInfo.SelectAvailableQuest, questID)
         return
       end
     end
   elseif event == "QUEST_DETAIL" then
-    if QuestGetAutoAccept and QuestGetAutoAccept() then
-      AcknowledgeAutoAcceptQuest()
+    if SafeCall(QuestGetAutoAccept) == true then
+      SafeCall(AcknowledgeAutoAcceptQuest)
     else
-      AcceptQuest()
+      SafeCall(AcceptQuest)
     end
   elseif event == "QUEST_PROGRESS" then
-    if IsQuestCompletable() then CompleteQuest() end
-  elseif event == "QUEST_COMPLETE" and GetNumQuestChoices() <= 1 then
-    GetQuestReward(1)
+    if SafeCall(IsQuestCompletable) == true then SafeCall(CompleteQuest) end
+  elseif event == "QUEST_COMPLETE" then
+    local choices = SafeCall(GetNumQuestChoices)
+    if type(choices) == "number" and choices <= 1 then SafeCall(GetQuestReward, 1) end
   elseif event == "QUEST_ACCEPT_CONFIRM" then
-    ConfirmAcceptQuest()
+    SafeCall(ConfirmAcceptQuest)
   end
 end
 
@@ -88,33 +108,37 @@ local function SetEnabled(enabled)
 end
 
 local function CreateToggleFrame()
-  if toggleFrame then return end
-  toggleFrame = CreateFrame("Frame", nil, UIParent)
-  toggleFrame:SetSize(108, 30)
-  toggleFrame:SetPoint("CENTER", UIParent, "CENTER", db.x, db.y)
-  toggleFrame:SetClampedToScreen(true)
-  toggleFrame:SetMovable(true)
-  toggleFrame:SetFrameStrata("MEDIUM")
+  if toggleFrame then
+    if ensureEditModeIntegration then ensureEditModeIntegration() end
+    return
+  end
+  local newFrame = CreateFrame("Frame", nil, UIParent)
+  newFrame:Hide()
+  newFrame:SetSize(108, 30)
+  newFrame:SetPoint("CENTER", UIParent, "CENTER", db.x, db.y)
+  newFrame:SetClampedToScreen(true)
+  newFrame:SetMovable(true)
+  newFrame:SetFrameStrata("MEDIUM")
 
-  local left = toggleFrame:CreateTexture(nil, "BACKGROUND")
+  local left = newFrame:CreateTexture(nil, "BACKGROUND")
   left:SetTexture("Interface/Buttons/WHITE8X8")
-  left:SetPoint("TOPLEFT", toggleFrame, "TOPLEFT", -10, 0)
-  left:SetPoint("BOTTOMLEFT", toggleFrame, "BOTTOMLEFT", -10, 0)
+  left:SetPoint("TOPLEFT", newFrame, "TOPLEFT", -10, 0)
+  left:SetPoint("BOTTOMLEFT", newFrame, "BOTTOMLEFT", -10, 0)
   left:SetWidth(12)
   left:SetGradient("HORIZONTAL", CreateColor(0,0,0,0), CreateColor(0,0,0,0.6))
-  local right = toggleFrame:CreateTexture(nil, "BACKGROUND")
+  local right = newFrame:CreateTexture(nil, "BACKGROUND")
   right:SetTexture("Interface/Buttons/WHITE8X8")
-  right:SetPoint("TOPRIGHT", toggleFrame, "TOPRIGHT", 10, 0)
-  right:SetPoint("BOTTOMRIGHT", toggleFrame, "BOTTOMRIGHT", 10, 0)
+  right:SetPoint("TOPRIGHT", newFrame, "TOPRIGHT", 10, 0)
+  right:SetPoint("BOTTOMRIGHT", newFrame, "BOTTOMRIGHT", 10, 0)
   right:SetWidth(12)
   right:SetGradient("HORIZONTAL", CreateColor(0,0,0,0.6), CreateColor(0,0,0,0))
-  local center = toggleFrame:CreateTexture(nil, "BACKGROUND")
+  local center = newFrame:CreateTexture(nil, "BACKGROUND")
   center:SetColorTexture(0,0,0,0.6)
   center:SetPoint("TOPLEFT", left, "TOPRIGHT")
   center:SetPoint("BOTTOMRIGHT", right, "BOTTOMLEFT")
 
-  local check = CreateFrame("CheckButton", nil, toggleFrame, "UICheckButtonTemplate")
-  toggleFrame.CheckButton = check
+  local check = CreateFrame("CheckButton", nil, newFrame, "UICheckButtonTemplate")
+  newFrame.CheckButton = check
   check:SetSize(26,26)
   check:SetPoint("LEFT",5,0)
   check.Text:SetFontObject(GameFontNormal)
@@ -122,38 +146,50 @@ local function CreateToggleFrame()
   check.Text:ClearAllPoints()
   check.Text:SetPoint("BOTTOMLEFT",check,"BOTTOMRIGHT",0,6)
   check.Text:SetTextColor(1,0.82,0)
-  toggleFrame:SetWidth(5+check:GetWidth()+check.Text:GetStringWidth()+6)
+  newFrame:SetWidth(5+check:GetWidth()+check.Text:GetStringWidth()+6)
   check:SetHitRectInsets(0,-check.Text:GetStringWidth()-6,0,0)
   check:SetScript("OnClick",function(self) SetEnabled(self:GetChecked()) end)
 
   local editMode = false
   local function SetEditMode(active)
     editMode = active == true
-    toggleFrame:EnableMouse(editMode)
-    if editMode then toggleFrame:RegisterForDrag("LeftButton") else toggleFrame:RegisterForDrag() end
+    newFrame:EnableMouse(editMode)
+    if editMode then newFrame:RegisterForDrag("LeftButton") else newFrame:RegisterForDrag() end
     check:EnableMouse(not editMode)
   end
-  toggleFrame:SetScript("OnDragStart",function(self) if editMode then self:StartMoving() end end)
-  toggleFrame:SetScript("OnDragStop",function(self)
+  newFrame:SetScript("OnDragStart",function(self) if editMode then self:StartMoving() end end)
+  newFrame:SetScript("OnDragStop",function(self)
     self:StopMovingOrSizing()
     SaveTogglePosition(self)
   end)
 
   local function HookEditMode()
-    if not EditModeManagerFrame or toggleFrame.editModeHooked then return false end
-    toggleFrame.editModeHooked = true
-    EditModeManagerFrame:HookScript("OnShow",function() SetEditMode(true) end)
-    EditModeManagerFrame:HookScript("OnHide",function() SetEditMode(false) end)
-    SetEditMode(EditModeManagerFrame:IsShown())
-    return true
+    if not EditModeManagerFrame or newFrame.editModeHooked then return false end
+    local hooks = newFrame.editModeHooks
+    if not hooks then hooks = {}; newFrame.editModeHooks = hooks end
+    if not hooks.show and type(EditModeManagerFrame.HookScript) == "function" then
+      hooks.show = pcall(EditModeManagerFrame.HookScript, EditModeManagerFrame, "OnShow", function() pcall(SetEditMode, true) end)
+    end
+    if not hooks.hide and type(EditModeManagerFrame.HookScript) == "function" then
+      hooks.hide = pcall(EditModeManagerFrame.HookScript, EditModeManagerFrame, "OnHide", function() pcall(SetEditMode, false) end)
+    end
+    newFrame.editModeHooked = hooks.show and hooks.hide
+    if not newFrame.editModeHooked then return false end
+    local succeeded, shown = pcall(EditModeManagerFrame.IsShown, EditModeManagerFrame)
+    if succeeded then pcall(SetEditMode, shown == true) end
+    return newFrame.editModeHooked
   end
-  if not HookEditMode() then
-    local loader = CreateFrame("Frame")
-    loader:RegisterEvent("ADDON_LOADED")
-    loader:SetScript("OnEvent",function(self,_,addon)
+  ensureEditModeIntegration = function()
+    if HookEditMode() then return end
+    editModeLoader = editModeLoader or CreateFrame("Frame")
+    editModeLoader:RegisterEvent("ADDON_LOADED")
+    editModeLoader:SetScript("OnEvent",function(self,_,addon)
       if addon == "Blizzard_EditMode" and HookEditMode() then self:UnregisterAllEvents() end
     end)
   end
+  toggleFrame = newFrame
+  ensureEditModeIntegration()
+  return true
 end
 
 core:RegisterGeneralSetting({
@@ -171,9 +207,19 @@ core:RegisterGeneralSetting({
 local module={id="autoQuest",name="Auto Quest",defaultEnabled=true,showInModules=false}
 function module:OnEnable()
   EnsureDatabase()
-  eventFrame=CreateFrame("Frame")
-  eventFrame:SetScript("OnEvent",HandleQuestEvent)
+  eventFrame=eventFrame or CreateFrame("Frame")
+  eventFrame:SetScript("OnEvent",function(frame, event)
+    core:RunProtected("autoQuest.event." .. tostring(event), "Auto Quest event '" .. tostring(event) .. "'", function()
+      HandleQuestEvent(frame, event)
+    end)
+  end)
   CreateToggleFrame()
+  toggleFrame:Show()
   SetEnabled(db.enabled)
+end
+function module:OnDisable()
+  if eventFrame then eventFrame:UnregisterAllEvents(); eventFrame:SetScript("OnEvent", nil) end
+  if editModeLoader then editModeLoader:UnregisterAllEvents() end
+  if toggleFrame then toggleFrame:Hide() end
 end
 core:RegisterModule(module.id,module)

@@ -77,9 +77,9 @@ local function SetWaypoint(message)
   local mapID, x, y, title, zone, ambiguousMapIDs = ParseWaypoint(message)
   if not mapID or not x or not y then
     if ambiguousMapIDs then
-      print(("|cff80c0ffWhatevrOCD|r: Map '%s' is ambiguous. Use a numeric map ID: %s."):format(zone, table.concat(ambiguousMapIDs, ", ")))
-    elseif zone then print(("|cff80c0ffWhatevrOCD|r: Unknown map '%s'."):format(zone))
-    else print("|cff80c0ffWhatevrOCD|r: /way [zone or mapID] x y [title]") end
+      core:PrintWarning(("Map '%s' is ambiguous. Use a numeric map ID: %s."):format(zone, table.concat(ambiguousMapIDs, ", ")))
+    elseif zone then core:PrintWarning(("Unknown map '%s'."):format(zone))
+    else core:Print("/way [zone or mapID] x y [title]") end
     return
   end
   x, y = math.max(0, math.min(100, x)), math.max(0, math.min(100, y))
@@ -88,7 +88,7 @@ local function SetWaypoint(message)
     return
   end
   if not Enabled("waypointCommands") then return end
-  if C_Map.CanSetUserWaypointOnMap and not C_Map.CanSetUserWaypointOnMap(mapID) then print("|cff80c0ffWhatevrOCD|r: Blizzard cannot place a waypoint on that map."); return end
+  if C_Map.CanSetUserWaypointOnMap and not C_Map.CanSetUserWaypointOnMap(mapID) then core:PrintWarning("Blizzard cannot place a waypoint on that map."); return end
   C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(mapID, x/100, y/100))
   C_SuperTrack.SetSuperTrackedUserWaypoint(true)
 end
@@ -137,11 +137,27 @@ local function RefreshSlashCommands()
   SlashCmdList.WHATEVROCDCLEARWAY = ClearWaypoint
 end
 
+local function CoreSetWaypoint(message)
+  SetWaypoint((message or ""):match("^%s*%S+%s*(.-)%s*$") or "")
+end
+
 local function RegisterCoreCommands()
-  if coreCommandsRegistered or not core.RegisterSlashSubcommand then return end
+  if coreCommandsRegistered or not core.RegisterSlashSubcommand then return coreCommandsRegistered end
+  if core:RegisterSlashSubcommand("way", CoreSetWaypoint) ~= true then return false end
+  if core:RegisterSlashSubcommand("clearway", ClearWaypoint) ~= true then
+    if core.UnregisterSlashSubcommand then core:UnregisterSlashSubcommand("way", CoreSetWaypoint) end
+    return false
+  end
   coreCommandsRegistered = true
-  core:RegisterSlashSubcommand("way", function(message) SetWaypoint((message or ""):match("^%s*%S+%s*(.-)%s*$") or "") end)
-  core:RegisterSlashSubcommand("clearway", ClearWaypoint)
+  return true
+end
+
+local function UnregisterCoreCommands()
+  if not coreCommandsRegistered then return end
+  if not core.UnregisterSlashSubcommand then return end
+  core:UnregisterSlashSubcommand("way", CoreSetWaypoint)
+  core:UnregisterSlashSubcommand("clearway", ClearWaypoint)
+  coreCommandsRegistered = false
 end
 
 local function ApplyAll()
@@ -151,7 +167,7 @@ end
 eventFrame:SetScript("OnEvent",function(_,event,addonName)
   if not domains.active then return end
   if event=="ADDON_LOADED" and addonName~="ZygorGuidesViewer" then return end
-  C_Timer.After(0,function() if domains.active then ApplyAll() end end)
+  core:Defer("map.apply", 0, function() if domains.active then ApplyAll() end end, "map")
 end)
 
 local function RefreshEvents()
@@ -166,5 +182,5 @@ end
 domains:RegisterController("map",{
   Initialize=function() RegisterCoreCommands(); ApplyAll(); RefreshEvents() end,
   Apply=function() ApplyAll(); RefreshEvents() end,
-  Disable=function() eventFrame:UnregisterAllEvents(); UnregisterSlashCommands() end,
+  Disable=function() core:CancelDeferredOwner("map"); eventFrame:UnregisterAllEvents(); UnregisterSlashCommands(); UnregisterCoreCommands() end,
 })

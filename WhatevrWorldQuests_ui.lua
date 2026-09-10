@@ -6,8 +6,44 @@ core.worldQuests = worldQuests
 local Adapter = {}
 worldQuests.Adapter = Adapter
 
+-- Reading dimensions from QuestScrollFrame.Contents in addon code can taint
+-- the World Map canvas in Midnight. Keep the addon-owned rows independent of
+-- that protected frame state.
+local QUEST_ROW_WIDTH = 300
+
 local attached = false
 local callbacks
+local hookFlags = {}
+
+local function DispatchCallback(id, field)
+  local callback = callbacks and callbacks[field]
+  if type(callback) ~= "function" then return end
+  core:RunProtected("worldQuests.callback." .. id, "World Quest callback '" .. id .. "'", callback)
+end
+
+local function OnQuestLogUpdate()
+  DispatchCallback("questLogUpdate", "onQuestLogUpdate")
+end
+
+local function OnQuestMapShow()
+  DispatchCallback("show", "onShow")
+end
+
+local function OnQuestMapHide()
+  DispatchCallback("hide", "onHide")
+end
+
+local function OnQuestContentsSizeChanged()
+  DispatchCallback("sizeChanged", "onSizeChanged")
+end
+
+local function InstallHook(id, target, event, callback)
+  if hookFlags[id] then return true end
+  if not target or type(target.HookScript) ~= "function" then return false end
+  local succeeded = pcall(target.HookScript, target, event, callback)
+  if succeeded then hookFlags[id] = true end
+  return succeeded
+end
 
 function Adapter:IsReady()
   return QuestScrollFrame
@@ -91,11 +127,23 @@ function Adapter:HideEmptyMessages()
 end
 
 function Adapter:ShowTooltip(row)
-  if type(TaskPOI_OnEnter) == "function" then TaskPOI_OnEnter(row) end
+  local entry = row and row.whatevrEntry
+  if not entry or not GameTooltip then return end
+  GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+  GameTooltip:SetText(entry.title, entry.r, entry.g, entry.b)
+  if entry.timeLeftMinutes and type(SecondsToTime) == "function" then
+    local timeFormat = type(TIME_REMAINING) == "string" and TIME_REMAINING or "%s remaining"
+    GameTooltip:AddLine(string.format(timeFormat, SecondsToTime(entry.timeLeftMinutes * 60)), 1, 1, 1)
+  end
+  for _, reward in ipairs(entry.rewards or {}) do
+    local label = reward.name or reward.displayText
+    if label then GameTooltip:AddLine(label, reward.r or 1, reward.g or 1, reward.b or 1) end
+  end
+  GameTooltip:Show()
 end
 
 function Adapter:HideTooltip(row)
-  if type(TaskPOI_OnLeave) == "function" then TaskPOI_OnLeave(row) end
+  if GameTooltip and GameTooltip:GetOwner() == row then GameTooltip:Hide() end
 end
 
 function Adapter:TryInsertModifiedQuestLink(questID)
@@ -112,7 +160,9 @@ function Adapter:InsertQuestLink(questID)
 end
 
 function Adapter:ShowQuestOnMap(entry)
-  if type(OpenWorldMap) == "function" and entry.mapID then OpenWorldMap(entry.mapID) end
+  if not entry.mapID or not C_Map or type(C_Map.OpenWorldMap) ~= "function" then return end
+  if InCombatLockdown and InCombatLockdown() then return end
+  C_Map.OpenWorldMap(entry.mapID)
 end
 
 function Adapter:ShowContextMenu(row, entry, actions)
@@ -134,21 +184,16 @@ end
 function Adapter:Attach(newCallbacks)
   callbacks = newCallbacks
   if attached or not self:IsReady() then return attached end
-  attached = true
-
-  hooksecurefunc("QuestLogQuests_Update", function()
-    if callbacks and callbacks.onQuestLogUpdate then callbacks.onQuestLogUpdate() end
-  end)
-  QuestMapFrame:HookScript("OnShow", function()
-    if callbacks and callbacks.onShow then callbacks.onShow() end
-  end)
-  QuestMapFrame:HookScript("OnHide", function()
-    if callbacks and callbacks.onHide then callbacks.onHide() end
-  end)
-  QuestScrollFrame.Contents:HookScript("OnSizeChanged", function()
-    if callbacks and callbacks.onSizeChanged then callbacks.onSizeChanged() end
-  end)
-  return true
+  if not hookFlags.questUpdate then
+    local succeeded = pcall(hooksecurefunc, "QuestLogQuests_Update", OnQuestLogUpdate)
+    if not succeeded then return false end
+    hookFlags.questUpdate = true
+  end
+  InstallHook("mapShow", QuestMapFrame, "OnShow", OnQuestMapShow)
+  InstallHook("mapHide", QuestMapFrame, "OnHide", OnQuestMapHide)
+  InstallHook("contentsSize", QuestScrollFrame.Contents, "OnSizeChanged", OnQuestContentsSizeChanged)
+  attached = hookFlags.questUpdate and hookFlags.mapShow and hookFlags.mapHide and hookFlags.contentsSize
+  return attached
 end
 
 function Adapter:Detach()
@@ -180,8 +225,7 @@ local function MeasureText(fontString, maximum)
 end
 
 local function LayoutRow(row)
-  local contents = Adapter:GetContents()
-  local available = math.max(240, row:GetWidth(), contents and contents:GetWidth() or 0)
+  local available = QUEST_ROW_WIDTH
   local rewardWidth = MeasureText(row.WhatevrRewardText, 72)
   local maxAccessoryWidth = math.max(0, available - 150)
   rewardWidth = math.min(rewardWidth, maxAccessoryWidth)
@@ -310,27 +354,33 @@ local function ApplyEntry(row, entry)
   return oldSignature ~= row.whatevrContentSignature
 end
 
-local function CreateHeader()
+local function CreateHeader(pool)
   local contents = Adapter:GetContents()
-  header = CreateFrame("Button", nil, contents, "QuestLogHeaderTemplate")
+  local newHeader = CreateFrame("Button", nil, contents, "QuestLogHeaderTemplate")
+  newHeader:Hide()
   -- Give the layout engine a resolvable initial rect. Once laid out, its
   -- anchor must remain untouched until the next layout pass.
-  header:SetPoint("TOPLEFT")
-  header:SetText(TRACKER_HEADER_WORLD_QUESTS)
-  header.topPadding = 6
-  header.titleFramePool = rowPool
-  header:SetScript("OnClick", function(_, mouseButton)
+  newHeader:SetPoint("TOPLEFT")
+  newHeader:SetText(TRACKER_HEADER_WORLD_QUESTS)
+  newHeader.topPadding = 6
+  newHeader.titleFramePool = pool
+  newHeader:SetScript("OnClick", function(_, mouseButton)
     if mouseButton == "LeftButton" and uiActions and uiActions.toggleCollapsed then
       uiActions.toggleCollapsed()
     end
   end)
+  return newHeader
 end
 
 function UI:Initialize(actions)
   if rowPool or not Adapter:IsReady() then return rowPool ~= nil end
-  uiActions = actions
-  rowPool = CreateFramePool("Button", Adapter:GetContents(), "QuestLogTitleTemplate", ResetRow)
-  CreateHeader()
+  local succeeded, newPool, newHeader = core:RunProtected(
+    "worldQuests.ui.initialize", "World Quest UI initialization", function()
+      local pool = CreateFramePool("Button", Adapter:GetContents(), "QuestLogTitleTemplate", ResetRow)
+      return pool, CreateHeader(pool)
+    end)
+  if not succeeded or not newPool or not newHeader then return false end
+  uiActions, rowPool, header = actions, newPool, newHeader
   return true
 end
 

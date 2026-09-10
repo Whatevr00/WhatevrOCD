@@ -25,7 +25,6 @@ local Controller = {
   initialized = false,
   started = false,
   enabled = false,
-  refreshScheduled = false,
   dirty = {},
   entries = {},
   byQuestID = {},
@@ -36,6 +35,8 @@ local eventFrame = CreateFrame("Frame")
 local loader = CreateFrame("Frame")
 local ticker
 local adapterCallbacks
+local pendingTrackingActions = {}
+local nextTrackingActionSequence = 0
 
 local DATA_EVENTS = {
   "PLAYER_ENTERING_WORLD",
@@ -71,6 +72,44 @@ local function PlayToggleSound(enabled)
   PlaySound(enabled and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_OFF)
 end
 
+local function IsInCombat()
+  return InCombatLockdown and InCombatLockdown()
+end
+
+function Controller:RunTrackingAction(key, callback)
+  core:Defer(key, 0, function()
+    if IsInCombat() then
+      nextTrackingActionSequence = nextTrackingActionSequence + 1
+      pendingTrackingActions[key] = {
+        callback = callback,
+        key = key,
+        sequence = nextTrackingActionSequence,
+      }
+      return
+    end
+    pendingTrackingActions[key] = nil
+    core:RunProtected("worldQuests.action." .. key, "World Quest tracking action '" .. key .. "'", callback)
+  end, "worldQuests")
+end
+
+function Controller:FlushPendingTrackingActions()
+  if IsInCombat() or not next(pendingTrackingActions) then return end
+  local actions = {}
+  for key, action in pairs(pendingTrackingActions) do
+    pendingTrackingActions[key] = nil
+    actions[#actions + 1] = action
+  end
+  table.sort(actions, function(left, right) return left.sequence < right.sequence end)
+  for _, action in ipairs(actions) do
+    core:RunProtected("worldQuests.action." .. action.key,
+      "World Quest tracking action '" .. action.key .. "'", action.callback)
+  end
+end
+
+function Controller:ClearPendingTrackingActions()
+  wipe(pendingTrackingActions)
+end
+
 function Controller:StopTicker()
   if ticker then ticker:Cancel() end
   ticker = nil
@@ -97,12 +136,7 @@ end
 function Controller:MarkDirty(reason)
   if not self.enabled then return end
   self.dirty[reason] = true
-  if self.refreshScheduled then return end
-  self.refreshScheduled = true
-  C_Timer.After(0, function()
-    self.refreshScheduled = false
-    self:Flush()
-  end)
+  core:Defer("worldQuests.refresh", 0, function() self:Flush() end, "worldQuests")
 end
 
 function Controller:Rebuild()
@@ -150,27 +184,31 @@ function Controller:ToggleTracking(questID)
   local superTracked = C_SuperTrack.GetSuperTrackedQuestID() == questID
   local tracked = watchType == Enum.QuestWatchType.Manual
     or (watchType == Enum.QuestWatchType.Automatic and superTracked)
-  if tracked then
-    QuestUtil.UntrackWorldQuest(questID)
-  else
-    QuestUtil.TrackWorldQuest(questID, Enum.QuestWatchType.Manual)
-  end
   PlayToggleSound(not tracked)
-  self:MarkDirty("tracking")
+  self:RunTrackingAction("worldQuests.tracking." .. tostring(questID), function()
+    if tracked then
+      QuestUtil.UntrackWorldQuest(questID)
+    else
+      QuestUtil.TrackWorldQuest(questID, Enum.QuestWatchType.Manual)
+    end
+    self:MarkDirty("tracking")
+  end)
 end
 
 function Controller:ToggleSuperTracking(questID)
   local tracked = C_SuperTrack.GetSuperTrackedQuestID() == questID
-  if tracked then
-    C_SuperTrack.SetSuperTrackedQuestID(0)
-  else
-    if C_QuestLog.GetQuestWatchType(questID) ~= Enum.QuestWatchType.Manual then
-      QuestUtil.TrackWorldQuest(questID, Enum.QuestWatchType.Automatic)
-    end
-    C_SuperTrack.SetSuperTrackedQuestID(questID)
-  end
   PlayToggleSound(not tracked)
-  self:MarkDirty("tracking")
+  self:RunTrackingAction("worldQuests.superTracking." .. tostring(questID), function()
+    if tracked then
+      C_SuperTrack.SetSuperTrackedQuestID(0)
+    else
+      if C_QuestLog.GetQuestWatchType(questID) ~= Enum.QuestWatchType.Manual then
+        QuestUtil.TrackWorldQuest(questID, Enum.QuestWatchType.Automatic)
+      end
+      C_SuperTrack.SetSuperTrackedQuestID(questID)
+    end
+    self:MarkDirty("tracking")
+  end)
 end
 
 function Controller:ToggleCollapsed()
@@ -250,11 +288,13 @@ function Controller:SetEnabled(value)
     self:StartTicker()
     self:MarkDirty("structure")
   else
+    core:CancelDeferredOwner("worldQuests")
     Adapter:Detach()
     loader:UnregisterAllEvents()
     eventFrame:UnregisterAllEvents()
     self:StopTicker()
     self:ClearDirtyFlags()
+    self:ClearPendingTrackingActions()
     UI:Clear()
     wipe(self.entries)
     wipe(self.byQuestID)
@@ -279,11 +319,13 @@ end
 function Controller:Stop()
   self.started = false
   self.enabled = false
+  core:CancelDeferredOwner("worldQuests")
   Adapter:Detach()
   eventFrame:UnregisterAllEvents()
   loader:UnregisterAllEvents()
   self:StopTicker()
   self:ClearDirtyFlags()
+  self:ClearPendingTrackingActions()
   UI:Clear()
   wipe(self.entries)
   wipe(self.byQuestID)
@@ -291,6 +333,10 @@ function Controller:Stop()
 end
 
 eventFrame:SetScript("OnEvent", function(_, event, ...)
+  if event == "PLAYER_REGEN_ENABLED" then
+    Controller:FlushPendingTrackingActions()
+  end
+
   if event == "QUEST_WATCH_LIST_CHANGED" or event == "SUPER_TRACKING_CHANGED" then
     Controller:MarkDirty("tracking")
     return

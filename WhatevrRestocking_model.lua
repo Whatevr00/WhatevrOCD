@@ -25,6 +25,7 @@ local characterBankBags = createBankBags(
 local accountBankBags = createBankBags(
   "AccountBankTab_", tonumber(inventoryConstants.NumAccountBankSlots) or 5, 12
 )
+local IsSecretValue = issecretvalue or function() return false end
 
 local function safeBooleanCall(func, ...)
   if type(func) ~= "function" then return false end
@@ -50,18 +51,6 @@ function restocking:IsBankUsable(bank)
   return succeeded and reason == nil
 end
 
-local function countItemInBags(itemID, bags)
-  local total = 0
-  if not C_Container or not C_Container.GetContainerNumSlots or not C_Container.GetContainerItemInfo then return total end
-  for _, bag in ipairs(bags) do
-    for slot = 1, C_Container.GetContainerNumSlots(bag) do
-      local info = C_Container.GetContainerItemInfo(bag, slot)
-      if info and info.itemID == itemID then total = total + (info.stackCount or 0) end
-    end
-  end
-  return total
-end
-
 function restocking:BuildCounts(bags, itemSet)
   local counts = {}
   if not C_Container or not C_Container.GetContainerNumSlots or not C_Container.GetContainerItemInfo then return counts end
@@ -76,48 +65,69 @@ function restocking:BuildCounts(bags, itemSet)
   return counts
 end
 
-function restocking:GetCarriedCount(itemID)
-  return countItemInBags(itemID, carriedBags)
+function restocking:BuildInventorySnapshot(bags)
+  local snapshot = { bags=bags, slots={}, counts={}, sources={} }
+  if not C_Container or type(C_Container.GetContainerNumSlots) ~= "function"
+    or type(C_Container.GetContainerItemInfo) ~= "function" then return snapshot end
+  for _, bag in ipairs(bags) do
+    local bagSlots = {}
+    snapshot.slots[bag] = bagSlots
+    local gotCount, slotCount = pcall(C_Container.GetContainerNumSlots, bag)
+    slotCount = gotCount and not IsSecretValue(slotCount) and type(slotCount) == "number" and slotCount or 0
+    for slot = 1, slotCount do
+      local readable, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+      if not readable then
+        bagSlots[slot] = { unreadable=true }
+      elseif info then
+        local fieldsRead, itemID, count, locked = pcall(function()
+          return info.itemID, info.stackCount, info.isLocked
+        end)
+        if not fieldsRead or IsSecretValue(itemID) or IsSecretValue(count) or IsSecretValue(locked)
+          or type(itemID) ~= "number" then
+          bagSlots[slot] = { unreadable=true }
+        else
+          local source = { bag=bag, slot=slot, itemID=itemID, count=tonumber(count) or 0, locked=locked == true }
+          bagSlots[slot] = source
+          snapshot.counts[itemID] = (snapshot.counts[itemID] or 0) + source.count
+          snapshot.sources[itemID] = snapshot.sources[itemID] or {}
+          snapshot.sources[itemID][#snapshot.sources[itemID] + 1] = source
+        end
+      else
+        bagSlots[slot] = false
+      end
+    end
+  end
+  for _, sources in pairs(snapshot.sources) do
+    table.sort(sources, function(left, right)
+      if left.count ~= right.count then return left.count > right.count end
+      if left.bag ~= right.bag then return left.bag < right.bag end
+      return left.slot < right.slot
+    end)
+  end
+  return snapshot
+end
+
+function restocking:GetSnapshotCount(snapshot, itemID)
+  return snapshot and snapshot.counts[itemID] or 0
+end
+
+function restocking:GetSnapshotSources(snapshot, itemID)
+  return snapshot and snapshot.sources[itemID] or {}
+end
+
+function restocking:FindSnapshotSource(snapshot, itemID)
+  if not snapshot then return end
+  for _, bag in ipairs(snapshot.bags) do
+    for slot, source in ipairs(snapshot.slots[bag] or {}) do
+      if source and not source.unreadable and source.itemID == itemID and source.count > 0 then
+        return bag, slot, source
+      end
+    end
+  end
 end
 
 function restocking:GetCarriedBags()
   return carriedBags
-end
-
-function restocking:FindSource(itemID, bags)
-  for _, bag in ipairs(bags) do
-    for slot = 1, C_Container.GetContainerNumSlots(bag) do
-      local info = C_Container.GetContainerItemInfo(bag, slot)
-      -- The coordinator waits for locked source items to unlock before moving
-      -- them. Returning the stack here prevents a multi-stack restock from
-      -- being mistaken for insufficient stock between consecutive transfers.
-      if info and info.itemID == itemID and (info.stackCount or 0) > 0 then
-        return bag, slot, info
-      end
-    end
-  end
-end
-
-function restocking:GetSources(itemID, bags)
-  local sources = {}
-  for _, bag in ipairs(bags) do
-    for slot = 1, C_Container.GetContainerNumSlots(bag) do
-      local info = C_Container.GetContainerItemInfo(bag, slot)
-      if info and info.itemID == itemID and (info.stackCount or 0) > 0 then
-        sources[#sources + 1] = {
-          bag = bag,
-          slot = slot,
-          count = info.stackCount,
-        }
-      end
-    end
-  end
-  table.sort(sources, function(left, right)
-    if left.count ~= right.count then return left.count > right.count end
-    if left.bag ~= right.bag then return left.bag < right.bag end
-    return left.slot < right.slot
-  end)
-  return sources
 end
 
 local function maxStackSize(itemID)
@@ -154,34 +164,21 @@ local function bagAcceptsItem(bag, itemID)
   return family ~= 0 and bit and bit.band(family, bagFamily) ~= 0
 end
 
-local function firstFreeSlot(bag)
-  if C_Container.GetContainerFreeSlots then
-    local freeSlots = C_Container.GetContainerFreeSlots(bag)
-    if type(freeSlots) == "table" then return freeSlots[1] end
-  end
-  for slot = 1, C_Container.GetContainerNumSlots(bag) do
-    if not C_Container.GetContainerItemInfo(bag, slot) then return slot end
-  end
-end
-
 local function slotKey(bag, slot)
   return bag .. ":" .. slot
 end
 
-function restocking:FindEmptyDestination(itemID, bags, reserved)
+function restocking:FindSnapshotEmptyDestination(itemID, snapshot, reserved)
   local ordered = {}
-  if bagAcceptsItem(reagentBagIndex, itemID) then
-    ordered[#ordered + 1] = reagentBagIndex
-  end
-  for _, bag in ipairs(bags) do
+  if bagAcceptsItem(reagentBagIndex, itemID) then ordered[#ordered + 1] = reagentBagIndex end
+  for _, bag in ipairs(snapshot.bags) do
     if bag ~= reagentBagIndex then ordered[#ordered + 1] = bag end
   end
-
   for _, bag in ipairs(ordered) do
     if bagAcceptsItem(bag, itemID) then
-      for slot = 1, C_Container.GetContainerNumSlots(bag) do
+      for slot, info in ipairs(snapshot.slots[bag] or {}) do
         local key = slotKey(bag, slot)
-        if not reserved[key] and not C_Container.GetContainerItemInfo(bag, slot) then
+        if info == false and not reserved[key] then
           reserved[key] = true
           return bag, slot
         end
@@ -190,33 +187,21 @@ function restocking:FindEmptyDestination(itemID, bags, reserved)
   end
 end
 
-function restocking:FindDestination(itemID, bags)
+function restocking:FindSnapshotDestination(itemID, snapshot)
   local maximum = maxStackSize(itemID)
   local ordered = {}
-  local reagentBag = reagentBagIndex
-  for _, bag in ipairs(bags) do
-    if bag ~= reagentBag then ordered[#ordered + 1] = bag end
-  end
-  for _, bag in ipairs(bags) do
-    if bag == reagentBag then ordered[#ordered + 1] = bag end
-  end
-
+  for _, bag in ipairs(snapshot.bags) do if bag ~= reagentBagIndex then ordered[#ordered + 1] = bag end end
+  for _, bag in ipairs(snapshot.bags) do if bag == reagentBagIndex then ordered[#ordered + 1] = bag end end
   for _, bag in ipairs(ordered) do
     if bagAcceptsItem(bag, itemID) then
-      local slot = firstFreeSlot(bag)
-      if slot then return bag, slot, maximum end
+      for slot, info in ipairs(snapshot.slots[bag] or {}) do
+        if info == false then return bag, slot, maximum end
+      end
     end
   end
-
-  -- Partial transfers do not need to seek out a matching stack. Prefer an
-  -- empty slot and let normal bag/bank cleanup consolidate afterward. A
-  -- matching stack remains a fallback when no compatible empty slot exists.
-  for _, bag in ipairs(bags) do
-    for slot = 1, C_Container.GetContainerNumSlots(bag) do
-      local info = C_Container.GetContainerItemInfo(bag, slot)
-      if info and info.itemID == itemID and not info.isLocked and (info.stackCount or 0) < maximum then
-        return bag, slot, maximum - info.stackCount
-      end
+  for _, source in ipairs(self:GetSnapshotSources(snapshot, itemID)) do
+    if not source.locked and source.count < maximum then
+      return source.bag, source.slot, maximum - source.count
     end
   end
 end

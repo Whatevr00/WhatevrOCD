@@ -22,11 +22,14 @@ end
 
 function Options:Register()
     if self.registered then
-        return
+        return true
     end
     local root = core:GetRootCategory()
-    if not root or not Settings or not Settings.RegisterVerticalLayoutSubcategory then
-        return
+    if not root or not SettingsHelpers:CanRegister(
+        "RegisterVerticalLayoutSubcategory", "RegisterAddOnSetting", "SetOnValueChangedCallback",
+        "CreateDropdown", "CreateControlTextContainer", "RegisterAddOnCategory"
+    ) then
+        return false
     end
 
     local category = Settings.RegisterVerticalLayoutSubcategory(root, "Character Sheet")
@@ -67,4 +70,5 @@ function Options:Register()
     )
     Settings.RegisterAddOnCategory(category)
     self.registered = true
+    return true
 end

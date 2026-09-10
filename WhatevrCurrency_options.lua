@@ -86,22 +86,20 @@ local function AddEntryControls(category, entry)
 end
 
 function shared.InitializeSettings()
-  if settingsCategory then return end
-  if not Settings
-    or not Settings.RegisterVerticalLayoutSubcategory
-    or not Settings.RegisterProxySetting
-    or not Settings.CreateCheckbox
+  if settingsCategory then return true end
+  if not SettingsHelpers:CanRegister(
+      "RegisterVerticalLayoutSubcategory", "RegisterProxySetting", "CreateCheckbox",
+      "CreateSlider", "CreateSliderOptions", "RegisterAddOnCategory"
+    )
     or not SettingsPanel
     or not SettingsPanel.GetLayout then
-    return
+    return false
   end
 
   local rootCategory = core.GetRootCategory and core:GetRootCategory()
-  if not rootCategory then return end
+  if not rootCategory then return false end
 
   local category = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "Currency")
-  settingsCategory = category
-  shared.settingsCategoryID = category:GetID()
 
   SettingsHelpers:AddHeader(category, "General")
   AddBooleanSetting(
@@ -143,4 +141,7 @@ function shared.InitializeSettings()
   end
 
   Settings.RegisterAddOnCategory(category)
+  settingsCategory = category
+  shared.settingsCategoryID = category:GetID()
+  return true
 end

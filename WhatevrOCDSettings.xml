@@ -16,9 +16,7 @@
     </Layers>
   </Frame>
   <Frame name="WhatevrOCD_AutoPotionStatusRowTemplate" inherits="SettingsListElementTemplate" virtual="true"/>
-  <Frame name="WhatevrOCD_AutoJunkButtonRowTemplate" inherits="SettingsListElementTemplate" virtual="true"/>
+  <Frame name="WhatevrOCD_SettingsButtonRowTemplate" inherits="SettingsListElementTemplate" virtual="true"/>
   <Frame name="WhatevrOCD_AutoJunkNumberRowTemplate" inherits="SettingsListElementTemplate" virtual="true"/>
-  <Frame name="WhatevrOCD_AutoBankButtonRowTemplate" inherits="SettingsListElementTemplate" virtual="true"/>
   <Frame name="WhatevrOCD_StackTrackerItemRowTemplate" inherits="SettingsListElementTemplate" virtual="true"/>
-  <Frame name="WhatevrOCD_FavoriteContactsManagerRowTemplate" inherits="SettingsListElementTemplate" virtual="true"/>
 </Ui>

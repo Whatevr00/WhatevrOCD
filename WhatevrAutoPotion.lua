@@ -66,7 +66,7 @@ local module = {
 
 function module:OnEnable()
   potion:InitializeStore()
-  potion:RegisterSettings()
+  core:TryOptionalRegistration("settings.autoPotion", function() return potion:RegisterSettings() end, 20)
   if not inventoryListenerRegistered then
     inventoryListenerRegistered = core:RegisterInventoryBatchListener("autoPotion", HandleInventoryBatch) == true
   end

@@ -15,7 +15,6 @@ domains:RegisterDomain("automation", "automation", DEFAULTS)
 
 local eventFrame = CreateFrame("Frame")
 local processedRolls = {}
-local combatLogStopTimer
 local hooksInstalled = false
 local gossipSerial = 0
 
@@ -71,9 +70,9 @@ end
 local function QueueGossip()
   gossipSerial = gossipSerial + 1
   local serial = gossipSerial
-  C_Timer.After(0, function()
+  core:Defer("automation.gossip", 0, function()
     if domains.active and serial == gossipSerial then HandleGossip() end
-  end)
+  end, "automation")
 end
 
 local function AcceptInvite()
@@ -131,30 +130,40 @@ local function ScanLootRolls(primaryRollID)
 end
 
 local function ExtractPopupItemLink(popup)
-  local itemFrame = popup and popup.ItemFrame
-  local link = itemFrame and itemFrame.link
+  if not core.IsUsableObject(popup) then return nil end
+  local succeeded, itemFrame = pcall(function() return popup.ItemFrame end)
+  if not succeeded then return nil end
+  local gotLink, link = pcall(function() return itemFrame and itemFrame.link end)
+  if not gotLink then return nil end
   if link then return link end
-  local text = popup and popup.Text and popup.Text.GetText and popup.Text:GetText()
+  local gotTextObject, textObject = pcall(function() return popup.Text end)
+  if not gotTextObject then return nil end
+  local gotText, text = core.SafeMethod(textObject, "GetText")
+  text = gotText and text or nil
   return type(text) == "string" and text:match("(|c%x+|Hitem:.-|h.-|h|r)") or nil
 end
 
 local function HandleDecorPopup(which)
   if not Enabled("autoConfirmDecorPurchases") or not C_Item or not C_Item.IsDecorItem then return end
   if which ~= "CONFIRM_PURCHASE_TOKEN_ITEM" and which ~= "CONFIRM_HIGH_COST_ITEM" and which ~= "CONFIRM_PURCHASE_NONREFUNDABLE_ITEM" then return end
-  C_Timer.After(0, function()
+  core:Defer("automation.decor." .. which, 0, function()
     if not domains.active or not Enabled("autoConfirmDecorPurchases") then return end
     local popup = StaticPopup_FindVisible and StaticPopup_FindVisible(which)
     local link = ExtractPopupItemLink(popup)
-    if not popup or not link or not C_Item.IsDecorItem(link) then return end
-    local button = popup.GetButton1 and popup:GetButton1()
-    if button and button:IsEnabled() then button:Click() end
-  end)
+    local checked, isDecor = link and pcall(C_Item.IsDecorItem, link)
+    if not popup or not link or not checked or isDecor ~= true then return end
+    local gotButton, button = core.SafeMethod(popup, "GetButton1")
+    if not gotButton then return end
+    local gotEnabled, buttonEnabled = core.SafeMethod(button, "IsEnabled")
+    if gotEnabled and buttonEnabled then core.SafeMethod(button, "Click") end
+  end, "automation")
 end
 
 local function InstallHooks()
-  if hooksInstalled then return end
-  hooksInstalled = true
-  hooksecurefunc("StaticPopup_Show", HandleDecorPopup)
+  if hooksInstalled then return true end
+  if type(StaticPopup_Show) ~= "function" then return false end
+  hooksInstalled = pcall(hooksecurefunc, "StaticPopup_Show", HandleDecorPopup)
+  return hooksInstalled
 end
 
 local function UpdateCombatLogging()
@@ -162,30 +171,29 @@ local function UpdateCombatLogging()
   local _, instanceType = GetInstanceInfo()
   local shouldLog = Enabled("autoCombatLog") and (instanceType == "party" or instanceType == "raid" or instanceType == "arena" or instanceType == "pvp")
   if shouldLog then
-    if combatLogStopTimer then combatLogStopTimer:Cancel(); combatLogStopTimer = nil end
+    core:CancelDeferred("automation.combatLogStop")
     if not LoggingCombat() then LoggingCombat(true) end
-  elseif LoggingCombat() and not combatLogStopTimer then
-    combatLogStopTimer = C_Timer.NewTimer(30, function()
-      combatLogStopTimer = nil
+  elseif LoggingCombat() then
+    core:Defer("automation.combatLogStop", 30, function()
       local _, currentType = GetInstanceInfo()
       local stillInside = currentType == "party" or currentType == "raid" or currentType == "arena" or currentType == "pvp"
       if domains.active and not stillInside and LoggingCombat and LoggingCombat() then LoggingCombat(false) end
-    end)
+    end, "automation")
   end
 end
 
 eventFrame:SetScript("OnEvent", function(_, event, ...)
   if not domains.active then return end
   if event == "PARTY_INVITE_REQUEST" or event == "GROUP_INVITE_CONFIRMATION" then AcceptInvite()
-  elseif event == "LFG_ROLE_CHECK_SHOW" then C_Timer.After(0, ConfirmRoleCheck)
+  elseif event == "LFG_ROLE_CHECK_SHOW" then core:Defer("automation.roleCheck", 0, ConfirmRoleCheck, "automation")
   elseif event == "GOSSIP_SHOW" then QueueGossip()
   elseif event == "CONFIRM_LOOT_ROLL" or event == "LOOT_BIND_CONFIRM" then ConfirmBind(event, ...)
   elseif event == "START_LOOT_ROLL" then
     local rollID = ...
-    C_Timer.After(0.05, function() if domains.active then ScanLootRolls(rollID) end end)
+    core:Defer("automation.lootRoll." .. tostring(rollID), 0.05, function() if domains.active then ScanLootRolls(rollID) end end, "automation")
   elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
     wipe(processedRolls)
-    C_Timer.After(0.25, function() if domains.active then UpdateCombatLogging() end end)
+    core:Defer("automation.combatLogging", 0.25, function() if domains.active then UpdateCombatLogging() end end, "automation")
   end
 end)
 
@@ -213,8 +221,8 @@ domains:RegisterController("automation", {
   Initialize = function() if Enabled("autoConfirmDecorPurchases") then InstallHooks() end; RefreshEvents(); UpdateCombatLogging() end,
   Apply = function() if Enabled("autoConfirmDecorPurchases") then InstallHooks() end; RefreshEvents(); UpdateCombatLogging() end,
   Disable = function()
+    core:CancelDeferredOwner("automation")
     eventFrame:UnregisterAllEvents()
     gossipSerial = gossipSerial + 1
-    if combatLogStopTimer then combatLogStopTimer:Cancel(); combatLogStopTimer = nil end
   end,
 })

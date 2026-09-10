@@ -48,12 +48,12 @@ function restocking:GetRules()
 end
 
 function restocking:HasRule(value)
-  local itemID = core.ItemOwnership:ParseItemID(value)
+  local itemID = core:ParseItemID(value)
   return itemID and self:GetRules()[itemID] ~= nil or false
 end
 
 function restocking:AddRule(value, target, bank)
-  local itemID = core.ItemOwnership:ParseItemID(value)
+  local itemID = core:ParseItemID(value)
   target = math.floor(tonumber(target) or 1)
   bank = bank == "personal" and "personal" or "warband"
   if not itemID or target < 1 then return nil end
@@ -69,7 +69,7 @@ function restocking:AddRule(value, target, bank)
 end
 
 function restocking:RemoveRule(value)
-  local itemID = core.ItemOwnership:ParseItemID(value)
+  local itemID = core:ParseItemID(value)
   if not itemID then return false end
   local rules = self:GetRules()
   local removed = rules[itemID] ~= nil
@@ -83,7 +83,7 @@ function restocking:RemoveRule(value)
 end
 
 function restocking:SetTarget(value, target)
-  local itemID = core.ItemOwnership:ParseItemID(value)
+  local itemID = core:ParseItemID(value)
   target = math.floor(tonumber(target) or 0)
   local rule = itemID and self:GetRules()[itemID]
   if not rule or target < 1 then return false end
@@ -92,7 +92,7 @@ function restocking:SetTarget(value, target)
 end
 
 function restocking:SetBank(value, bank)
-  local itemID = core.ItemOwnership:ParseItemID(value)
+  local itemID = core:ParseItemID(value)
   local rule = itemID and self:GetRules()[itemID]
   if not rule or (bank ~= "personal" and bank ~= "warband") then return false end
   rule.bank = bank
@@ -115,7 +115,7 @@ function restocking:ImportRules(text)
   local parsed, invalid = {}, 0
   for line in tostring(text or ""):gmatch("[^\r\n]+") do
     local itemText, targetText, bank = line:match("^%s*([^,]+)%s*,%s*(%d+)%s*,%s*(%a+)%s*$")
-    local itemID, target = core.ItemOwnership:ParseItemID(itemText), tonumber(targetText)
+    local itemID, target = core:ParseItemID(itemText), tonumber(targetText)
     bank = bank and bank:lower()
     if itemID and target and target >= 1 and (bank == "personal" or bank == "warband") then
       parsed[itemID] = { target = math.floor(target), bank = bank }

@@ -40,9 +40,7 @@ local function CopyContact(contact, kind)
   local contactKind = (kind or contact.kind) == "character" and "character" or "manual"
   return {
     recipient = Trim(contact.recipient), icon = contact.icon, note = Trim(contact.note),
-    kind = contactKind, classID = tonumber(contact.classID),
-    classFile = type(contact.classFile) == "string" and contact.classFile or nil,
-    specID = tonumber(contact.specID), lastSeen = tonumber(contact.lastSeen),
+    kind = contactKind,
   }
 end
 
@@ -183,11 +181,11 @@ function Store:RecordPlayer()
   if not recipient then return nil end
   local id, existing = "character:" .. recipient:lower()
   existing = accountStore.contacts[id]
-  local _, classFile, classID = UnitClass("player")
+  local _, _, classID = UnitClass("player")
   local specIndex = type(GetSpecialization) == "function" and GetSpecialization() or nil
-  local specID, specIcon
+  local specIcon
   if specIndex and type(GetSpecializationInfo) == "function" then
-    specID, _, _, specIcon = GetSpecializationInfo(specIndex)
+    _, _, _, specIcon = GetSpecializationInfo(specIndex)
   end
   local icon = specIcon
   if not icon and FavoriteContacts.Icons and type(FavoriteContacts.Icons.GetClassIcon) == "function" then
@@ -195,8 +193,7 @@ function Store:RecordPlayer()
   end
   accountStore.contacts[id] = {
     recipient = recipient, icon = icon or "INV_Misc_GroupLooking", note = existing and Trim(existing.note) or "",
-    kind = "character", classID = classID, classFile = classFile, specID = specID,
-    lastSeen = type(time) == "function" and time() or nil,
+    kind = "character",
   }
   local manualID = FindContactIDByRecipient(recipient, "manual")
   if not manualID then manualID = FindContactIDByRecipient(recipient:match("^([^-]+)") or recipient, "manual") end

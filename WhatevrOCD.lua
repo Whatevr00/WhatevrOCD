@@ -10,13 +10,217 @@ core.SettingsHelpers = core.SettingsHelpers or {}
 core.databaseRootKeys = core.databaseRootKeys or { account = {}, character = {} }
 
 local inventoryBatchOwners = {}
-local baganatorRefreshQueued = false
+local orderedInventoryBatchListeners
 local baganatorFullRefresh = false
 local baganatorRefreshReasons = {}
+local deferredCallbacks = {}
+local deferredOwners = {}
+local optionalRegistrations = {}
+local optionalRegistrationFrame
+local protectedErrors = {}
 
 local function reportError(message)
   local errorHandler = geterrorhandler and geterrorhandler()
   if type(errorHandler) == "function" then errorHandler(message) end
+end
+
+local IsSecretValue = issecretvalue or function() return false end
+
+function core.IsUsableObject(object)
+  if not object or IsSecretValue(object) then return false end
+  local succeeded, method = pcall(function() return object.IsForbidden end)
+  if not succeeded then return false end
+  if type(method) == "function" then
+    local checked, forbidden = pcall(method, object)
+    if not checked or IsSecretValue(forbidden) or forbidden == true then return false end
+  end
+  return true
+end
+
+function core.SafeMethod(object, methodName, ...)
+  if not core.IsUsableObject(object) then return false end
+  local succeeded, method = pcall(function() return object[methodName] end)
+  if not succeeded or type(method) ~= "function" then return false end
+  return pcall(method, object, ...)
+end
+
+function core:RunProtected(key, label, callback)
+  if type(key) ~= "string" or key == "" or type(label) ~= "string" or label == ""
+    or type(callback) ~= "function" then return false, "invalid protected callback" end
+  local succeeded, first, second, third, fourth, fifth, sixth, seventh, eighth = xpcall(callback, function(reason)
+    return tostring(reason) .. (debugstack and ("\n" .. debugstack(2, 20, 20)) or "")
+  end)
+  if succeeded then
+    protectedErrors[key] = nil
+    return true, first, second, third, fourth, fifth, sixth, seventh, eighth
+  end
+  if not protectedErrors[key] then
+    protectedErrors[key] = true
+    reportError(("WhatevrOCD %s failed: %s"):format(label, tostring(first)))
+  end
+  return false, first
+end
+
+function core:Print(message, context)
+  local label = context and ("WhatevrOCD " .. context) or "WhatevrOCD"
+  print(("|cff80c0ff%s|r: %s"):format(label, tostring(message)))
+end
+
+function core:PrintWarning(message, context)
+  local label = context and ("WhatevrOCD " .. context) or "WhatevrOCD"
+  print(("|cffffcc00%s|r: %s"):format(label, tostring(message)))
+end
+
+function core:PrintError(message, context)
+  local label = context and ("WhatevrOCD " .. context) or "WhatevrOCD"
+  print(("|cffff6060%s|r: %s"):format(label, tostring(message)))
+end
+
+local function RemoveDeferred(key)
+  local pending = deferredCallbacks[key]
+  if not pending then return end
+  deferredCallbacks[key] = nil
+  if pending.owner and deferredOwners[pending.owner] then
+    deferredOwners[pending.owner][key] = nil
+    if not next(deferredOwners[pending.owner]) then deferredOwners[pending.owner] = nil end
+  end
+end
+
+function core:Defer(key, delay, callback, owner)
+  if type(key) ~= "string" or key == "" or type(callback) ~= "function"
+    or (owner ~= nil and (type(owner) ~= "string" or owner == "")) then
+    reportError(("WhatevrOCD invalid deferred callback '%s'"):format(tostring(key)))
+    return false
+  end
+  delay = tonumber(delay) or 0
+  if delay ~= delay or delay == math.huge or delay == -math.huge then
+    reportError(("WhatevrOCD invalid delay for deferred callback '%s'"):format(key))
+    return false
+  end
+  delay = math.max(0, delay)
+  local pending = deferredCallbacks[key]
+  if pending then
+    if pending.owner ~= owner then
+      if pending.owner and deferredOwners[pending.owner] then
+        deferredOwners[pending.owner][key] = nil
+        if not next(deferredOwners[pending.owner]) then deferredOwners[pending.owner] = nil end
+      end
+      pending.owner = owner
+      if owner then deferredOwners[owner] = deferredOwners[owner] or {}; deferredOwners[owner][key] = true end
+    end
+    pending.callback = callback
+    return true
+  end
+  pending = { callback=callback, owner=owner }
+  deferredCallbacks[key] = pending
+  if owner then deferredOwners[owner] = deferredOwners[owner] or {}; deferredOwners[owner][key] = true end
+  C_Timer.After(delay, function()
+    if deferredCallbacks[key] ~= pending then return end
+    RemoveDeferred(key)
+    local succeeded, message = xpcall(pending.callback, function(reason)
+      return ("WhatevrOCD deferred callback '%s' failed: %s"):format(key, tostring(reason))
+    end)
+    if not succeeded then reportError(message) end
+  end)
+  return true
+end
+
+function core:CancelDeferred(key)
+  if type(key) ~= "string" or deferredCallbacks[key] == nil then return false end
+  RemoveDeferred(key)
+  return true
+end
+
+
+function core:CancelDeferredOwner(owner)
+  local keys = deferredOwners[owner]
+  if not keys then return 0 end
+  local snapshot = {}
+  for key in pairs(keys) do snapshot[#snapshot + 1] = key end
+  for _, key in ipairs(snapshot) do RemoveDeferred(key) end
+  return #snapshot
+end
+
+local function AttemptOptionalRegistration(id, entry)
+  local succeeded, completeOrMessage = xpcall(entry.callback, function(reason)
+    return ("WhatevrOCD optional registration '%s' failed: %s"):format(id, tostring(reason))
+  end)
+  if succeeded and completeOrMessage == true then
+    optionalRegistrations[id] = nil
+    return true
+  end
+  if not succeeded then
+    entry.blocked = true
+    if not entry.errorReported then
+      entry.errorReported = true
+      reportError(completeOrMessage)
+    end
+  else
+    entry.blocked = false
+    entry.errorReported = false
+  end
+  return false
+end
+
+local function HasRetryableOptionalRegistrations()
+  for _, entry in pairs(optionalRegistrations) do
+    if not entry.blocked then return true end
+  end
+  return false
+end
+
+local function RefreshOptionalRegistrationEvents()
+  if not optionalRegistrationFrame then return end
+  optionalRegistrationFrame:UnregisterAllEvents()
+  if HasRetryableOptionalRegistrations() then
+    optionalRegistrationFrame:RegisterEvent("ADDON_LOADED")
+    optionalRegistrationFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+  end
+end
+
+function core:RetryOptionalRegistrations(includeBlocked)
+  local pending = {}
+  for id, entry in pairs(optionalRegistrations) do pending[#pending + 1] = { id=id, entry=entry } end
+  table.sort(pending, function(left, right)
+    if left.entry.priority ~= right.entry.priority then return left.entry.priority < right.entry.priority end
+    return left.id < right.id
+  end)
+  for _, registration in ipairs(pending) do
+    if optionalRegistrations[registration.id] == registration.entry then
+      if includeBlocked then registration.entry.blocked = false end
+      if not registration.entry.blocked then
+        AttemptOptionalRegistration(registration.id, registration.entry)
+      end
+    end
+  end
+  RefreshOptionalRegistrationEvents()
+  return not next(optionalRegistrations)
+end
+
+function core:TryOptionalRegistration(id, callback, priority)
+  if type(id) ~= "string" or id == "" or type(callback) ~= "function" then return false end
+  local entry = optionalRegistrations[id]
+  if not entry then
+    entry = { callback=callback, priority=tonumber(priority) or 100 }
+    optionalRegistrations[id] = entry
+  else
+    entry.callback = callback
+    entry.priority = tonumber(priority) or entry.priority
+  end
+  local complete = not entry.blocked and AttemptOptionalRegistration(id, entry) or false
+  if complete then
+    RefreshOptionalRegistrationEvents()
+  else
+    if not optionalRegistrationFrame then
+      optionalRegistrationFrame = CreateFrame("Frame")
+      optionalRegistrationFrame:SetScript("OnEvent", function(_, event, loadedAddon)
+        if event == "ADDON_LOADED" and loadedAddon ~= "Blizzard_Settings" then return end
+        core:Defer("core.optionalRegistrations", 0, function() core:RetryOptionalRegistrations() end, "core")
+      end)
+    end
+    RefreshOptionalRegistrationEvents()
+  end
+  return complete
 end
 
 local function registerUnique(registry, kind, id, value)
@@ -28,15 +232,28 @@ local function registerUnique(registry, kind, id, value)
   return true
 end
 
+function core:ParseItemID(value)
+  if type(value) == "number" then
+    value = math.floor(value)
+    return value > 0 and value or nil
+  end
+  if type(value) ~= "string" then return nil end
+  local itemID = tonumber(value:match("|Hitem:(%d+):") or value:match("item:(%d+)") or value:match("^%s*(%d+)%s*$"))
+  return itemID and itemID > 0 and math.floor(itemID) or nil
+end
+
 function core:RegisterInventoryBatchListener(id, handler)
   if type(id) ~= "string" or id == "" or type(handler) ~= "function" then return end
-  return registerUnique(self.inventoryBatchListeners, "inventory batch listener", id, handler)
+  local registered = registerUnique(self.inventoryBatchListeners, "inventory batch listener", id, handler)
+  if registered then orderedInventoryBatchListeners = nil end
+  return registered
 end
 
 function core:UnregisterInventoryBatchListener(id, handler)
   if type(id) ~= "string" or (handler ~= nil and self.inventoryBatchListeners[id] ~= handler) then return false end
   if self.inventoryBatchListeners[id] == nil then return false end
   self.inventoryBatchListeners[id] = nil
+  orderedInventoryBatchListeners = nil
   return true
 end
 
@@ -45,12 +262,14 @@ function core:IsInventoryBatchActive()
 end
 
 local function notifyInventoryBatchListeners(active)
-  local listeners = {}
-  for id, handler in pairs(core.inventoryBatchListeners) do
-    listeners[#listeners + 1] = { id=id, handler=handler }
+  if not orderedInventoryBatchListeners then
+    orderedInventoryBatchListeners = {}
+    for id, handler in pairs(core.inventoryBatchListeners) do
+      orderedInventoryBatchListeners[#orderedInventoryBatchListeners + 1] = { id=id, handler=handler }
+    end
+    table.sort(orderedInventoryBatchListeners, function(left, right) return left.id < right.id end)
   end
-  table.sort(listeners, function(left, right) return left.id < right.id end)
-  for _, listener in ipairs(listeners) do
+  for _, listener in ipairs(orderedInventoryBatchListeners) do
     local id, handler = listener.id, listener.handler
     local succeeded, message = xpcall(function()
       handler(active)
@@ -80,10 +299,7 @@ function core:RequestBaganatorRefresh(reason)
   else
     baganatorRefreshReasons[reason] = true
   end
-  if baganatorRefreshQueued then return end
-  baganatorRefreshQueued = true
-  C_Timer.After(0.05, function()
-    baganatorRefreshQueued = false
+  self:Defer("core.baganatorRefresh", 0.05, function()
     local fullRefresh = baganatorFullRefresh
     baganatorFullRefresh = false
     local reasons = {}
@@ -116,8 +332,18 @@ function core:UnregisterSlashSubcommand(command, handler)
 end
 
 function core:RegisterGeneralSetting(definition)
-  if type(definition) ~= "table" or type(definition.id) ~= "string" or definition.id == "" then
-    return
+  if type(definition) ~= "table"
+    or type(definition.id) ~= "string" or definition.id == ""
+    or type(definition.label) ~= "string" or definition.label == ""
+    or type(definition.default) ~= "boolean"
+    or type(definition.get) ~= "function"
+    or type(definition.set) ~= "function"
+    or (definition.order ~= nil and type(definition.order) ~= "number")
+    or (definition.settingsSection ~= nil and definition.settingsCategory == nil)
+    or (definition.settingsCategory ~= nil and (type(definition.settingsCategory) ~= "string" or definition.settingsCategory == ""))
+    or (definition.settingsSection ~= nil and (type(definition.settingsSection) ~= "string" or definition.settingsSection == "")) then
+    reportError("WhatevrOCD invalid general setting registration '" .. tostring(type(definition) == "table" and definition.id or nil) .. "'")
+    return false
   end
   return registerUnique(self.generalSettings, "general setting", definition.id, definition)
 end
@@ -125,8 +351,7 @@ end
 function core:RegisterDatabaseRootKey(scope, key)
   local registry = self.databaseRootKeys[scope]
   if not registry or type(key) ~= "string" or key == "" then return false end
-  registry[key] = true
-  return true
+  return registerUnique(registry, scope .. " database root", key, true)
 end
 
 core:RegisterDatabaseRootKey("account", "core")
@@ -152,7 +377,7 @@ local function dispatchWhatCommand(message)
     commands[#commands + 1] = "/what " .. registeredCommand
   end
   table.sort(commands)
-  print("|cff80c0ffWhatevrOCD|r: Available commands: " .. table.concat(commands, ", "))
+  core:Print("Available commands: " .. table.concat(commands, ", "))
 end
 
 SlashCmdList.WHATEVROCD = dispatchWhatCommand
@@ -175,7 +400,6 @@ end
 local function pruneDatabases()
   core:PruneDatabaseTable(WhatevrOCDDB, core.databaseRootKeys.account)
   core:PruneDatabaseTable(WhatevrOCDCharDB, core.databaseRootKeys.character)
-  core:PruneDatabaseTable(WhatevrOCDDB.favoriteContacts, { version=true, store=true, realms=true })
   core:PruneDatabaseTable(WhatevrOCDDB.core, { modulesEnabled = true })
 end
 
@@ -208,8 +432,15 @@ local function runDatabaseMigrations()
 end
 
 function core:RegisterModule(moduleID, moduleDef)
-  if type(moduleID) ~= "string" or moduleID == "" or type(moduleDef) ~= "table" then
-    return
+  if type(moduleID) ~= "string" or moduleID == "" or type(moduleDef) ~= "table"
+    or type(moduleDef.name) ~= "string" or moduleDef.name == ""
+    or (moduleDef.defaultEnabled ~= nil and type(moduleDef.defaultEnabled) ~= "boolean")
+    or (moduleDef.showInModules ~= nil and type(moduleDef.showInModules) ~= "boolean")
+    or (moduleDef.lifecyclePriority ~= nil and type(moduleDef.lifecyclePriority) ~= "number")
+    or (moduleDef.OnEnable ~= nil and type(moduleDef.OnEnable) ~= "function")
+    or (moduleDef.OnDisable ~= nil and type(moduleDef.OnDisable) ~= "function") then
+    reportError(("WhatevrOCD invalid module registration '%s'"):format(tostring(moduleID)))
+    return false
   end
 
   if self.modules[moduleID] then
@@ -249,7 +480,11 @@ function core:IsModuleEnabled(moduleID)
 end
 
 local function storeModuleEnabled(moduleID, moduleDef, enabled)
-  WhatevrOCDDB.core.modulesEnabled[moduleID] = enabled ~= (moduleDef.defaultEnabled == true) and enabled or nil
+  if enabled == (moduleDef.defaultEnabled == true) then
+    WhatevrOCDDB.core.modulesEnabled[moduleID] = nil
+  else
+    WhatevrOCDDB.core.modulesEnabled[moduleID] = enabled
+  end
 end
 
 function core:SetModuleEnabled(moduleID, enabled)
@@ -260,7 +495,8 @@ function core:SetModuleEnabled(moduleID, enabled)
   local settings = WhatevrOCDDB.core.modulesEnabled
   local previousStored = rawget(settings, moduleID)
   local previousEnabled = self:IsModuleEnabled(moduleID)
-  if previousEnabled == enabled then return true end
+  local previousRuntimeEnabled = moduleDef.runtimeEnabled == true
+  if previousEnabled == enabled and previousRuntimeEnabled == enabled then return true end
 
   storeModuleEnabled(moduleID, moduleDef, enabled)
   local lifecycleMethod = enabled and moduleDef.OnEnable or moduleDef.OnDisable
@@ -283,12 +519,13 @@ function core:SetModuleEnabled(moduleID, enabled)
         end)
         if not rollbackSucceeded then reportError(rollbackError) end
       end
-      moduleDef.runtimeEnabled = previousEnabled
+      moduleDef.runtimeEnabled = previousRuntimeEnabled
       reportError(errorMessage)
       return false
     end
   end
   moduleDef.runtimeEnabled = enabled
+  moduleDef.startupFailed = nil
   return true
 end
 
@@ -344,6 +581,50 @@ function core.SettingsHelpers:AddSlider(category, id, label, default, getter, se
   return Settings.CreateSlider(category, setting, options, tooltip), setting
 end
 
+local function LayoutButtonRow(frame)
+  local controls = frame.whatevrButtonRow
+  if not controls then return end
+  local width = frame:GetWidth()
+  if not width or width <= 0 then return end
+  controls.left:ClearAllPoints(); controls.right:ClearAllPoints(); controls.hint:ClearAllPoints()
+  if controls.right:IsShown() then
+    local buttonWidth = math.max(120, (width - 48) / 2)
+    controls.left:SetPoint("LEFT", 16, 0); controls.left:SetSize(buttonWidth, 30)
+    controls.right:SetPoint("RIGHT", -16, 0); controls.right:SetSize(buttonWidth, 30)
+  else
+    controls.left:SetPoint("LEFT", 16, 0); controls.left:SetSize(math.min(230, width - 32), 30)
+    controls.hint:SetPoint("LEFT", controls.left, "RIGHT", 16, 0); controls.hint:SetPoint("RIGHT", -16, 0)
+  end
+end
+
+local function InitializeButtonRow(frame, data)
+  if not frame.cbrHandles then frame.cbrHandles = Settings.CreateCallbackHandleContainer() end
+  local controls = frame.whatevrButtonRow
+  if not controls then
+    controls = {}
+    frame.whatevrButtonRow = controls
+    controls.left = CreateFrame("Button", nil, frame, "SharedButtonTemplate")
+    controls.right = CreateFrame("Button", nil, frame, "SharedButtonTemplate")
+    controls.hint = frame:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    controls.hint:SetJustifyH("LEFT")
+    frame:HookScript("OnSizeChanged", LayoutButtonRow)
+  end
+  controls.left:SetText(data.leftText or ""); controls.left:SetScript("OnClick", data.leftCallback); controls.left:SetShown(data.leftText ~= nil)
+  controls.right:SetText(data.rightText or ""); controls.right:SetScript("OnClick", data.rightCallback); controls.right:SetShown(data.rightText ~= nil)
+  controls.hint:SetText(data.hint or ""); controls.hint:SetShown(data.hint ~= nil)
+  LayoutButtonRow(frame)
+end
+
+function core.SettingsHelpers:AddButtonRow(category, data, extent)
+  if not category or type(data) ~= "table" or not self:CanRegister("CreateElementInitializer")
+    or not SettingsPanel or not SettingsPanel.GetLayout then return end
+  local initializer = Settings.CreateElementInitializer("WhatevrOCD_SettingsButtonRowTemplate", data)
+  function initializer:GetExtent() return extent or 38 end
+  function initializer:InitFrame(frame) InitializeButtonRow(frame, self:GetData()) end
+  SettingsPanel:GetLayout(category):AddInitializer(initializer)
+  return initializer
+end
+
 function core:AddSettingsSummary(category, text)
   if not category
     or type(text) ~= "string"
@@ -387,16 +668,25 @@ function core:AddSettingsSummary(category, text)
   SettingsPanel:GetLayout(category):AddInitializer(initializer)
 end
 
+local coreSettingsCategory
+local settingsSlashRegistered = false
+local function OpenCoreSettings()
+  local category = coreSettingsCategory
+  if category and Settings and Settings.OpenToCategory then Settings.OpenToCategory(category:GetID()) end
+end
+
 local function createCoreSettingsPage()
-  if not Settings
-    or not Settings.RegisterVerticalLayoutCategory
-    or not Settings.RegisterProxySetting
-    or not Settings.CreateCheckbox then
+  if coreSettingsCategory then
+    if not settingsSlashRegistered then settingsSlashRegistered = core:RegisterSlashSubcommand("settings", OpenCoreSettings) == true end
+    return coreSettingsCategory
+  end
+  if not core.SettingsHelpers:CanRegister(
+    "RegisterVerticalLayoutCategory", "RegisterProxySetting", "CreateCheckbox", "RegisterAddOnCategory"
+  ) then
     return
   end
 
   local category = Settings.RegisterVerticalLayoutCategory("WhatevrOCD")
-  core.rootCategory = category
 
   core.SettingsHelpers:AddHeader(category, "Modules")
 
@@ -432,15 +722,16 @@ local function createCoreSettingsPage()
         core:SetModuleEnabled(settingModuleID, value)
       end
     )
-    Settings.CreateCheckbox(category, setting, "Applies immediately.")
+    local description = settingModuleDef.description or "Controls this module."
+    Settings.CreateCheckbox(category, setting,
+      description .. " Changes apply immediately; disable temporarily if a game update breaks compatibility.")
   end
 
   Settings.RegisterAddOnCategory(category)
-  core:RegisterSlashSubcommand("settings", function()
-    if Settings and Settings.OpenToCategory then
-      Settings.OpenToCategory(category:GetID())
-    end
-  end)
+  coreSettingsCategory = category
+  core.rootCategory = category
+  settingsSlashRegistered = core:RegisterSlashSubcommand("settings", OpenCoreSettings) == true
+  return category
 end
 
 local function enableModules()
@@ -472,7 +763,6 @@ local function enableModules()
         return ("WhatevrOCD module '%s' failed to enable: %s"):format(moduleID, tostring(message))
       end)
       if not succeeded then
-        storeModuleEnabled(moduleID, moduleDef, false)
         if type(moduleDef.OnDisable) == "function" then
           local cleanupSucceeded, cleanupError = xpcall(function()
             moduleDef:OnDisable()
@@ -482,7 +772,10 @@ local function enableModules()
           if not cleanupSucceeded then reportError(cleanupError) end
         end
         reportError(errorMessage)
+        moduleDef.startupFailed = errorMessage
         enabled = false
+      else
+        moduleDef.startupFailed = nil
       end
     end
     moduleDef.runtimeEnabled = enabled
@@ -501,6 +794,6 @@ startup:SetScript("OnEvent", function(self, _, loadedAddon)
   if not runDatabaseMigrations() then return end
   pruneDatabases()
   normalizeModuleSettings()
-  createCoreSettingsPage()
+  core:TryOptionalRegistration("core.settings", function() return createCoreSettingsPage() ~= nil end, 0)
   enableModules()
 end)

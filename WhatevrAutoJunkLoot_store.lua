@@ -104,7 +104,7 @@ function junk:IsManualJunk(itemID)
 end
 
 function junk:AddItem(value, scope)
-  local itemID = core.ItemOwnership:ParseItemID(value)
+  local itemID = core:ParseItemID(value)
   if not itemID or not VALID_LIST_SCOPES[scope] then return nil, false, {}, "invalid" end
 
   local destination = self:GetList(scope)
@@ -123,7 +123,7 @@ function junk:AddItem(value, scope)
 end
 
 function junk:RemoveItemFromAllLists(value)
-  local itemID = core.ItemOwnership:ParseItemID(value)
+  local itemID = core:ParseItemID(value)
   if not itemID then return nil end
   self:InitializeStore()
 
@@ -137,7 +137,7 @@ function junk:RemoveItemFromAllLists(value)
 end
 
 function junk:RemoveItem(value, scope)
-  local itemID = core.ItemOwnership:ParseItemID(value)
+  local itemID = core:ParseItemID(value)
   if not itemID or not VALID_LIST_SCOPES[scope] then return false end
   local list = self:GetList(scope)
   local removed = list[itemID] == true
@@ -160,7 +160,7 @@ function junk:ImportItems(text, scope)
   end
   local parsed, invalid = {}, 0
   for line in tostring(text or ""):gmatch("[^\r\n]+") do
-    local itemID = core.ItemOwnership:ParseItemID(line)
+    local itemID = core:ParseItemID(line)
     if itemID then
       parsed[itemID] = true
     elseif line:match("%S") then

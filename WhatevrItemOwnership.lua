@@ -36,16 +36,6 @@ local notificationRetryAttempts = 0
 local notificationFirstError
 local notificationLastError
 
-function Ownership:ParseItemID(value)
-  if type(value) == "number" then
-    value = math.floor(value)
-    return value > 0 and value or nil
-  end
-  if type(value) ~= "string" then return nil end
-  local itemID = tonumber(value:match("|Hitem:(%d+):") or value:match("item:(%d+)") or value:match("^%s*(%d+)%s*$"))
-  return itemID and itemID > 0 and math.floor(itemID) or nil
-end
-
 local function Pack(...)
   return { n=select("#", ...), ... }
 end
@@ -148,9 +138,8 @@ end
 local ScheduleRetry
 ScheduleRetry = function()
   if retryScheduled or retryAttempts >= 3 or not next(pendingClaims) then return end
-  if not (C_Timer and C_Timer.After) then return end
   retryScheduled = true
-  C_Timer.After(0.25, function()
+  core:Defer("itemOwnership.cleanupRetry", 0.25, function()
     retryScheduled = false
     if not next(pendingClaims) then ClearRetryState(); return end
     retryAttempts = retryAttempts + 1
@@ -170,7 +159,7 @@ ScheduleRetry = function()
     else
       ClearRetryState()
     end
-  end)
+  end, "itemOwnership")
 end
 
 function Ownership:Claim(itemID, owner, assign)
@@ -212,39 +201,49 @@ end
 local DispatchNotifications
 local function ScheduleNotificationRetry()
   if notificationRetryScheduled or notificationRetryAttempts >= 3 or not next(failedNotifications) then return end
-  if not (C_Timer and C_Timer.After) then return end
   notificationRetryScheduled = true
-  C_Timer.After(0.25, function()
+  core:Defer("itemOwnership.notificationRetry", 0.25, function()
     notificationRetryScheduled = false
     notificationRetryAttempts = notificationRetryAttempts + 1
-    local affectedItems = failedNotifications
+    local notifications = failedNotifications
     failedNotifications = {}
-    DispatchNotifications(affectedItems)
+    DispatchNotifications(nil, notifications)
     if next(failedNotifications) and notificationRetryAttempts >= 3 then
       ReportError(("WhatevrOCD ownership notification failed after %d retries. Last error: %s")
         :format(notificationRetryAttempts, notificationLastError or notificationFirstError or "unknown error"))
+      failedNotifications = {}
       notificationRetryAttempts, notificationFirstError, notificationLastError = 0, nil, nil
     end
-  end)
+  end, "itemOwnership")
 end
 
-DispatchNotifications = function(affectedItems)
+DispatchNotifications = function(affectedItems, retryNotifications)
   local snapshot = {}
-  for key, callback in pairs(listeners) do snapshot[#snapshot + 1] = { key=key, callback=callback } end
-  table.sort(snapshot, function(left, right) return left.key < right.key end)
-  local failed = false
-  for _, listener in ipairs(snapshot) do
-    local succeeded, message = xpcall(function() listener.callback(affectedItems) end, Traceback)
-    if not succeeded then
-      failed = true
-      notificationLastError = tostring(message)
-      if not notificationFirstError then notificationFirstError = notificationLastError; ReportError(notificationFirstError) end
+  if retryNotifications then
+    for key, notificationItems in pairs(retryNotifications) do
+      if listeners[key] then
+        snapshot[#snapshot + 1] = { key=key, callback=listeners[key], items=notificationItems }
+      end
+    end
+  else
+    for key, callback in pairs(listeners) do
+      snapshot[#snapshot + 1] = { key=key, callback=callback, items=affectedItems }
     end
   end
-  if failed then
-    for itemID, owner in pairs(affectedItems) do failedNotifications[itemID] = owner end
+  table.sort(snapshot, function(left, right) return left.key < right.key end)
+  for _, listener in ipairs(snapshot) do
+    local succeeded, message = xpcall(function() listener.callback(listener.items) end, Traceback)
+    if not succeeded then
+      notificationLastError = tostring(message)
+      if not notificationFirstError then notificationFirstError = notificationLastError; ReportError(notificationFirstError) end
+      local queuedItems = failedNotifications[listener.key] or {}
+      for itemID, owner in pairs(listener.items) do queuedItems[itemID] = owner end
+      failedNotifications[listener.key] = queuedItems
+    end
+  end
+  if next(failedNotifications) then
     ScheduleNotificationRetry()
-  elseif not next(failedNotifications) then
+  else
     notificationRetryAttempts, notificationFirstError, notificationLastError = 0, nil, nil
   end
 end
@@ -289,6 +288,9 @@ function Ownership:Reconcile()
   local bankDeposit = core.AutoBankDeposit
   local junk = core.AutoJunkLoot
   if not (restocking and bankDeposit and junk) then return 0 end
+  -- A bank-open reconciliation is an explicit new recovery opportunity. Once
+  -- the bounded background retries are exhausted, reopen their retry window.
+  if next(pendingClaims) and retryAttempts >= 3 and not retryScheduled then ClearRetryState() end
 
   local corrected = 0
   local affectedItems = {}

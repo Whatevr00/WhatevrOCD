@@ -206,6 +206,24 @@ function rules:InvalidateItemData(itemID)
   return true
 end
 
+function rules:InvalidatePendingItemData(itemID)
+  if not itemID then return false end
+  local links = staticCacheByItemID[itemID]
+  if not links then return false end
+
+  local removed = false
+  for link in pairs(links) do
+    local cached = staticCache[link]
+    if cached and not cached.resolved then
+      staticCache[link] = nil
+      links[link] = nil
+      removed = true
+    end
+  end
+  if not next(links) then staticCacheByItemID[itemID] = nil end
+  return removed
+end
+
 function rules:InvalidateEquipmentSets()
   equipmentSetsDirty = true
 end

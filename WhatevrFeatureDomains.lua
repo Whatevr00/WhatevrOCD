@@ -7,6 +7,7 @@ domains.definitions = domains.definitions or {}
 domains.controllers = domains.controllers or {}
 domains.order = domains.order or {}
 domains.active = false
+local initializedControllers = {}
 
 local function ReportError(message)
   local handler = geterrorhandler and geterrorhandler()
@@ -14,21 +15,40 @@ local function ReportError(message)
 end
 
 function domains:RegisterDomain(id, databaseKey, defaults)
-  if type(id) ~= "string" or type(databaseKey) ~= "string" or type(defaults) ~= "table" then return end
+  if type(id) ~= "string" or id == "" or type(databaseKey) ~= "string" or databaseKey == "" or type(defaults) ~= "table" then
+    ReportError(("WhatevrOCD invalid feature domain registration '%s'"):format(tostring(id)))
+    return false
+  end
   if self.definitions[id] then
     ReportError(("WhatevrOCD duplicate feature domain registration '%s'"):format(id))
     return false
   end
+  for key, value in pairs(defaults) do
+    local valueType = type(value)
+    if type(key) ~= "string" or (valueType ~= "boolean" and valueType ~= "number" and valueType ~= "string" and valueType ~= "table") then
+      ReportError(("WhatevrOCD invalid default in feature domain '%s'"):format(id))
+      return false
+    end
+  end
+  if core:RegisterDatabaseRootKey("account", databaseKey) ~= true then return false end
   self.definitions[id] = {
     databaseKey = databaseKey,
     defaults = defaults,
   }
-  core:RegisterDatabaseRootKey("account", databaseKey)
   return true
 end
 
 function domains:RegisterController(id, controller)
-  if type(id) ~= "string" or type(controller) ~= "table" then return end
+  if type(id) ~= "string" or id == "" or type(controller) ~= "table" then
+    ReportError(("WhatevrOCD invalid feature controller registration '%s'"):format(tostring(id)))
+    return false
+  end
+  for _, method in ipairs({ "Initialize", "Apply", "Disable" }) do
+    if controller[method] ~= nil and type(controller[method]) ~= "function" then
+      ReportError(("WhatevrOCD invalid feature controller method '%s.%s'"):format(id, method))
+      return false
+    end
+  end
   if self.controllers[id] then
     ReportError(("WhatevrOCD duplicate feature controller registration '%s'"):format(id))
     return false
@@ -112,16 +132,24 @@ local module = {
 function module:OnEnable()
   domains:InitializeDatabases()
   domains.active = true
+  wipe(initializedControllers)
   for _, id in ipairs(domains.order) do
     local succeeded, message = RunController(id, "Initialize", true)
-    if not succeeded then error(message, 0) end
+    if not succeeded then
+      RunController(id, "Disable")
+      error(message, 0)
+    end
+    initializedControllers[#initializedControllers + 1] = id
   end
-  if domains.RegisterSettings then domains:RegisterSettings() end
+  if domains.RegisterSettings then
+    core:TryOptionalRegistration("settings.featureDomains", function() return domains:RegisterSettings() end, 10)
+  end
 end
 
 function module:OnDisable()
   domains.active = false
-  for index = #domains.order, 1, -1 do RunController(domains.order[index], "Disable") end
+  for index = #initializedControllers, 1, -1 do RunController(initializedControllers[index], "Disable") end
+  wipe(initializedControllers)
 end
 
 core:RegisterModule(module.id, module)

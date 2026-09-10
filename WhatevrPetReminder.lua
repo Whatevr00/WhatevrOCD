@@ -6,8 +6,6 @@ local eventFrame = CreateFrame("Frame")
 local moduleEnabled = false
 local runtimeActive = false
 local playerReady = false
-local evaluationSerial = 0
-local graceTimer
 
 local WATCHER_EVENTS = {
   "PLAYER_ENTERING_WORLD",
@@ -33,23 +31,20 @@ local ACTIVE_EVENTS = {
 
 local function cancelGrace()
   reminder.graceActive = false
-  if graceTimer and graceTimer.Cancel then graceTimer:Cancel() end
-  graceTimer = nil
+  core:CancelDeferred("petReminder.grace")
 end
 
 local function cancelEvaluation()
-  evaluationSerial = evaluationSerial + 1
+  core:CancelDeferred("petReminder.evaluation")
 end
 
 function reminder:ScheduleEvaluation()
   if not moduleEnabled or not runtimeActive or not playerReady then return end
-  evaluationSerial = evaluationSerial + 1
-  local serial = evaluationSerial
-  C_Timer.After(0, function()
-    if moduleEnabled and runtimeActive and serial == evaluationSerial then
+  core:Defer("petReminder.evaluation", 0, function()
+    if moduleEnabled and runtimeActive then
       reminder:RenderState(reminder:EvaluateState())
     end
-  end)
+  end, "petReminder")
 end
 
 local function beginDismountGrace()
@@ -57,11 +52,10 @@ local function beginDismountGrace()
   cancelEvaluation()
   reminder.graceActive = true
   reminder:HideReminder()
-  graceTimer = C_Timer.NewTimer(5, function()
-    graceTimer = nil
+  core:Defer("petReminder.grace", 5, function()
     reminder.graceActive = false
     reminder:ScheduleEvaluation()
-  end)
+  end, "petReminder")
 end
 
 local function endGraceEarlyIfPetReturned()
@@ -184,7 +178,7 @@ local module = {
 function module:OnEnable()
   reminder:InitializeStore()
   reminder:InitializeUI()
-  reminder:RegisterSettings()
+  core:TryOptionalRegistration("settings.petReminder", function() return reminder:RegisterSettings() end, 20)
   enableModuleRuntime()
 end
 

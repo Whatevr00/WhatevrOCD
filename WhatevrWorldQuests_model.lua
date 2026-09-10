@@ -21,22 +21,34 @@ local candidateMaps = {}
 local preloadRequested = {}
 local itemLevels = {}
 local pendingItems = {}
+local IsSecretValue = issecretvalue or function() return false end
 
 local function SafeCall(func, ...)
   if type(func) ~= "function" then return nil end
-  local ok, first, second, third, fourth, fifth, sixth, seventh = pcall(func, ...)
-  if not ok then return nil end
-  return first, second, third, fourth, fifth, sixth, seventh
+  local succeeded, first, second, third, fourth, fifth, sixth, seventh, eighth = pcall(func, ...)
+  if not succeeded
+    or IsSecretValue(first) or IsSecretValue(second) or IsSecretValue(third) or IsSecretValue(fourth)
+    or IsSecretValue(fifth) or IsSecretValue(sixth) or IsSecretValue(seventh) or IsSecretValue(eighth) then
+    return nil
+  end
+  return first, second, third, fourth, fifth, sixth, seventh, eighth
+end
+
+local function SafeField(value, key)
+  if (type(value) ~= "table" and type(value) ~= "userdata") or IsSecretValue(value) then return nil end
+  return SafeCall(function() return value[key] end)
 end
 
 local function IsBroadWorldMap(mapInfo)
   if not mapInfo or not Enum or not Enum.UIMapType then return false end
-  return mapInfo.mapType == Enum.UIMapType.Cosmic or mapInfo.mapType == Enum.UIMapType.World
+  local mapType = SafeField(mapInfo, "mapType")
+  return mapType == Enum.UIMapType.Cosmic or mapType == Enum.UIMapType.World
 end
 
 local function IsQuestBearingMap(mapInfo)
   if not mapInfo or not Enum or not Enum.UIMapType then return true end
-  return mapInfo.mapType == Enum.UIMapType.Continent or mapInfo.mapType == Enum.UIMapType.Zone
+  local mapType = SafeField(mapInfo, "mapType")
+  return mapType == Enum.UIMapType.Continent or mapType == Enum.UIMapType.Zone
 end
 
 function Model:GetCandidateMaps(displayMapID)
@@ -45,7 +57,7 @@ function Model:GetCandidateMaps(displayMapID)
 
   local result = { displayMapID }
   local added = { [displayMapID] = true }
-  local mapInfo = C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(displayMapID)
+  local mapInfo = C_Map and SafeCall(C_Map.GetMapInfo, displayMapID)
 
   -- Recursing from Cosmic or World maps would scan nearly the entire game.
   -- Continent and zone descendants are bounded and describe expansion maps
@@ -53,7 +65,7 @@ function Model:GetCandidateMaps(displayMapID)
   if C_Map and C_Map.GetMapChildrenInfo and not IsBroadWorldMap(mapInfo) then
     local children = SafeCall(C_Map.GetMapChildrenInfo, displayMapID, nil, true) or {}
     for _, childInfo in ipairs(children) do
-      local mapID = childInfo and childInfo.mapID
+      local mapID = SafeField(childInfo, "mapID")
       if mapID and not added[mapID] and IsQuestBearingMap(childInfo) then
         added[mapID] = true
         result[#result + 1] = mapID
@@ -69,7 +81,7 @@ end
 local function RequestQuestData(questID)
   if InCombatLockdown and InCombatLockdown() then return end
   if C_QuestLog and C_QuestLog.RequestLoadQuestByID then
-    C_QuestLog.RequestLoadQuestByID(questID)
+    SafeCall(C_QuestLog.RequestLoadQuestByID, questID)
   end
 end
 
@@ -77,19 +89,19 @@ local function RequestRewardData(questID)
   if preloadRequested[questID] then return end
   if InCombatLockdown and InCombatLockdown() then return end
   if C_TaskQuest and C_TaskQuest.RequestPreloadRewardData then
-    preloadRequested[questID] = true
-    C_TaskQuest.RequestPreloadRewardData(questID)
+    local succeeded = pcall(C_TaskQuest.RequestPreloadRewardData, questID)
+    if succeeded then preloadRequested[questID] = true end
   end
 end
 
 local function IsEquippableReward(itemID)
   if not itemID or not C_Item then return false end
-  local inventoryType = C_Item.GetItemInventoryTypeByID and C_Item.GetItemInventoryTypeByID(itemID)
+  local inventoryType = C_Item.GetItemInventoryTypeByID and SafeCall(C_Item.GetItemInventoryTypeByID, itemID)
   if inventoryType and inventoryType ~= Enum.InventoryType.IndexNonEquipType then
     return true
   end
 
-  local _, _, _, _, _, classID, subclassID = C_Item.GetItemInfoInstant(itemID)
+  local _, _, _, _, _, classID, subclassID = SafeCall(C_Item.GetItemInfoInstant, itemID)
   return classID == Enum.ItemClass.Gem and subclassID == Enum.ItemGemSubclass.Artifactrelic
 end
 
@@ -98,13 +110,13 @@ local function GetRewardItemLevel(questID, rewardIndex, itemID)
   local key = string.format("%d:%d:%d", questID, rewardIndex, itemID)
   if itemLevels[key] ~= nil then return itemLevels[key] or nil end
 
-  local link = GetQuestLogItemLink("reward", rewardIndex, questID)
-  local level = link and C_Item.GetDetailedItemLevelInfo(link)
+  local link = SafeCall(GetQuestLogItemLink, "reward", rewardIndex, questID)
+  local level = link and SafeCall(C_Item.GetDetailedItemLevelInfo, link)
   if level then
     itemLevels[key] = level
   else
     pendingItems[itemID] = true
-    if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(itemID) end
+    if C_Item.RequestLoadItemDataByID then SafeCall(C_Item.RequestLoadItemDataByID, itemID) end
   end
   return level
 end
@@ -116,10 +128,10 @@ local function GetQualityColor(quality)
 end
 
 local function AddItemRewards(rewards, questID)
-  local count = GetNumQuestLogRewards(questID) or 0
+  local count = SafeCall(GetNumQuestLogRewards, questID) or 0
   local pending = false
   for index = 1, count do
-    local name, texture, quantity, quality, _, itemID = GetQuestLogRewardInfo(index, questID)
+    local name, texture, quantity, quality, _, itemID = SafeCall(GetQuestLogRewardInfo, index, questID)
     if name and texture then
       local equippable = IsEquippableReward(itemID)
       local itemLevel = GetRewardItemLevel(questID, index, itemID)
@@ -138,7 +150,7 @@ local function AddItemRewards(rewards, questID)
       pending = true
       if itemID and C_Item and C_Item.RequestLoadItemDataByID then
         pendingItems[itemID] = true
-        C_Item.RequestLoadItemDataByID(itemID)
+        SafeCall(C_Item.RequestLoadItemDataByID, itemID)
       end
     end
   end
@@ -146,25 +158,27 @@ local function AddItemRewards(rewards, questID)
 end
 
 local function AddCurrencyRewards(rewards, questID)
-  local currencies = C_QuestLog.GetQuestRewardCurrencies(questID) or {}
+  local currencies = SafeCall(C_QuestLog.GetQuestRewardCurrencies, questID) or {}
   for index, currency in ipairs(currencies) do
-    if currency and currency.texture and (currency.totalRewardAmount or 0) > 0 then
+    local texture = SafeField(currency, "texture")
+    local amount = SafeField(currency, "totalRewardAmount")
+    if texture and type(amount) == "number" and amount > 0 then
       rewards[#rewards + 1] = {
         kind = "currency",
         priority = 3,
         sourceIndex = index,
-        texture = currency.texture,
+        texture = texture,
         textureCoords = ITEM_TEXTURE_COORDS,
-        text = currency.totalRewardAmount,
+        text = amount,
         r = 1, g = 1, b = 1,
-        name = currency.name,
+        name = SafeField(currency, "name"),
       }
     end
   end
 end
 
 local function AddMoneyReward(rewards, questID)
-  local money = GetQuestLogRewardMoney(questID) or 0
+  local money = SafeCall(GetQuestLogRewardMoney, questID) or 0
   if money <= 0 then return end
   rewards[#rewards + 1] = {
     kind = "money",
@@ -209,7 +223,7 @@ local function BuildReward(questID)
 end
 
 local function GetQuestColor(questID, tagInfo, hovered)
-  if C_QuestLog.QuestContainsFirstTimeRepBonusForPlayer(questID) then
+  if SafeCall(C_QuestLog.QuestContainsFirstTimeRepBonusForPlayer, questID) == true then
     if hovered and QUEST_REWARD_CONTEXT_FONT_COLOR then
       local color = QUEST_REWARD_CONTEXT_FONT_COLOR
       return color.r, color.g, color.b
@@ -217,9 +231,10 @@ local function GetQuestColor(questID, tagInfo, hovered)
     return 1, 0.82, 0
   end
 
-  local offset = tagInfo and QUALITY_OFFSETS[tagInfo.quality] or 0
-  local color = GetQuestDifficultyColor(UnitLevel("player") + offset)
-  return color.r, color.g, color.b
+  local offset = QUALITY_OFFSETS[SafeField(tagInfo, "quality")] or 0
+  local level = SafeCall(UnitLevel, "player") or 1
+  local color = SafeCall(GetQuestDifficultyColor, level + offset)
+  return SafeField(color, "r") or 1, SafeField(color, "g") or 1, SafeField(color, "b") or 1
 end
 
 local function SetSortKeys(entry)
@@ -237,27 +252,27 @@ local function CompareEntries(left, right)
 end
 
 local function BuildEntry(info, queryMapID, searchText, adapter)
-  local questID = info and info.questID
+  local questID = SafeField(info, "questID")
   if not questID then return nil end
 
-  if type(HaveQuestData) == "function" and not HaveQuestData(questID) then
+  if type(HaveQuestData) == "function" and SafeCall(HaveQuestData, questID) ~= true then
     RequestQuestData(questID)
     return nil
   end
-  if type(QuestUtils_IsQuestWorldQuest) == "function" and not QuestUtils_IsQuestWorldQuest(questID) then
+  if type(QuestUtils_IsQuestWorldQuest) == "function" and SafeCall(QuestUtils_IsQuestWorldQuest, questID) ~= true then
     return nil
   end
-  if adapter and not adapter:PassesFilters(info) then return nil end
+  if adapter and SafeCall(adapter.PassesFilters, adapter, info) ~= true then return nil end
 
-  local title = C_TaskQuest.GetQuestInfoByQuestID(questID)
-  local tagInfo = C_QuestLog.GetQuestTagInfo(questID)
+  local title = SafeCall(C_TaskQuest.GetQuestInfoByQuestID, questID)
+  local tagInfo = SafeCall(C_QuestLog.GetQuestTagInfo, questID)
   if not title or not tagInfo then
     RequestQuestData(questID)
     return nil
   end
   if searchText ~= "" and not string.find(string.lower(title), searchText, 1, true) then return nil end
 
-  local timeLeftMinutes = C_TaskQuest.GetQuestTimeLeftMinutes(questID)
+  local timeLeftMinutes = SafeCall(C_TaskQuest.GetQuestTimeLeftMinutes, questID)
   if timeLeftMinutes and timeLeftMinutes <= 0 then return nil end
 
   local reward, rewards, rewardPending = BuildReward(questID)
@@ -265,18 +280,18 @@ local function BuildEntry(info, queryMapID, searchText, adapter)
   local hoverR, hoverG, hoverB = GetQuestColor(questID, tagInfo, true)
   local entry = {
     questID = questID,
-    mapID = info.mapID or queryMapID,
-    x = info.x,
-    y = info.y,
-    numObjectives = info.numObjectives,
-    inProgress = info.inProgress == true,
+    mapID = SafeField(info, "mapID") or queryMapID,
+    x = SafeField(info, "x"),
+    y = SafeField(info, "y"),
+    numObjectives = SafeField(info, "numObjectives"),
+    inProgress = SafeField(info, "inProgress") == true,
     title = title,
     tagInfo = tagInfo,
     timeLeftMinutes = timeLeftMinutes,
     reward = reward,
     rewards = rewards,
     rewardPending = rewardPending,
-    tracked = adapter and adapter:IsTracked(questID) or false,
+    tracked = adapter and SafeCall(adapter.IsTracked, adapter, questID) == true or false,
     r = r, g = g, b = b,
     hoverR = hoverR, hoverG = hoverG, hoverB = hoverB,
   }
@@ -290,9 +305,9 @@ function Model:Collect(displayMapID, searchText, adapter)
   local byQuestID = {}
 
   for _, queryMapID in ipairs(self:GetCandidateMaps(displayMapID)) do
-    local quests = C_TaskQuest.GetQuestsOnMap(queryMapID) or {}
+    local quests = SafeCall(C_TaskQuest.GetQuestsOnMap, queryMapID) or {}
     for _, info in ipairs(quests) do
-      local questID = info and info.questID
+      local questID = SafeField(info, "questID")
       if questID and not byQuestID[questID] then
         local entry = BuildEntry(info, queryMapID, searchText, adapter)
         if entry then
@@ -309,7 +324,7 @@ end
 
 function Model:RefreshTracking(entries, adapter)
   for _, entry in ipairs(entries) do
-    entry.tracked = adapter:IsTracked(entry.questID)
+    entry.tracked = SafeCall(adapter.IsTracked, adapter, entry.questID) == true
   end
 end
 
@@ -317,7 +332,7 @@ function Model:RefreshTimes(entries)
   local previousOrder = {}
   for index, entry in ipairs(entries) do
     previousOrder[index] = entry.questID
-    local minutes = C_TaskQuest.GetQuestTimeLeftMinutes(entry.questID)
+    local minutes = SafeCall(C_TaskQuest.GetQuestTimeLeftMinutes, entry.questID)
     entry.timeLeftMinutes = minutes
     SetSortKeys(entry)
   end
@@ -361,6 +376,7 @@ function Model:ConsumePendingItem(itemID)
 end
 
 function Model:ClearVolatileCaches()
+  wipe(candidateMaps)
   wipe(preloadRequested)
   wipe(itemLevels)
   wipe(pendingItems)

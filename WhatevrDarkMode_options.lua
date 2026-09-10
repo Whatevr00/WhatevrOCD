@@ -22,10 +22,12 @@ local function Checkbox(category, key, label, description)
 end
 
 function Options:Register()
-    if self.registered or not Settings or not Settings.RegisterVerticalLayoutSubcategory
-        or not Settings.RegisterProxySetting or not Settings.CreateCheckbox or not Settings.CreateSlider then return end
+    if self.registered or not SettingsHelpers:CanRegister(
+        "RegisterVerticalLayoutSubcategory", "RegisterProxySetting", "CreateCheckbox",
+        "CreateSlider", "CreateSliderOptions", "RegisterAddOnCategory"
+    ) then return self.registered == true end
     local root = core:GetRootCategory()
-    if not root then return end
+    if not root then return false end
 
     local category = Settings.RegisterVerticalLayoutSubcategory(root, "Dark Mode")
     SettingsHelpers:AddHeader(category, "Appearance")
@@ -64,4 +66,5 @@ function Options:Register()
 
     Settings.RegisterAddOnCategory(category)
     self.registered = true
+    return true
 end

@@ -28,6 +28,9 @@ local altPowerHooks = setmetatable({}, { __mode = "k" })
 local tickMarkers = {}
 local tickRefreshQueued = false
 local activeSpellID, activeStartTime, activeEndTime, activeChaining
+local reportedFeatureErrors = {}
+local IsUsableObject = assert(core.IsUsableObject, "WhatevrOCD safe object helpers must load first")
+local SafeMethod = assert(core.SafeMethod, "WhatevrOCD safe object helpers must load first")
 
 local MAX_TICK_MARKERS = 24
 local DISINTEGRATE = 356995
@@ -53,25 +56,36 @@ local function Enabled(key)
 end
 
 local function CapturePoints(frame)
+  local succeeded, count = SafeMethod(frame, "GetNumPoints")
+  if not succeeded or type(count) ~= "number" then return nil end
   local points = {}
-  for index = 1, frame:GetNumPoints() do points[index] = { frame:GetPoint(index) } end
+  for index = 1, count do
+    local values = { SafeMethod(frame, "GetPoint", index) }
+    if not table.remove(values, 1) then return nil end
+    points[index] = values
+  end
   return points
 end
 
 local function CaptureLayout(frame)
-  if not frame or layoutStates[frame] then return end
-  layoutStates[frame] = {
-    width = frame:GetWidth(), height = frame:GetHeight(), scale = frame:GetScale(), points = CapturePoints(frame),
-  }
+  if not IsUsableObject(frame) or layoutStates[frame] then return layoutStates[frame] ~= nil end
+  local gotWidth, width = SafeMethod(frame, "GetWidth")
+  local gotHeight, height = SafeMethod(frame, "GetHeight")
+  local gotScale, scale = SafeMethod(frame, "GetScale")
+  local points = CapturePoints(frame)
+  if not gotWidth or not gotHeight or not gotScale or not points then return false end
+  layoutStates[frame] = { width=width, height=height, scale=scale, points=points }
+  return true
 end
 
 local function RestoreLayout(frame)
   local state = frame and layoutStates[frame]
   if not state then return end
-  frame:SetSize(state.width, state.height)
-  frame:SetScale(state.scale)
-  frame:ClearAllPoints()
-  for _, point in ipairs(state.points) do frame:SetPoint(unpack(point)) end
+  SafeMethod(frame, "SetSize", state.width, state.height)
+  SafeMethod(frame, "SetScale", state.scale)
+  if SafeMethod(frame, "ClearAllPoints") then
+    for _, point in ipairs(state.points) do SafeMethod(frame, "SetPoint", unpack(point)) end
+  end
 end
 
 local function ApplyErrorFrame()
@@ -120,7 +134,7 @@ end
 
 local function ResizeStatusContainer(container)
   if not container then return end
-  CaptureLayout(container)
+  if not CaptureLayout(container) then return end
   local width = math.max(300, math.min(600, domains:Get("blizzardUI", "xpBarWidth")))
   local height = math.max(17, math.min(50, domains:Get("blizzardUI", "xpBarHeight")))
   local scale = math.max(0.5, math.min(3, domains:Get("blizzardUI", "xpBarScale")))
@@ -128,20 +142,20 @@ local function ResizeStatusContainer(container)
   container:SetScale(scale)
 
   for _, child in ipairs({ container:GetChildren() }) do
-    CaptureLayout(child)
+    local childCaptured = CaptureLayout(child)
     if child.StatusBar then
-      CaptureLayout(child.StatusBar)
+      local statusCaptured = CaptureLayout(child.StatusBar)
       local point, relativeTo, relativePoint = child:GetPoint(1)
-      child:SetSize(width, height)
-      child.StatusBar:SetSize(width * (565 / 571), height * (11 / 17))
-      if point then child:ClearAllPoints(); child:SetPoint(point, relativeTo, relativePoint, -5 * (width / 571), (3 / 20) * height) end
+      if childCaptured then child:SetSize(width, height) end
+      if statusCaptured then child.StatusBar:SetSize(width * (565 / 571), height * (11 / 17)) end
+      if point and childCaptured then child:ClearAllPoints(); child:SetPoint(point, relativeTo, relativePoint, -5 * (width / 571), (3 / 20) * height) end
     end
     if child.ExhaustionLevelFillBar then
       local fill = child.ExhaustionLevelFillBar
-      CaptureLayout(fill)
+      local fillCaptured = CaptureLayout(fill)
       local point, relativeTo, relativePoint = fill:GetPoint(1)
-      fill:SetSize(width * (565 / 571), height * (11 / 17))
-      if point then fill:ClearAllPoints(); fill:SetPoint(point, relativeTo, relativePoint, 5 * (width / 571), (3 / 20) * height) end
+      if fillCaptured then fill:SetSize(width * (565 / 571), height * (11 / 17)) end
+      if point and fillCaptured then fill:ClearAllPoints(); fill:SetPoint(point, relativeTo, relativePoint, 5 * (width / 571), (3 / 20) * height) end
       if child.ExhaustionTick and child.ExhaustionTick.UpdateTickPosition then child.ExhaustionTick:UpdateTickPosition() end
     end
   end
@@ -157,11 +171,25 @@ local function CaptureAltPower(frame)
   if not frame or not frame.statusFrame or altPowerStates[frame] then return end
   local status = frame.statusFrame
   local text = status.text
-  local font, size, flags = text and text:GetFont()
+  local gotShown, statusShown = SafeMethod(status, "IsShown")
+  local gotStrata, strata = SafeMethod(status, "GetFrameStrata")
+  local gotLevel, level = SafeMethod(status, "GetFrameLevel")
+  if not gotShown or not gotStrata or not gotLevel then return false end
+  local font, size, flags
+  local textShown, textPoints = false, {}
+  if text then
+    local gotTextShown
+    gotTextShown, textShown = SafeMethod(text, "IsShown")
+    textPoints = CapturePoints(text)
+    local gotFont
+    gotFont, font, size, flags = SafeMethod(text, "GetFont")
+    if not gotTextShown or not gotFont or not textPoints then return false end
+  end
   altPowerStates[frame] = {
-    statusShown = status:IsShown(), textShown = text and text:IsShown(), textPoints = text and CapturePoints(text) or {},
-    font = font, size = size, flags = flags, strata = status:GetFrameStrata(), level = status:GetFrameLevel(),
+    statusShown=statusShown, textShown=textShown, textPoints=textPoints,
+    font=font, size=size, flags=flags, strata=strata, level=level,
   }
+  return true
 end
 
 local function RestoreAltPower(frame)
@@ -182,7 +210,7 @@ end
 
 local function StyleAltPower(frame)
   if not frame or not frame.statusFrame then return end
-  CaptureAltPower(frame)
+  if not CaptureAltPower(frame) then return end
   if not Enabled("alwaysShowAltPowerText") then RestoreAltPower(frame); return end
   local status, text = frame.statusFrame, frame.statusFrame.text
   status:Show()
@@ -214,12 +242,17 @@ end
 
 local function InstallAltPowerHooks()
   for _, frame in ipairs(AltPowerFrames()) do
-    if frame and frame.statusFrame and not altPowerHooks[frame] then
-      altPowerHooks[frame] = true
-      frame:HookScript("OnShow", function(self) if Enabled("alwaysShowAltPowerText") then StyleAltPower(self) end end)
-      frame.statusFrame:HookScript("OnHide", function(status)
-        if Enabled("alwaysShowAltPowerText") then status:Show() end
-      end)
+    if frame and frame.statusFrame then
+      local flags = altPowerHooks[frame]
+      if not flags then flags = {}; altPowerHooks[frame] = flags end
+      if not flags.show then
+        flags.show = SafeMethod(frame, "HookScript", "OnShow", function(self) if Enabled("alwaysShowAltPowerText") then StyleAltPower(self) end end)
+      end
+      if not flags.statusHide then
+        flags.statusHide = SafeMethod(frame.statusFrame, "HookScript", "OnHide", function(status)
+        if Enabled("alwaysShowAltPowerText") then SafeMethod(status, "Show") end
+        end)
+      end
     end
   end
 end
@@ -314,9 +347,9 @@ local function QueueChannelRefresh()
   local function Try()
     attempts = attempts + 1
     if not domains.active or RefreshChannel(attempts >= 5) or attempts >= 5 then tickRefreshQueued = false; return end
-    C_Timer.After(0.05, Try)
+    core:Defer("blizzardUI.channelRefresh", 0.05, Try, "blizzardUI")
   end
-  C_Timer.After(0, Try)
+  core:Defer("blizzardUI.channelRefresh", 0, Try, "blizzardUI")
 end
 
 local function StartChannel()
@@ -344,35 +377,57 @@ local function StopChannel()
   HideTicks()
 end
 
+local function RunFeature(id, operation)
+  local succeeded, message = xpcall(operation, function(reason)
+    return tostring(reason) .. (debugstack and ("\n" .. debugstack(2, 20, 20)) or "")
+  end)
+  if succeeded or reportedFeatureErrors[id] then return succeeded end
+  reportedFeatureErrors[id] = true
+  local handler = geterrorhandler and geterrorhandler()
+  if type(handler) == "function" then handler(("WhatevrOCD Blizzard UI feature '%s' failed: %s"):format(id, message)) end
+  return false
+end
+
+local function OnChatLinkEnter(frame, link)
+  if not Enabled("chatLinkTooltips") or not link then return end
+  if not SafeMethod(GameTooltip, "SetOwner", frame, "ANCHOR_CURSOR") then return end
+  if SafeMethod(GameTooltip, "SetHyperlink", link) then SafeMethod(GameTooltip, "Show") end
+end
+
+local function OnChatLinkLeave()
+  if Enabled("chatLinkTooltips") then SafeMethod(GameTooltip, "Hide") end
+end
+
+local function OnCastingBarSizeChanged()
+  if activeSpellID then UpdateTicks(activeSpellID, activeStartTime, activeEndTime, activeChaining) end
+end
+
 local function InstallHooks()
   if Enabled("chatLinkTooltips") and not hookFlags.chatEnter and type(ChatFrame_OnHyperlinkEnter) == "function" then
-    hooksecurefunc("ChatFrame_OnHyperlinkEnter", function(frame, link)
-      if not Enabled("chatLinkTooltips") or not link then return end
-      GameTooltip:SetOwner(frame, "ANCHOR_CURSOR")
-      if pcall(GameTooltip.SetHyperlink, GameTooltip, link) then GameTooltip:Show() end
-    end)
-    hookFlags.chatEnter = true
+    hookFlags.chatEnter = pcall(hooksecurefunc, "ChatFrame_OnHyperlinkEnter", OnChatLinkEnter)
   end
   if Enabled("chatLinkTooltips") and not hookFlags.chatLeave and type(ChatFrame_OnHyperlinkLeave) == "function" then
-    hooksecurefunc("ChatFrame_OnHyperlinkLeave", function() if Enabled("chatLinkTooltips") then GameTooltip:Hide() end end)
-    hookFlags.chatLeave = true
+    hookFlags.chatLeave = pcall(hooksecurefunc, "ChatFrame_OnHyperlinkLeave", OnChatLinkLeave)
   end
-  if Enabled("channelTicks") and not hookFlags.castingBar and _G.PlayerCastingBarFrame then
-    PlayerCastingBarFrame:HookScript("OnShow", QueueChannelRefresh)
-    PlayerCastingBarFrame:HookScript("OnSizeChanged", function() if activeSpellID then UpdateTicks(activeSpellID, activeStartTime, activeEndTime, activeChaining) end end)
-    hookFlags.castingBar = true
+  if Enabled("channelTicks") and _G.PlayerCastingBarFrame then
+    if not hookFlags.castingBarShow then
+      hookFlags.castingBarShow = SafeMethod(PlayerCastingBarFrame, "HookScript", "OnShow", QueueChannelRefresh)
+    end
+    if not hookFlags.castingBarSize then
+      hookFlags.castingBarSize = SafeMethod(PlayerCastingBarFrame, "HookScript", "OnSizeChanged", OnCastingBarSizeChanged)
+    end
   end
 end
 
 local function ApplyAll()
   if InCombatLockdown() then pendingApply = true; return end
   pendingApply = false
-  ApplyErrorFrame()
-  ApplyObjectiveTracker()
-  ApplyBagBar()
-  ApplyXPBars()
-  ApplyAltPower()
-  if Enabled("channelTicks") then QueueChannelRefresh() else StopChannel() end
+  RunFeature("errorText", ApplyErrorFrame)
+  RunFeature("objectiveTracker", ApplyObjectiveTracker)
+  RunFeature("bagBar", ApplyBagBar)
+  RunFeature("xpBars", ApplyXPBars)
+  RunFeature("altPower", ApplyAltPower)
+  RunFeature("channelTicks", function() if Enabled("channelTicks") then QueueChannelRefresh() else StopChannel() end end)
 end
 
 eventFrame:SetScript("OnEvent", function(_, event, ...)
@@ -383,12 +438,12 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
   elseif event:find("^UNIT_SPELLCAST_") then QueueChannelRefresh()
   elseif event == "PLAYER_REGEN_ENABLED" then if pendingApply then ApplyAll() end
   elseif event == "PLAYER_SPECIALIZATION_CHANGED" or event == "TRAIT_CONFIG_UPDATED" or event == "SPELLS_CHANGED" then QueueChannelRefresh()
-  elseif event == "PLAYER_ENTERING_WORLD" then C_Timer.After(0, function() if domains.active then ApplyAll() end end)
+  elseif event == "PLAYER_ENTERING_WORLD" then core:Defer("blizzardUI.apply", 0, function() if domains.active then ApplyAll() end end, "blizzardUI")
   elseif event == "ADDON_LOADED" then
     local addonName = ...
     if addonName == "Blizzard_ObjectiveTracker" or addonName == "Blizzard_ChatFrameBase"
       or addonName == "Blizzard_PlayerFrame" or addonName == "Blizzard_ActionBar" then
-      C_Timer.After(0, function() if domains.active then ApplyAll() end end)
+      core:Defer("blizzardUI.apply", 0, function() if domains.active then ApplyAll() end end, "blizzardUI")
     end
   end
 end)
@@ -424,13 +479,17 @@ local function RefreshEvents()
 end
 
 domains:RegisterController("blizzardUI", {
-  Initialize = function() if Enabled("chatLinkTooltips") or Enabled("channelTicks") then InstallHooks() end; RefreshEvents(); ApplyAll() end,
+  Initialize = function() wipe(reportedFeatureErrors); if Enabled("chatLinkTooltips") or Enabled("channelTicks") then InstallHooks() end; RefreshEvents(); ApplyAll() end,
   Apply = function() if Enabled("chatLinkTooltips") or Enabled("channelTicks") then InstallHooks() end; RefreshEvents(); ApplyAll() end,
   Disable = function()
+    core:CancelDeferredOwner("blizzardUI")
     eventFrame:UnregisterAllEvents()
     pendingApply = false
-    ApplyErrorFrame(); ApplyObjectiveTracker(); ApplyBagBar(); RestoreStatusBars()
-    for _, frame in ipairs(AltPowerFrames()) do RestoreAltPower(frame) end
-    StopChannel()
+    local restore = {
+      ApplyErrorFrame, ApplyObjectiveTracker, ApplyBagBar, RestoreStatusBars,
+      function() for _, frame in ipairs(AltPowerFrames()) do RestoreAltPower(frame) end end,
+      StopChannel,
+    }
+    for _, operation in ipairs(restore) do pcall(operation) end
   end,
 })

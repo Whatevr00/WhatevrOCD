@@ -13,28 +13,61 @@ local enabled = false
 local ownershipListenerRegistered = false
 local slashHandlers = {}
 local settingsCategory
-local refreshQueued = false
-local refreshGeneration = 0
+local itemDataFrame
+local REFRESH_KEY = "inventoryManager.refresh"
+local managerConstructionFailed = false
+local failedPages = {}
+local failedPageRefreshes = {}
+local IsSecretValue = issecretvalue or function() return false end
 
 local components = {
   { id="bank", get=function() return core.AutoBankDeposit end, settings=true },
   { id="restocking", get=function() return core.Restocking end },
   { id="junk", get=function() return core.AutoJunkLoot end, settings=true },
 }
+local enabledComponents = {}
+
+local function ReportError(message)
+  local handler = geterrorhandler and geterrorhandler()
+  if type(handler) == "function" then handler(message) end
+end
 
 local function RequestItemData(itemID)
-  if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(itemID) end
+  local request = C_Item and C_Item.RequestLoadItemDataByID
+  return type(request) == "function" and pcall(request, itemID) or false
 end
 
 function Manager:GetItemDisplay(itemID)
+  itemID = core:ParseItemID(itemID)
+  if not itemID then return nil end
   local cached = displayCache[itemID]
   if cached then return cached end
-  local name, link, quality, icon
-  if C_Item and C_Item.GetItemInfo then name, link, quality, _, _, _, _, _, _, icon = C_Item.GetItemInfo(itemID) end
-  if not icon and C_Item and C_Item.GetItemIconByID then icon = C_Item.GetItemIconByID(itemID) end
-  cached = { itemID=itemID, name=name or ("Item " .. itemID), link=link, quality=quality, icon=icon or 134400, loaded=name ~= nil }
+  local getInfo = C_Item and C_Item.GetItemInfo
+  if type(getInfo) ~= "function" then
+    return { itemID=itemID, name="Item " .. itemID, icon=134400, loaded=false, failed=true }
+  end
+  local results = { pcall(getInfo, itemID) }
+  if not results[1] then
+    return { itemID=itemID, name="Item " .. itemID, icon=134400, loaded=false, failed=true }
+  end
+  local name, link, quality, icon = results[2], results[3], results[4], results[11]
+  if IsSecretValue(name) or IsSecretValue(link) or IsSecretValue(quality) or IsSecretValue(icon) then
+    return { itemID=itemID, name="Item " .. itemID, icon=134400, loaded=false, failed=true }
+  end
+  if not icon and C_Item and type(C_Item.GetItemIconByID) == "function" then
+    local succeeded, resolvedIcon = pcall(C_Item.GetItemIconByID, itemID)
+    if succeeded and not IsSecretValue(resolvedIcon) then icon = resolvedIcon end
+  end
+  cached = {
+    itemID=itemID, name=name or ("Item " .. itemID), link=link, quality=quality,
+    icon=type(icon) == "number" and icon or 134400, loaded=name ~= nil, pending=name == nil,
+  }
   displayCache[itemID] = cached
-  if not cached.loaded then RequestItemData(itemID) end
+  if cached.pending and not RequestItemData(itemID) then
+    displayCache[itemID] = nil
+    cached.pending = nil
+    cached.failed = true
+  end
   return cached
 end
 
@@ -48,9 +81,18 @@ function Manager:InvalidateItems(itemIDs)
   for _, itemID in ipairs(itemIDs or {}) do displayCache[itemID] = nil end
 end
 
-function Manager:RegisterPage(id, order, factory)
-  if type(id) ~= "string" or pages[id] or type(factory) ~= "function" then return false end
-  pages[id] = { id=id, order=tonumber(order) or 100, factory=factory }
+function Manager:RegisterPage(id, order, factory, label)
+  local valid = type(id) == "string" and id ~= "" and type(factory) == "function"
+    and (order == nil or type(order) == "number")
+    and (label == nil or type(label) == "string" and label ~= "")
+  if not valid or pages[id] then
+    local handler = geterrorhandler and geterrorhandler()
+    if type(handler) == "function" then
+      handler(("WhatevrOCD invalid or duplicate Inventory Manager page '%s'"):format(tostring(id)))
+    end
+    return false
+  end
+  pages[id] = { id=id, order=order or 100, factory=factory, label=label }
   pageOrder[#pageOrder + 1] = id
   table.sort(pageOrder, function(left, right)
     if pages[left].order == pages[right].order then return left < right end
@@ -63,35 +105,22 @@ function Manager:IsEnabled()
   return enabled
 end
 
-local function InitializeSettingsButton(frame, data)
-  if not frame.cbrHandles then frame.cbrHandles = Settings.CreateCallbackHandleContainer() end
-  local button = frame.inventoryManagerButton
-  if not button then
-    button = CreateFrame("Button", nil, frame, "SharedButtonTemplate")
-    frame.inventoryManagerButton = button
-    button:SetPoint("LEFT", 16, 0)
-    button:SetSize(230, 30)
-  end
-  button:SetText(data.text)
-  button:SetScript("OnClick", data.callback)
-end
-
 function Manager:RegisterSettings()
   if settingsCategory then return settingsCategory end
-  if not Settings or not Settings.RegisterVerticalLayoutSubcategory or not Settings.CreateElementInitializer
-    or not Settings.RegisterAddOnCategory or not SettingsPanel or not SettingsPanel.GetLayout then return end
+  if not core.SettingsHelpers or not core.SettingsHelpers:CanRegister(
+      "RegisterVerticalLayoutSubcategory", "CreateElementInitializer", "RegisterAddOnCategory"
+    ) or not SettingsPanel or not SettingsPanel.GetLayout then return end
   local root = core.GetRootCategory and core:GetRootCategory()
   if not root then return end
-  settingsCategory = Settings.RegisterVerticalLayoutSubcategory(root, "Inventory Automation")
-  core.SettingsHelpers:AddHeader(settingsCategory, "Inventory Manager")
-  local initializer = Settings.CreateElementInitializer("WhatevrOCD_InventoryManagerButtonRowTemplate", {
-    text="Open Inventory Manager",
-    callback=function() Manager:Show() end,
+  local category = Settings.RegisterVerticalLayoutSubcategory(root, "Inventory Automation")
+  core.SettingsHelpers:AddHeader(category, "Inventory Manager")
+  core.SettingsHelpers:AddButtonRow(category, {
+    leftText="Open Inventory Manager",
+    leftCallback=function() Manager:Show() end,
+    hint="Opens Junk, Deposits, and Restocking in one window.",
   })
-  function initializer:GetExtent() return 38 end
-  function initializer:InitFrame(settingsFrame) InitializeSettingsButton(settingsFrame, self:GetData()) end
-  SettingsPanel:GetLayout(settingsCategory):AddInitializer(initializer)
-  Settings.RegisterAddOnCategory(settingsCategory)
+  Settings.RegisterAddOnCategory(category)
+  settingsCategory = category
   return settingsCategory
 end
 
@@ -211,7 +240,10 @@ function Manager:CreateItemList(parent, config)
   if ScrollUtil.AddManagedScrollBarVisibilityBehavior then ScrollUtil.AddManagedScrollBarVisibilityBehavior(scrollBox, scrollBar) end
   function holder:Refresh()
     local entries = {}
-    for itemID in pairs(config.getItems()) do entries[#entries + 1] = Manager:GetItemDisplay(itemID) end
+    for itemID in pairs(config.getItems()) do
+      local display = Manager:GetItemDisplay(itemID)
+      if display then entries[#entries + 1] = display end
+    end
     table.sort(entries, function(left, right)
       local a, b = left.name:lower(), right.name:lower()
       return a == b and left.itemID < right.itemID or a < b
@@ -263,8 +295,23 @@ function Manager:ShowImport(options)
   dialog:SetTitle(options.title); dialog.instructions:SetText(options.instructions); dialog.editBox:SetText("")
   dialog.action:SetText(options.actionText or "Import")
   dialog.action:SetScript("OnClick", function()
-    local result = options.import(dialog.editBox:GetText())
-    dialog.instructions:SetText(options.summary(result))
+    if type(options.import) ~= "function" or type(options.summary) ~= "function" then
+      ReportError("WhatevrOCD Inventory Manager import configuration is invalid")
+      dialog.instructions:SetText("|cffff6060Import is unavailable because this page is misconfigured.|r")
+      return
+    end
+    local succeeded, summary = core:RunProtected("inventoryManager.import", "Inventory Manager import", function()
+      local result = options.import(dialog.editBox:GetText())
+      if type(result) ~= "table" then error("import did not return a result table", 0) end
+      local text = options.summary(result)
+      if type(text) ~= "string" then error("import summary did not return text", 0) end
+      return text
+    end)
+    if not succeeded then
+      dialog.instructions:SetText("|cffff6060Import failed. Review the Lua error, then close and reopen this tab before retrying.|r")
+      return
+    end
+    dialog.instructions:SetText(summary)
     Manager:RefreshSelected()
   end)
   dialog.action:Show(); dialog:Show(); dialog:Raise(); dialog.editBox:SetFocus()
@@ -272,78 +319,100 @@ end
 
 local function CreateManager()
   if frame then return frame end
-  frame = CreateFrame("Frame", "WhatevrOCD_InventoryManager", UIParent, "ButtonFrameTemplate")
-  frame:Hide(); frame:SetSize(820, 550); frame:SetPoint("CENTER"); frame:SetToplevel(true); frame:SetClampedToScreen(true)
-  frame:SetMovable(true); frame:EnableMouse(true); frame:RegisterForDrag("LeftButton"); frame:SetTitle("Inventory Manager")
-  if ButtonFrameTemplate_HidePortrait then ButtonFrameTemplate_HidePortrait(frame) end
-  if ButtonFrameTemplate_HideButtonBar then ButtonFrameTemplate_HideButtonBar(frame) end
-  if frame.Inset then frame.Inset:Hide() end
-  frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
-  frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-  frame.CloseButton:SetScript("OnClick", function(self) self:GetParent():Hide() end)
-  UISpecialFrames[#UISpecialFrames + 1] = frame:GetName()
-  frame.pages, frame.tabs = {}, {}
-  local previousTab
-  for _, id in ipairs(pageOrder) do
-    local definition = pages[id]
-    local tab = CreateFrame("Button", nil, frame, "PanelTabButtonTemplate")
-    tab:SetText(definition.label or id:gsub("^%l", string.upper)); PanelTemplates_TabResize(tab, 20, nil, 100)
-    if previousTab then tab:SetPoint("BOTTOMLEFT", previousTab, "BOTTOMRIGHT", 2, 0)
-    else tab:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 16, -29) end
-    tab:SetScript("OnClick", function() Manager:SelectTab(id) end)
-    frame.tabs[id], previousTab = tab, tab
-  end
-  frame:SetScript("OnShow", function() Manager:SelectTab(selectedTab) end)
-  return frame
+  if managerConstructionFailed then return nil end
+  local succeeded, manager = core:RunProtected("inventoryManager.frame", "Inventory Manager frame construction", function()
+    local created = CreateFrame("Frame", "WhatevrOCD_InventoryManager", UIParent, "ButtonFrameTemplate")
+    created:Hide(); created:SetSize(820, 550); created:SetPoint("CENTER"); created:SetToplevel(true); created:SetClampedToScreen(true)
+    created:SetMovable(true); created:EnableMouse(true); created:RegisterForDrag("LeftButton"); created:SetTitle("Inventory Manager")
+    if ButtonFrameTemplate_HidePortrait then ButtonFrameTemplate_HidePortrait(created) end
+    if ButtonFrameTemplate_HideButtonBar then ButtonFrameTemplate_HideButtonBar(created) end
+    if created.Inset then created.Inset:Hide() end
+    created:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    created:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+    created.CloseButton:SetScript("OnClick", function(self) self:GetParent():Hide() end)
+    created.pages, created.tabs = {}, {}
+    local previousTab
+    for _, id in ipairs(pageOrder) do
+      local definition = pages[id]
+      local tab = CreateFrame("Button", nil, created, "PanelTabButtonTemplate")
+      tab:SetText(definition.label or id:gsub("^%l", string.upper)); PanelTemplates_TabResize(tab, 20, nil, 100)
+      if previousTab then tab:SetPoint("BOTTOMLEFT", previousTab, "BOTTOMRIGHT", 2, 0)
+      else tab:SetPoint("BOTTOMLEFT", created, "BOTTOMLEFT", 16, -29) end
+      tab:SetScript("OnClick", function() Manager:SelectTab(id) end)
+      created.tabs[id], previousTab = tab, tab
+    end
+    created:SetScript("OnShow", function() Manager:SelectTab(selectedTab) end)
+    return created
+  end)
+  if not succeeded or not manager then managerConstructionFailed = true; return nil end
+  frame = manager
+  UISpecialFrames[#UISpecialFrames + 1] = manager:GetName()
+  return manager
 end
 
 local function EnsurePage(id)
   local manager = CreateManager()
+  if not manager or failedPages[id] then return nil end
   if manager.pages[id] then return manager.pages[id] end
   local definition = pages[id]
   if not definition then return end
-  local page = definition.factory(manager)
-  page:ClearAllPoints()
-  page:SetPoint("TOPLEFT", 24, -46); page:SetPoint("BOTTOMRIGHT", -24, 22); page:Hide()
+  local succeeded, page = core:RunProtected("inventoryManager.page." .. tostring(id),
+    "Inventory Manager page '" .. tostring(id) .. "'", function()
+    local createdPage = definition.factory(manager)
+    if not createdPage or type(createdPage.ClearAllPoints) ~= "function"
+      or type(createdPage.SetPoint) ~= "function" or type(createdPage.Hide) ~= "function" then
+      error("page factory did not return a usable frame", 0)
+    end
+    createdPage:ClearAllPoints()
+    createdPage:SetPoint("TOPLEFT", 24, -46); createdPage:SetPoint("BOTTOMRIGHT", -24, 22); createdPage:Hide()
+    return createdPage
+  end)
+  if not succeeded then
+    failedPages[id] = true
+    return nil
+  end
   manager.pages[id] = page
   return page
 end
 
 function Manager:SelectTab(id)
   if not pages[id] then id = pageOrder[1] end
-  selectedTab = id
   local manager = CreateManager()
-  EnsurePage(id)
+  if not manager then return false end
+  local page = EnsurePage(id)
+  if not page then return false end
+  selectedTab = id
   for pageID, page in pairs(manager.pages) do
     page:SetShown(pageID == id)
   end
   for tabID, tab in pairs(manager.tabs) do
     if tabID == id then PanelTemplates_SelectTab(tab) else PanelTemplates_DeselectTab(tab) end
   end
-  self:RefreshSelectedNow()
+  self:RefreshSelectedNow(true)
+  return true
 end
 
-function Manager:RefreshSelectedNow()
+function Manager:RefreshSelectedNow(force)
   if not frame or not frame:IsShown() then return end
   local page = frame.pages[selectedTab]
-  if page and page.Refresh then page:Refresh() end
+  if not page or type(page.Refresh) ~= "function" then return end
+  if failedPageRefreshes[selectedTab] and not force then return false end
+  local pageID = selectedTab
+  local succeeded = core:RunProtected("inventoryManager.refresh." .. pageID,
+    "Inventory Manager page '" .. pageID .. "' refresh", function() page:Refresh() end)
+  failedPageRefreshes[pageID] = not succeeded or nil
+  return succeeded
 end
 
 function Manager:RefreshSelected()
-  if not enabled or refreshQueued or not frame or not frame:IsShown() then return end
-  if not (C_Timer and C_Timer.After) then self:RefreshSelectedNow(); return end
-  refreshQueued = true
-  local generation = refreshGeneration
-  C_Timer.After(0, function()
-    if generation ~= refreshGeneration then return end
-    refreshQueued = false
-    Manager:RefreshSelectedNow()
-  end)
+  if not enabled or not frame or not frame:IsShown() then return end
+  core:Defer(REFRESH_KEY, 0, function() Manager:RefreshSelectedNow() end, "inventoryAutomation")
 end
 
 function Manager:Show(tab)
   if not enabled then return end
   local manager = CreateManager()
+  if not manager then return end
   if tab and pages[tab] then selectedTab = tab end
   local wasShown = manager:IsShown()
   manager:Show()
@@ -357,6 +426,16 @@ end
 
 function Manager:SetEnabled(value)
   enabled = value == true
+  if enabled then
+    itemDataFrame = itemDataFrame or CreateFrame("Frame")
+    itemDataFrame:SetScript("OnEvent", function(_, _, itemID, succeeded)
+      if succeeded and type(itemID) == "number" then Manager:InvalidateItem(itemID) end
+    end)
+    itemDataFrame:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+  elseif itemDataFrame then
+    itemDataFrame:UnregisterAllEvents()
+    itemDataFrame:SetScript("OnEvent", nil)
+  end
   if enabled and not ownershipListenerRegistered then
     ownershipListenerRegistered = core.ItemOwnership:RegisterListener("inventoryManager", function()
       Manager:RefreshSelected()
@@ -367,8 +446,7 @@ function Manager:SetEnabled(value)
     ownershipListenerRegistered = not core.ItemOwnership:UnregisterListener("inventoryManager")
   end
   if not enabled then
-    refreshGeneration = refreshGeneration + 1
-    refreshQueued = false
+    core:CancelDeferredOwner("inventoryAutomation")
     if frame then frame:Hide() end
     if transferDialog then transferDialog:Hide() end
   end
@@ -380,25 +458,47 @@ local function InitializeComponents()
 end
 
 local function EnableComponents()
-  for _, descriptor in ipairs(components) do descriptor.get():EnableIntegration() end
+  wipe(enabledComponents)
+  for _, descriptor in ipairs(components) do
+    local component = descriptor.get()
+    local succeeded, message = core:RunProtected("inventoryManager.component." .. descriptor.id,
+      "Inventory component '" .. descriptor.id .. "' enable", function() component:EnableIntegration() end)
+    if not succeeded then
+      pcall(component.DisableIntegration, component)
+      error(message, 0)
+    end
+    enabledComponents[#enabledComponents + 1] = descriptor
+  end
 end
 
 local function DisableComponents()
-  for index = #components, 1, -1 do components[index].get():DisableIntegration() end
+  local firstError
+  for index = #enabledComponents, 1, -1 do
+    local descriptor = enabledComponents[index]
+    local component = descriptor.get()
+    local succeeded, message = pcall(component.DisableIntegration, component)
+    if not succeeded and not firstError then firstError = ("Inventory component '%s' failed to disable: %s"):format(descriptor.id, tostring(message)) end
+  end
+  wipe(enabledComponents)
+  if firstError then error(firstError, 0) end
 end
 
 local function RegisterComponentSettings()
-  Manager:RegisterSettings()
+  core:TryOptionalRegistration("settings.inventoryManager", function() return Manager:RegisterSettings() ~= nil end, 20)
   for _, descriptor in ipairs(components) do
     local component = descriptor.get()
-    if descriptor.settings and component.RegisterSettings then component:RegisterSettings() end
+    if descriptor.settings and component.RegisterSettings then
+      local registrationID = "settings.inventoryManager." .. descriptor.id
+      core:TryOptionalRegistration(registrationID, function() return component:RegisterSettings() end, 30)
+    end
   end
 end
 
 local function RegisterSlash(command, tab)
   local handler = function() Manager:Toggle(tab) end
+  if core:RegisterSlashSubcommand(command, handler) ~= true then return false end
   slashHandlers[command] = handler
-  core:RegisterSlashSubcommand(command, handler)
+  return true
 end
 
 local module = { id="inventoryAutomation", name="Inventory Automation", description="Manages junk, bank deposits, and restocking as one inventory workflow.", defaultEnabled=true }
@@ -408,7 +508,15 @@ function module:OnEnable()
   EnableComponents()
   RegisterComponentSettings()
   if not next(slashHandlers) then
-    RegisterSlash("inventory"); RegisterSlash("junk", "junk"); RegisterSlash("warbank", "deposits"); RegisterSlash("restock", "restocking")
+    for _, slash in ipairs({
+      { "inventory" }, { "junk", "junk" }, { "warbank", "deposits" }, { "restock", "restocking" },
+    }) do
+      if not RegisterSlash(slash[1], slash[2]) then
+        for command, handler in pairs(slashHandlers) do core:UnregisterSlashSubcommand(command, handler) end
+        wipe(slashHandlers)
+        error(("Unable to register Inventory Manager slash command '/what %s'"):format(slash[1]), 0)
+      end
+    end
   end
   core.ItemOwnership:MarkDirty()
   core.ItemOwnership:Reconcile()

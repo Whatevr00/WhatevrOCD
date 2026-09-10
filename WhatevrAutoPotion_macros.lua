@@ -5,15 +5,15 @@ if not potion then return end
 local macroIndexes = {}
 local statuses = {}
 local reportedIssues = {}
-local scheduleSerial = 0
 local updatePending = false
 local catalogCounts = {}
 local catalogCountsInitialized = false
+local IsSecretValue = issecretvalue or function() return false end
 
 local function printIssue(key, message)
   if reportedIssues[key] == message then return end
   reportedIssues[key] = message
-  print("|cff33ff99WhatevrOCD Auto Potion:|r " .. message)
+  core:Print(message, "Auto Potion")
 end
 
 local function clearIssue(key)
@@ -22,9 +22,29 @@ end
 
 local function getItemCount(itemID)
   if C_Item and type(C_Item.GetItemCount) == "function" then
-    return C_Item.GetItemCount(itemID, false, false, false) or 0
+    local succeeded, count = pcall(C_Item.GetItemCount, itemID, false, false, false)
+    if succeeded and not IsSecretValue(count) and type(count) == "number" then return count, true end
+    return 0, false
   end
-  return type(GetItemCount) == "function" and (GetItemCount(itemID, false, false) or 0) or 0
+  if type(GetItemCount) == "function" then
+    local succeeded, count = pcall(GetItemCount, itemID, false, false)
+    if succeeded and not IsSecretValue(count) and type(count) == "number" then return count, true end
+  end
+  return 0, false
+end
+
+local function getMacroInfo(macroIndex)
+  if type(GetMacroInfo) ~= "function" then return false end
+  local succeeded, name, icon, body = pcall(GetMacroInfo, macroIndex)
+  if not succeeded or IsSecretValue(name) or IsSecretValue(icon) or IsSecretValue(body) then return false end
+  return true, name, icon, body
+end
+
+local function getAccountMacroCount()
+  if type(GetNumMacros) ~= "function" then return 0, false end
+  local succeeded, count = pcall(GetNumMacros)
+  if not succeeded or IsSecretValue(count) or type(count) ~= "number" then return 0, false end
+  return count, true
 end
 
 function potion:HaveCatalogCountsChanged()
@@ -32,7 +52,13 @@ function potion:HaveCatalogCountsChanged()
   local changed = not catalogCountsInitialized
   local current = {}
   for itemID in pairs(self.CatalogItemIDs or {}) do
-    local count = getItemCount(itemID)
+    local count, readable = getItemCount(itemID)
+    if not readable then
+      count = catalogCounts[itemID] or 0
+      printIssue("count:" .. itemID, "Item count for " .. itemID .. " is temporarily unavailable.")
+    else
+      clearIssue("count:" .. itemID)
+    end
     current[itemID] = count
     if catalogCounts[itemID] ~= count then changed = true end
   end
@@ -43,9 +69,10 @@ end
 
 local function firstEnabled(items, group, requireOwned)
   for _, item in ipairs(items) do
+    local count = getItemCount(item.id)
     if (not group or item.group == group)
       and potion:IsItemEnabled(item.id)
-      and (not requireOwned or getItemCount(item.id) > 0) then
+      and (not requireOwned or count > 0) then
       return item
     end
   end
@@ -122,18 +149,23 @@ end
 local function findAccountMacro(macroName)
   local cached = macroIndexes[macroName]
   if cached then
-    local currentName = GetMacroInfo(cached)
-    if currentName == macroName and cached <= (MAX_ACCOUNT_MACROS or 120) then return cached end
+    local readable, currentName = getMacroInfo(cached)
+    if readable and currentName == macroName and cached <= (MAX_ACCOUNT_MACROS or 120) then return cached end
     macroIndexes[macroName] = nil
   end
-  local direct = type(GetMacroIndexByName) == "function" and GetMacroIndexByName(macroName) or 0
+  local direct = 0
+  if type(GetMacroIndexByName) == "function" then
+    local succeeded, value = pcall(GetMacroIndexByName, macroName)
+    if succeeded and not IsSecretValue(value) and type(value) == "number" then direct = value end
+  end
   if direct and direct > 0 and direct <= (MAX_ACCOUNT_MACROS or 120) then
     macroIndexes[macroName] = direct
     return direct
   end
-  local accountCount = type(GetNumMacros) == "function" and (GetNumMacros() or 0) or 0
+  local accountCount = getAccountMacroCount()
   for macroIndex = 1, accountCount do
-    if GetMacroInfo(macroIndex) == macroName then
+    local readable, currentName = getMacroInfo(macroIndex)
+    if readable and currentName == macroName then
       macroIndexes[macroName] = macroIndex
       return macroIndex
     end
@@ -156,7 +188,8 @@ local function reconcileMacro(definition)
   local desiredBody, selected = buildMacro(definition)
   local macroIndex = findAccountMacro(definition.name)
   if not macroIndex then
-    local accountCount = type(GetNumMacros) == "function" and (GetNumMacros() or 0) or 0
+    local accountCount, countReadable = getAccountMacroCount()
+    if not countReadable then error("account macro count is unavailable", 0) end
     if accountCount >= (MAX_ACCOUNT_MACROS or 120) then
       local message = definition.name .. " could not be created because the account macro list is full."
       setStatus(definition, "error", message, selected)
@@ -177,7 +210,8 @@ local function reconcileMacro(definition)
     return
   end
 
-  local _, _, currentBody = GetMacroInfo(macroIndex)
+  local readable, _, _, currentBody = getMacroInfo(macroIndex)
+  if not readable then error("macro metadata is unavailable", 0) end
   local ownership = potion:GetMacroOwnership(definition.name)
   local normalizedCurrentBody = normalizeMacroBody(currentBody)
   local normalizedDesiredBody = normalizeMacroBody(desiredBody)
@@ -235,17 +269,26 @@ function potion:ReconcileMacros()
     return
   end
   clearIssue("catalog")
-  for _, definition in ipairs(self.Catalog) do reconcileMacro(definition) end
+  for _, definition in ipairs(self.Catalog) do
+    local succeeded, message = core:RunProtected(
+      "autoPotion.macro." .. definition.name,
+      "Auto Potion macro '" .. definition.name .. "'",
+      function() reconcileMacro(definition) end
+    )
+    if not succeeded then
+      local statusMessage = definition.name .. " could not be reconciled: " .. tostring(message)
+      setStatus(definition, "error", statusMessage)
+      printIssue(definition.name, statusMessage)
+    end
+  end
   notifyStatusChanged()
 end
 
 function potion:ScheduleMacroUpdate()
   if not self.enabled then return end
-  scheduleSerial = scheduleSerial + 1
-  local serial = scheduleSerial
-  C_Timer.After(0, function()
-    if potion.enabled and serial == scheduleSerial then potion:ReconcileMacros() end
-  end)
+  core:Defer("autoPotion.macroUpdate", 0, function()
+    if potion.enabled then potion:ReconcileMacros() end
+  end, "autoPotion")
 end
 
 function potion:ForceMacroRebuild()
@@ -266,6 +309,6 @@ function potion:GetMacroStatuses()
 end
 
 function potion:StopMacroUpdates()
-  scheduleSerial = scheduleSerial + 1
+  core:CancelDeferredOwner("autoPotion")
   updatePending = false
 end

@@ -14,7 +14,7 @@ for sectionIndex, section in ipairs(SECTIONS) do
   for entryIndex, entry in ipairs(section.entries) do
     entry.section, entry.sectionIndex, entry.entryIndex = section, sectionIndex, entryIndex
     entry.key, entry.isMoxie = entry.type..":"..entry.id, section.name == "Moxie"
-    entry.state = {name=entry.labelOverride,icon=134400,quantity=0}
+    entry.state = {name=entry.labelOverride or "Unknown",icon=134400,quantity=0}
     ENTRIES[#ENTRIES+1] = entry
     ENTRY_KEYS[entry.key] = true
     if entry.type == "item" then
@@ -65,42 +65,91 @@ local function GetGeneralConfig() return currencyDB.general end
 local function GetEntryConfig(entry) return currencyDB.entries[entry.key] end
 
 -- Cached metadata, quantities, and profession eligibility
+local IsSecretValue = issecretvalue or function() return false end
+local function SafeCall(func, ...)
+  if type(func) ~= "function" then return nil end
+  local succeeded, first, second, third, fourth, fifth, sixth, seventh, eighth = pcall(func, ...)
+  if not succeeded
+    or IsSecretValue(first) or IsSecretValue(second) or IsSecretValue(third) or IsSecretValue(fourth)
+    or IsSecretValue(fifth) or IsSecretValue(sixth) or IsSecretValue(seventh) or IsSecretValue(eighth) then
+    return nil
+  end
+  return first, second, third, fourth, fifth, sixth, seventh, eighth
+end
+local function SafeField(value, key)
+  if type(value) ~= "table" or IsSecretValue(value) then return nil end
+  local succeeded, field = pcall(function() return value[key] end)
+  if not succeeded or IsSecretValue(field) then return nil end
+  return field
+end
+
 local professionSkillLines = {}
 local function RefreshProfessions()
-  wipe(professionSkillLines)
-  local slots={GetProfessions()}
+  local refreshed = {}
+  local first, second, archaeology, fishing, cooking = SafeCall(GetProfessions)
+  local slots = {first, second, archaeology, fishing, cooking}
   for index=1,5 do
-    local slot=slots[index]
+    local slot = slots[index]
     if slot then
-      local _,_,_,_,_,_,skillLine = GetProfessionInfo(slot)
-      if skillLine then professionSkillLines[skillLine]=true end
+      local _,_,_,_,_,_,skillLine = SafeCall(GetProfessionInfo, slot)
+      if type(skillLine) == "number" then refreshed[skillLine]=true end
     end
   end
+  wipe(professionSkillLines)
+  for skillLine in pairs(refreshed) do professionSkillLines[skillLine] = true end
 end
 local function RefreshMetadata(entry)
   local state = entry.state
   if entry.type == "item" then
-    state.name = entry.labelOverride or (C_Item.GetItemNameByID and C_Item.GetItemNameByID(entry.id)) or GetItemInfo(entry.id) or "Unknown"
-    state.icon = (C_Item.GetItemIconByID and C_Item.GetItemIconByID(entry.id)) or GetItemIcon(entry.id) or 134400
-    if state.icon==134400 and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(entry.id) end
+    local itemName = entry.labelOverride
+      or SafeCall(C_Item and C_Item.GetItemNameByID, entry.id)
+      or SafeCall(GetItemInfo, entry.id)
+    local itemIcon = SafeCall(C_Item and C_Item.GetItemIconByID, entry.id)
+      or SafeCall(GetItemIcon, entry.id)
+    if type(itemName) == "string" and itemName ~= "" then state.name = itemName end
+    if type(itemIcon) == "number" then state.icon = itemIcon end
+    if state.icon==134400 then SafeCall(C_Item and C_Item.RequestLoadItemDataByID, entry.id) end
   else
-    local info = C_CurrencyInfo.GetCurrencyInfo(entry.id)
-    state.name, state.icon = entry.labelOverride or (info and info.name) or "Unknown", (info and info.iconFileID) or 134400
+    local info = SafeCall(C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo, entry.id)
+    local name, icon = SafeField(info, "name"), SafeField(info, "iconFileID")
+    if entry.labelOverride then state.name = entry.labelOverride
+    elseif type(name) == "string" and name ~= "" then state.name = name end
+    if type(icon) == "number" then state.icon = icon end
   end
 end
-local function RefreshAllMetadata() for _,entry in ipairs(ENTRIES) do RefreshMetadata(entry) end end
+local function RefreshEntry(operation, entry, callback)
+  return core:RunProtected("currency." .. operation .. "." .. entry.key,
+    "Currency " .. operation .. " for " .. entry.key, callback)
+end
+local function RefreshAllMetadata()
+  for _,entry in ipairs(ENTRIES) do
+    RefreshEntry("metadata", entry, function() RefreshMetadata(entry) end)
+  end
+end
+local function RefreshCurrency(entry)
+  RefreshEntry("quantity", entry, function()
+    local info = SafeCall(C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo, entry.id)
+    local quantity, name, icon = SafeField(info, "quantity"), SafeField(info, "name"), SafeField(info, "iconFileID")
+    if type(quantity) == "number" then entry.state.quantity = quantity end
+    if not entry.labelOverride and type(name) == "string" and name ~= "" then entry.state.name = name end
+    if type(icon) == "number" then entry.state.icon = icon end
+  end)
+end
 local function RefreshCurrencies(currencyID)
   local target = currencyID and ENTRY_BY_CURRENCY_ID[currencyID]
-  for _,entry in ipairs(target and {target} or CURRENCY_ENTRIES) do
-    local info=C_CurrencyInfo.GetCurrencyInfo(entry.id)
-    entry.state.quantity=(info and info.quantity) or 0
-    if not entry.labelOverride and info then entry.state.name=info.name end
-    if info and info.iconFileID then entry.state.icon=info.iconFileID end
-  end
+  if target then RefreshCurrency(target); return end
+  for _,entry in ipairs(CURRENCY_ENTRIES) do RefreshCurrency(entry) end
+end
+local function RefreshItem(entry)
+  RefreshEntry("quantity", entry, function()
+    local quantity = SafeCall(GetItemCount, entry.id, true)
+    if type(quantity) == "number" then entry.state.quantity = quantity end
+  end)
 end
 local function RefreshItems(itemID)
   local target=itemID and ENTRY_BY_ITEM_ID[itemID]
-  for _,entry in ipairs(target and {target} or ITEM_ENTRIES) do entry.state.quantity=GetItemCount(entry.id,true) or 0 end
+  if target then RefreshItem(target); return end
+  for _,entry in ipairs(ITEM_ENTRIES) do RefreshItem(entry) end
 end
 
 -- Tracker frame
@@ -258,7 +307,7 @@ local function UpdateVisibility()
 end
 
 -- Event-specific dirty-state controller
-local dirty, updateQueued = {}, false
+local dirty = {}
 local queuedCurrencyID, queuedItemID
 local refreshAllCurrencies, refreshAllItems = false, false
 local inventoryUpdatePending, runtimeEnabled = false, false
@@ -267,7 +316,6 @@ local runtimeEvents
 local slashRegistered = false
 local inventoryListenerRegistered = false
 local function FlushUpdates()
-  updateQueued=false
   if not runtimeEnabled then
     wipe(dirty); queuedCurrencyID,queuedItemID=nil,nil; refreshAllCurrencies,refreshAllItems=false,false
     return
@@ -301,15 +349,15 @@ function QueueUpdate(kind,id)
     elseif queuedItemID==nil then queuedItemID=id
     elseif queuedItemID~=id then refreshAllItems=true end
   end
-  if updateQueued then return end
-  updateQueued=true; C_Timer.After(0.05,FlushUpdates)
+  core:Defer("currency.refresh", 0.05, FlushUpdates, "currency")
 end
 local anchorRetries=0
 local function AnchorWhenReady()
   if not runtimeEnabled then anchorRetries=0; return end
   if AnchorTracker() then anchorRetries=0; return end
   if anchorRetries>=10 then return end
-  anchorRetries=anchorRetries+1; C_Timer.After(0.10,AnchorWhenReady)
+  anchorRetries=anchorRetries+1
+  core:Defer("currency.anchor", 0.10, AnchorWhenReady, "currency")
 end
 local function HandleEvent(_,event,...)
   if event=="PLAYER_ENTERING_WORLD" then AnchorWhenReady(); QueueUpdate("full")
@@ -340,14 +388,16 @@ core.CurrencyShared=shared
 function shared.GetEntrySettingLabel(entry) return string.format("|T%d:14:14:0:0|t %s",entry.state.icon or 134400,entry.labelOverride or entry.state.name) end
 function shared.RequestRefresh() QueueUpdate("filters") end
 function OpenSettingsPage()
-  if type(shared.InitializeSettings)=="function" then shared.InitializeSettings() end
+  if type(shared.InitializeSettings)=="function" then
+    core:TryOptionalRegistration("settings.currency", shared.InitializeSettings, 20)
+  end
   if shared.settingsCategoryID and Settings and Settings.OpenToCategory then Settings.OpenToCategory(shared.settingsCategoryID) end
 end
 local function SetVisibilityMode(mode) visibilityMode=mode; visibilityRestingState=mode==AUTOMATIC and nil or IsResting(); QueueUpdate("visibility") end
 local function Trim(text) return (text or ""):gsub("^%s+",""):gsub("%s+$","") end
 local function PrintStatus()
   local labels={[AUTOMATIC]="Automatic visibility",[SHOWN]="Shown until resting state changes",[HIDDEN]="Hidden until resting state changes"}
-  print("|cff33ff99WhatevrOCD Currency|r: "..labels[visibilityMode])
+  core:Print(labels[visibilityMode], "Currency")
 end
 local function HandleSlash(message)
   local namespace,command=Trim((message or ""):lower()):match("^(%S+)%s*(.-)$")
@@ -366,7 +416,9 @@ function module:OnEnable()
   if runtimeEnabled then return end
   runtimeEnabled=true
   InitializeDatabase(); RefreshAllMetadata(); CreateTracker()
-  if type(shared.InitializeSettings)=="function" then shared.InitializeSettings() end
+  if type(shared.InitializeSettings)=="function" then
+    core:TryOptionalRegistration("settings.currency", shared.InitializeSettings, 20)
+  end
   runtimeEvents = runtimeEvents or CreateFrame("Frame")
   for _,event in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_UPDATE_RESTING","CURRENCY_DISPLAY_UPDATE","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED","ITEM_DATA_LOAD_RESULT"}) do runtimeEvents:RegisterEvent(event) end
   runtimeEvents:SetScript("OnEvent",HandleEvent)
@@ -379,6 +431,8 @@ function module:OnEnable()
 end
 function module:OnDisable()
   runtimeEnabled=false; inventoryUpdatePending=false; anchorRetries=0
+  core:CancelDeferredOwner("currency")
+  wipe(dirty); queuedCurrencyID,queuedItemID=nil,nil; refreshAllCurrencies,refreshAllItems=false,false
   if runtimeEvents then runtimeEvents:UnregisterAllEvents(); runtimeEvents:SetScript("OnEvent",nil) end
   if inventoryListenerRegistered then
     inventoryListenerRegistered = not core:UnregisterInventoryBatchListener("currency", HandleInventoryBatch)

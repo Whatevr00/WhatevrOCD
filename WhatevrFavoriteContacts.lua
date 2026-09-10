@@ -5,16 +5,27 @@ local created = false
 local enabled = false
 local loginFrame
 local rosterFrame
+local slashRegistered = false
 
 local function Initialize()
   if not created then
     FavoriteContacts.Store:Initialize()
     FavoriteContacts.Store:RecordPlayer()
     FavoriteContacts.UI:Initialize()
-    if FavoriteContacts.Options then FavoriteContacts.Options:RegisterSettings() end
+    if FavoriteContacts.Options then
+      core:TryOptionalRegistration("settings.favoriteContacts", function() return FavoriteContacts.Options:RegisterSettings() end, 20)
+    end
     created = true
   end
   FavoriteContacts.Integrations:Initialize()
+end
+
+local function OpenContacts()
+  if not enabled then return end
+  Initialize()
+  local category = FavoriteContacts.settingsCategory
+  if category and Settings and Settings.OpenToCategory then Settings.OpenToCategory(category:GetID()) end
+  FavoriteContacts.UI:OpenManager()
 end
 
 local function CreateRosterListener()
@@ -37,6 +48,9 @@ local module = {
 function module:OnEnable()
   if enabled then return end
   enabled = true
+  if not slashRegistered and core.RegisterSlashSubcommand then
+    slashRegistered = core:RegisterSlashSubcommand("contacts", OpenContacts) == true
+  end
   CreateRosterListener()
   rosterFrame:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
   rosterFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -57,6 +71,9 @@ function module:OnDisable()
   enabled = false
   if rosterFrame then rosterFrame:UnregisterAllEvents() end
   if loginFrame then loginFrame:UnregisterEvent("PLAYER_LOGIN") end
+  if slashRegistered and core.UnregisterSlashSubcommand then
+    slashRegistered = not core:UnregisterSlashSubcommand("contacts", OpenContacts)
+  end
   if not created then return end
   FavoriteContacts.Integrations:Shutdown()
   FavoriteContacts.UI:Shutdown()

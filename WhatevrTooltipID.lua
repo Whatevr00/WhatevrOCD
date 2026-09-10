@@ -8,6 +8,13 @@ end
 
 local LABEL_COLOR = { r = 0.60, g = 0.80, b = 1.00 }
 local VALUE_COLOR = { r = 1.00, g = 0.82, b = 0.00 }
+local IsUsableObject = assert(core.IsUsableObject, "WhatevrOCD safe object helpers must load first")
+local SafeMethod = assert(core.SafeMethod, "WhatevrOCD safe object helpers must load first")
+
+local function SafeField(object, field)
+    if not object or IsSecretValue(object) then return false end
+    return pcall(function() return object[field] end)
+end
 
 local TYPE_DEFINITIONS = {
     {
@@ -99,7 +106,8 @@ local function GetID(tooltipData, fields)
     end
 
     for _, field in ipairs(fields) do
-        local id = SafeNumber(tooltipData[field])
+        local succeeded, value = SafeField(tooltipData, field)
+        local id = succeeded and SafeNumber(value)
         if id then
             return id
         end
@@ -112,7 +120,8 @@ local function GetNPCID(tooltipData)
         return nil
     end
 
-    local guid = tooltipData.guid
+    local succeeded, guid = SafeField(tooltipData, "guid")
+    if not succeeded then return nil end
     if type(guid) ~= "string" or IsSecretValue(guid) then
         return nil
     end
@@ -142,7 +151,8 @@ local function GetDefinitionID(tooltipData, definition)
 end
 
 local function ClearProcessedState(tooltip)
-    local state = tooltip and tooltip.__WhatevrTooltipIDState
+    local succeeded, state = SafeField(tooltip, "__WhatevrTooltipIDState")
+    if not succeeded then return end
     if state then
         state.dataInstanceID = nil
         state.tooltipType = nil
@@ -151,21 +161,32 @@ local function ClearProcessedState(tooltip)
 end
 
 local function GetProcessedState(tooltip)
-    local state = tooltip.__WhatevrTooltipIDState
+    if not IsUsableObject(tooltip) then return nil end
+    local succeeded, state = SafeField(tooltip, "__WhatevrTooltipIDState")
+    if not succeeded then return nil end
     if state then
         return state
     end
 
     state = {}
-    tooltip.__WhatevrTooltipIDState = state
+    succeeded = pcall(function() tooltip.__WhatevrTooltipIDState = state end)
+    if not succeeded then return nil end
 
-    if type(tooltip.HookScript) == "function" then
-        if type(tooltip.HasScript) ~= "function" or tooltip:HasScript("OnTooltipCleared") then
-            tooltip:HookScript("OnTooltipCleared", ClearProcessedState)
+    local hasHook, hookScript = SafeField(tooltip, "HookScript")
+    if hasHook and type(hookScript) == "function" then
+        local hasHasScript, hasScript = SafeField(tooltip, "HasScript")
+        local clearedSupported = not hasHasScript or type(hasScript) ~= "function"
+        if type(hasScript) == "function" then
+            local checked, supported = pcall(hasScript, tooltip, "OnTooltipCleared")
+            clearedSupported = checked and supported == true
         end
-        if type(tooltip.HasScript) ~= "function" or tooltip:HasScript("OnHide") then
-            tooltip:HookScript("OnHide", ClearProcessedState)
+        if clearedSupported then SafeMethod(tooltip, "HookScript", "OnTooltipCleared", ClearProcessedState) end
+        local hideSupported = not hasHasScript or type(hasScript) ~= "function"
+        if type(hasScript) == "function" then
+            local checked, supported = pcall(hasScript, tooltip, "OnHide")
+            hideSupported = checked and supported == true
         end
+        if hideSupported then SafeMethod(tooltip, "HookScript", "OnHide", ClearProcessedState) end
     end
     return state
 end
@@ -173,6 +194,7 @@ end
 local Controller = {
     active = false,
     hooksInstalled = false,
+    hookTypes = {},
     nativeAuraAvailable = false,
 }
 
@@ -210,29 +232,26 @@ function Controller:AddID(tooltip, tooltipData, definition, tooltipType)
     if not self.active or not tooltip or not tooltipData then
         return
     end
-    if type(tooltip.IsForbidden) == "function" and tooltip:IsForbidden() then
-        return
-    end
+    if not IsUsableObject(tooltip) then return end
     if definition.aura and self.nativeAuraAvailable then
         return
     end
 
     local id = GetDefinitionID(tooltipData, definition)
-    if not id or type(tooltip.AddDoubleLine) ~= "function" then
+    local hasAddLine, addDoubleLine = SafeField(tooltip, "AddDoubleLine")
+    if not id or not hasAddLine or type(addDoubleLine) ~= "function" then
         return
     end
 
-    local dataInstanceID = SafeNumber(tooltipData.dataInstanceID)
+    local hasInstanceID, rawInstanceID = SafeField(tooltipData, "dataInstanceID")
+    local dataInstanceID = hasInstanceID and SafeNumber(rawInstanceID)
     local state = GetProcessedState(tooltip)
+    if not state then return end
     if state.dataInstanceID == dataInstanceID and state.tooltipType == tooltipType and state.id == id then
         return
     end
 
-    state.dataInstanceID = dataInstanceID
-    state.tooltipType = tooltipType
-    state.id = id
-
-    tooltip:AddDoubleLine(
+    local added = SafeMethod(tooltip, "AddDoubleLine",
         definition.label .. ":",
         tostring(id),
         LABEL_COLOR.r,
@@ -242,8 +261,10 @@ function Controller:AddID(tooltip, tooltipData, definition, tooltipType)
         VALUE_COLOR.g,
         VALUE_COLOR.b
     )
-    if type(tooltip.Show) == "function" then
-        tooltip:Show()
+    if added then
+        state.dataInstanceID = dataInstanceID
+        state.tooltipType = tooltipType
+        state.id = id
     end
 end
 
@@ -258,19 +279,22 @@ function Controller:InstallHooks()
         return false
     end
 
+    local complete = true
     for _, definition in ipairs(TYPE_DEFINITIONS) do
         local tooltipType = Enum.TooltipDataType[definition.enumName]
-        if tooltipType ~= nil then
+        if tooltipType ~= nil and not self.hookTypes[tooltipType] then
             local callbackDefinition = definition
             local callbackType = tooltipType
-            TooltipDataProcessor.AddTooltipPostCall(callbackType, function(tooltip, tooltipData)
+            local succeeded = pcall(TooltipDataProcessor.AddTooltipPostCall, callbackType, function(tooltip, tooltipData)
                 Controller:AddID(tooltip, tooltipData, callbackDefinition, callbackType)
             end)
+            if succeeded then self.hookTypes[tooltipType] = true end
         end
+        if tooltipType ~= nil and not self.hookTypes[tooltipType] then complete = false end
     end
 
-    self.hooksInstalled = true
-    return true
+    self.hooksInstalled = complete
+    return complete
 end
 
 local eventFrame = CreateFrame("Frame")

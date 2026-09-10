@@ -65,15 +65,7 @@ local function GetDatabase()
 end
 
 local function PrintMessage(message)
-  DEFAULT_CHAT_FRAME:AddMessage("|cff00ff7f[WhatevrOCD Stack Tracker]|r " .. message)
-end
-
-local function ParseItemID(input)
-  if type(input) ~= "string" and type(input) ~= "number" then return nil end
-  local text = tostring(input)
-  local itemID = tonumber(text) or tonumber(text:match("item:(%d+)"))
-  if not itemID or itemID < 1 or itemID ~= math.floor(itemID) then return nil end
-  return itemID
+  core:Print(message, "Stack Tracker")
 end
 
 local function IsFiniteNumber(value)
@@ -415,9 +407,25 @@ local function SlashHandler(message)
   elseif command == "config" or command == "options" or command == "settings" then
     OpenSettingsPanel()
   else
-    local itemID = ParseItemID(message)
+    local itemID = core:ParseItemID(message)
     if not itemID or not SetTrackedItem(itemID) then PrintMessage("Invalid item input. Use an item ID or shift-click an item.") end
   end
+end
+
+local slashRegistered = false
+local function RegisterSlashCommand()
+  if slashRegistered then return true end
+  SLASH_WHATEVROCDSTACKTRACK1 = "/stacktrack"
+  SlashCmdList.WHATEVROCDSTACKTRACK = SlashHandler
+  slashRegistered = true
+  return true
+end
+
+local function UnregisterSlashCommand()
+  if not slashRegistered then return end
+  if SlashCmdList.WHATEVROCDSTACKTRACK == SlashHandler then SlashCmdList.WHATEVROCDSTACKTRACK = nil end
+  if SLASH_WHATEVROCDSTACKTRACK1 == "/stacktrack" then SLASH_WHATEVROCDSTACKTRACK1 = nil end
+  slashRegistered = false
 end
 
 function tracker:Initialize()
@@ -428,8 +436,6 @@ function tracker:Initialize()
   trackedItemID = GetDatabase().trackedItemID
   RefreshItemMetadata(false)
   UpdateCount(false)
-  SLASH_WHATEVROCDSTACKTRACK1 = "/stacktrack"
-  SlashCmdList.WHATEVROCDSTACKTRACK = SlashHandler
 end
 
 function tracker:SetRuntimeEnabled(value)
@@ -493,7 +499,7 @@ function tracker:GetTrackedItemInfo()
   return trackedItemID, trackedItemName, trackedItemLink, trackedItemQuality, trackedItemIcon, lastCount, itemLoadFailed
 end
 function tracker:ApplyItemInput(input)
-  local itemID = ParseItemID(input)
+  local itemID = core:ParseItemID(input)
   return itemID ~= nil and SetTrackedItem(itemID)
 end
 function tracker:ClearTrackedItem() SetTrackedItem(nil) end
@@ -513,14 +519,18 @@ core:RegisterGeneralSetting({
 local module = { id = "stackTracker", name = "Stack Tracker", defaultEnabled = true, showInModules = false }
 function module:OnEnable()
   tracker:Initialize()
+  RegisterSlashCommand()
   if not inventoryListenerRegistered then
     inventoryListenerRegistered = core:RegisterInventoryBatchListener("stackTracker", HandleInventoryBatch) == true
   end
   tracker:SetRuntimeEnabled(GetDatabase().enabled)
-  if type(tracker.RegisterSettings) == "function" then tracker:RegisterSettings() end
+  if type(tracker.RegisterSettings) == "function" then
+    core:TryOptionalRegistration("settings.stackTracker", function() return tracker:RegisterSettings() end, 20)
+  end
 end
 function module:OnDisable()
   tracker:SetRuntimeEnabled(false)
+  UnregisterSlashCommand()
   if inventoryListenerRegistered then
     inventoryListenerRegistered = not core:UnregisterInventoryBatchListener("stackTracker", HandleInventoryBatch)
   end

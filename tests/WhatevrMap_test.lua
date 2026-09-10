@@ -32,6 +32,8 @@ C_Map = {
 }
 
 local controller
+local coreCommands = {}
+local failClearway = true
 local domains = {
   active=false,
   RegisterDomain=function() end,
@@ -40,7 +42,16 @@ local domains = {
 }
 local core = {
   FeatureDomains=domains,
-  RegisterSlashSubcommand=function() end,
+  RegisterSlashSubcommand=function(_, command, handler)
+    if command == "clearway" and failClearway then return false end
+    coreCommands[command] = handler
+    return true
+  end,
+  UnregisterSlashSubcommand=function(_, command, handler)
+    if coreCommands[command] == handler then coreCommands[command] = nil; return true end
+    return false
+  end,
+  CancelDeferredOwner=function() end,
 }
 
 assert(loadfile("WhatevrMap.lua"))("WhatevrOCD", core)
@@ -52,5 +63,13 @@ Check(resolver:ResolveMapID("#627") == 627, "a numeric map ID must resolve direc
 local mapID, matches = resolver:ResolveMapID("Dalaran")
 Check(mapID == nil and table.concat(matches, ",") == "125,627", "ambiguous names must return every sorted map ID")
 Check(resolver:ResolveMapID(nil) == 84, "an omitted map must use the current map")
+
+controller.Initialize()
+Check(not next(coreCommands), "a partial map command registration must roll back its first command")
+failClearway = false
+controller.Initialize()
+Check(coreCommands.way and coreCommands.clearway, "map commands must retry as one complete registration")
+controller.Disable()
+Check(not next(coreCommands), "disabling Map must unregister both core commands")
 
 print("WhatevrMap tests passed")

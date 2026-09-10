@@ -115,7 +115,7 @@ function bankDeposit:IsDestinationEnabled(destination)
 end
 
 function bankDeposit:IsItemManaged(value)
-  local itemID = core.ItemOwnership:ParseItemID(value)
+  local itemID = core:ParseItemID(value)
   if not itemID then return false end
   self:InitializeStore()
   if not restockingCacheSynced then
@@ -127,7 +127,7 @@ function bankDeposit:IsItemManaged(value)
 end
 
 function bankDeposit:SetRestockingManaged(value, managed)
-  local itemID = core.ItemOwnership:ParseItemID(value)
+  local itemID = core:ParseItemID(value)
   if not itemID then return end
   self:InitializeStore()
   restockingItems[itemID] = managed == true or nil
@@ -146,7 +146,7 @@ function bankDeposit:SetDestinationEnabled(destination, enabled)
 end
 
 function bankDeposit:AddItem(value, destination)
-  local itemID = core.ItemOwnership:ParseItemID(value)
+  local itemID = core:ParseItemID(value)
   if not itemID or not VALID_DESTINATIONS[destination] then
     return nil
   end
@@ -166,7 +166,7 @@ function bankDeposit:AddItem(value, destination)
 end
 
 function bankDeposit:RemoveItem(itemID, destination)
-  itemID = core.ItemOwnership:ParseItemID(itemID)
+  itemID = core:ParseItemID(itemID)
   if not itemID or not VALID_DESTINATIONS[destination] then
     return false
   end
@@ -198,7 +198,7 @@ function bankDeposit:ImportItems(text, destination)
   local invalid = 0
 
   for line in tostring(text or ""):gmatch("[^\r\n]+") do
-    local itemID = core.ItemOwnership:ParseItemID(line)
+    local itemID = core:ParseItemID(line)
     if itemID then
       parsed[itemID] = true
     elseif line:match("%S") then

@@ -65,20 +65,17 @@ local function addStatusRow(category)
 end
 
 function potion:RegisterSettings()
-  if settingsRegistered then return end
-  if not Settings
-    or not Settings.RegisterVerticalLayoutSubcategory
-    or not Settings.RegisterProxySetting
-    or not Settings.CreateCheckbox
-    or not Settings.CreateElementInitializer
-    or not Settings.RegisterAddOnCategory
+  if settingsRegistered then return true end
+  if not core.SettingsHelpers:CanRegister(
+      "RegisterVerticalLayoutSubcategory", "RegisterProxySetting", "CreateCheckbox",
+      "CreateElementInitializer", "RegisterAddOnCategory"
+    )
     or not SettingsPanel
     or not SettingsPanel.GetLayout then
-    return
+    return false
   end
   local rootCategory = core.GetRootCategory and core:GetRootCategory()
-  if not rootCategory then return end
-  settingsRegistered = true
+  if not rootCategory then return false end
   local category = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "Auto Potion")
 
   core.SettingsHelpers:AddHeader(category, "Macro Status")
@@ -99,6 +96,8 @@ function potion:RegisterSettings()
     end
   end
   Settings.RegisterAddOnCategory(category)
+  settingsRegistered = true
+  return true
 end
 
 function potion:RefreshMacroStatus()

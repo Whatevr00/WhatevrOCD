@@ -8,6 +8,7 @@ local SECTION_ORDER = {
   ["Auction House"] = 2,
   ["Additional Settings"] = 3,
 }
+local settingsRegistered = false
 
 local function CreateBooleanSetting(category, definition)
   core.SettingsHelpers:AddCheckbox(
@@ -32,17 +33,17 @@ local function SortedDefinitions()
 end
 
 local function CreateSettingsPanel()
-  if not Settings
-    or not Settings.RegisterVerticalLayoutSubcategory
-    or not Settings.RegisterProxySetting
-    or not Settings.CreateCheckbox
+  if settingsRegistered then return true end
+  if not core.SettingsHelpers:CanRegister(
+      "RegisterVerticalLayoutSubcategory", "RegisterProxySetting", "CreateCheckbox", "RegisterAddOnCategory"
+    )
     or not SettingsPanel
     or not SettingsPanel.GetLayout then
-    return
+    return false
   end
 
   local rootCategory = core.GetRootCategory and core:GetRootCategory()
-  if not rootCategory then return end
+  if not rootCategory then return false end
 
   local definitions = {}
   for _, definition in ipairs(SortedDefinitions()) do
@@ -50,7 +51,7 @@ local function CreateSettingsPanel()
       definitions[#definitions + 1] = definition
     end
   end
-  if #definitions == 0 then return end
+  if #definitions == 0 then return false end
 
   local category = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "General")
   local currentSection
@@ -67,6 +68,8 @@ local function CreateSettingsPanel()
     end
   end
   Settings.RegisterAddOnCategory(category)
+  settingsRegistered = true
+  return true
 end
 
 local module = {
@@ -78,7 +81,7 @@ local module = {
 }
 
 function module:OnEnable()
-  CreateSettingsPanel()
+  core:TryOptionalRegistration("settings.general", CreateSettingsPanel, 10)
 end
 
 core:RegisterModule(module.id, module)

@@ -7,48 +7,83 @@ local Integrations = {}
 FavoriteContacts.Integrations = Integrations
 
 local PANEL_SPACING = 3
+local IsUsableObject = assert(core.IsUsableObject, "WhatevrOCD safe object helpers must load first")
+local SafeMethod = assert(core.SafeMethod, "WhatevrOCD safe object helpers must load first")
+
+local function RunIntegration(id, callback)
+  return core:RunProtected("favoriteContacts.integration." .. id, "Favorite Contacts integration '" .. id .. "'", callback)
+end
+
+local function InstallScriptHook(flags, id, target, event, callback)
+  if flags[id] then return true end
+  local succeeded = SafeMethod(target, "HookScript", event, callback)
+  if succeeded then flags[id] = true end
+  return succeeded
+end
 
 local function IsAddOnLoaded(name)
   return C_AddOns and type(C_AddOns.IsAddOnLoaded) == "function" and C_AddOns.IsAddOnLoaded(name)
 end
 
 local function CapturePoints(frame)
-  if not frame then return nil end
+  if not IsUsableObject(frame) then return nil end
+  local succeeded, count = SafeMethod(frame, "GetNumPoints")
+  if not succeeded or type(count) ~= "number" then return nil end
   local points = {}
-  for index = 1, frame:GetNumPoints() do points[index] = { frame:GetPoint(index) } end
+  for index = 1, count do
+    local values = { SafeMethod(frame, "GetPoint", index) }
+    if not table.remove(values, 1) then return nil end
+    points[index] = values
+  end
   return points
 end
 
 local function RestorePoints(frame, points)
   if not frame or not points then return end
-  frame:ClearAllPoints()
-  for _, point in ipairs(points) do frame:SetPoint(unpack(point)) end
+  if not SafeMethod(frame, "ClearAllPoints") then return false end
+  for _, point in ipairs(points) do
+    if not SafeMethod(frame, "SetPoint", unpack(point)) then return false end
+  end
+  return true
 end
 
 local function ApplyPanelLayout(adapter)
-  if adapter.layoutApplied or not adapter.host or not adapter.container then return end
+  if adapter.layoutApplied then return true end
+  if not adapter.host or not adapter.container then return false end
+  if InCombatLockdown and InCombatLockdown() then return false end
   local host = adapter.host
-  adapter.originalExtraWidth = host:GetAttribute("UIPanelLayout-extraWidth")
-  local originalWidth = tonumber(adapter.originalExtraWidth) or 0
-  host:SetAttribute("UIPanelLayout-extraWidth", originalWidth + adapter.container:GetWidth() + PANEL_SPACING)
-
-  adapter.container:ClearAllPoints()
-  adapter.container:SetPoint("TOPLEFT", host, "TOPRIGHT", PANEL_SPACING, 0)
-  adapter.container:Show()
+  local gotAttribute, originalExtraWidth = SafeMethod(host, "GetAttribute", "UIPanelLayout-extraWidth")
+  local gotWidth, containerWidth = SafeMethod(adapter.container, "GetWidth")
+  if not gotAttribute or not gotWidth or type(containerWidth) ~= "number" then return false end
+  local originalWidth = tonumber(originalExtraWidth) or 0
+  local applied = SafeMethod(host, "SetAttribute", "UIPanelLayout-extraWidth", originalWidth + containerWidth + PANEL_SPACING)
+    and SafeMethod(adapter.container, "ClearAllPoints")
+    and SafeMethod(adapter.container, "SetPoint", "TOPLEFT", host, "TOPRIGHT", PANEL_SPACING, 0)
+    and SafeMethod(adapter.container, "Show")
+  if applied and type(UpdateUIPanelPositions) == "function" then applied = pcall(UpdateUIPanelPositions, host) end
+  if not applied then
+    SafeMethod(host, "SetAttribute", "UIPanelLayout-extraWidth", originalExtraWidth)
+    SafeMethod(adapter.container, "Hide")
+    return false
+  end
+  adapter.originalExtraWidth = originalExtraWidth
   adapter.layoutApplied = true
-  UpdateUIPanelPositions(host)
+  return true
 end
 
 local function RestorePanelLayout(adapter)
   if not adapter.layoutApplied or not adapter.host then return end
-  adapter.host:SetAttribute("UIPanelLayout-extraWidth", adapter.originalExtraWidth)
+  local restored = SafeMethod(adapter.host, "SetAttribute", "UIPanelLayout-extraWidth", adapter.originalExtraWidth)
+  if not restored then return false end
   adapter.originalExtraWidth = nil
   adapter.layoutApplied = false
-  if adapter.container then adapter.container:Hide() end
-  UpdateUIPanelPositions(adapter.host)
+  if adapter.container then SafeMethod(adapter.container, "Hide") end
+  if type(UpdateUIPanelPositions) == "function" then pcall(UpdateUIPanelPositions, adapter.host) end
+  return true
 end
 
-local mail = { enabled = false, attached = false }
+local mail = { enabled = false, attached = false, hooks = {} }
+local SafeShowMail, SafeHideMail
 
 local function SelectMailRecipient(contact)
   if type(MailFrameTab_OnClick) == "function" then MailFrameTab_OnClick(nil, 2) end
@@ -64,48 +99,66 @@ end
 
 local function ShowMail()
   if not mail.enabled or not mail.attached then return end
-  ApplyPanelLayout(mail)
+  if not ApplyPanelLayout(mail) then return end
   if OpenMailFrame and InboxFrame then
     if not mail.openMailPoints then mail.openMailPoints = CapturePoints(OpenMailFrame) end
-    OpenMailFrame:ClearAllPoints()
-    OpenMailFrame:SetPoint("TOPLEFT", InboxFrame, "TOPRIGHT", mail.container:GetWidth() + PANEL_SPACING, 0)
+    local gotWidth, width = SafeMethod(mail.container, "GetWidth")
+    if mail.openMailPoints and gotWidth and type(width) == "number" and SafeMethod(OpenMailFrame, "ClearAllPoints") then
+      SafeMethod(OpenMailFrame, "SetPoint", "TOPLEFT", InboxFrame, "TOPRIGHT", width + PANEL_SPACING, 0)
+    end
   end
 end
 
 local function HideMail()
   UI:HideEditor("mail")
-  if OpenMailFrame and mail.openMailPoints then RestorePoints(OpenMailFrame, mail.openMailPoints) end
-  mail.openMailPoints = nil
+  if OpenMailFrame and mail.openMailPoints and RestorePoints(OpenMailFrame, mail.openMailPoints) then mail.openMailPoints = nil end
   RestorePanelLayout(mail)
+end
+
+SafeShowMail = function() RunIntegration("mailShow", ShowMail) end
+SafeHideMail = function() RunIntegration("mailHide", HideMail) end
+
+local function SafeSelectMailRecipient(contact)
+  RunIntegration("mailRecipient", function() SelectMailRecipient(contact) end)
+end
+
+local function SafeDropMailItem()
+  RunIntegration("mailDrop", DropMailItem)
 end
 
 local function AttachMail()
   if mail.attached or not mail.enabled or not MailFrame or not InboxFrame or not SendMailFrame then return false end
   mail.host = MailFrame
-  mail.container = UI:CreateContainer(
-    "mail",
-    MailFrame,
-    math.max(InboxFrame:GetFrameLevel(), SendMailFrame:GetFrameLevel()),
-    SelectMailRecipient,
-    DropMailItem
-  )
+  if not mail.container then
+    local gotInboxLevel, inboxLevel = SafeMethod(InboxFrame, "GetFrameLevel")
+    local gotSendLevel, sendLevel = SafeMethod(SendMailFrame, "GetFrameLevel")
+    if not gotInboxLevel or not gotSendLevel then return false end
+    local succeeded, container = pcall(UI.CreateContainer, UI,
+      "mail", MailFrame, math.max(inboxLevel, sendLevel), SafeSelectMailRecipient, SafeDropMailItem)
+    if not succeeded then return false end
+    mail.container = container
+  end
   if not mail.container then return false end
-  mail.container:Hide()
-  MailFrame:HookScript("OnShow", ShowMail)
-  MailFrame:HookScript("OnHide", HideMail)
-  mail.attached = true
-  if MailFrame:IsShown() then ShowMail() end
-  return true
+  SafeMethod(mail.container, "Hide")
+  InstallScriptHook(mail.hooks, "show", MailFrame, "OnShow", SafeShowMail)
+  InstallScriptHook(mail.hooks, "hide", MailFrame, "OnHide", SafeHideMail)
+  mail.attached = mail.hooks.show and mail.hooks.hide
+  local gotShown, shown = SafeMethod(MailFrame, "IsShown")
+  if mail.attached and gotShown and shown then SafeShowMail() end
+  return mail.attached
 end
 
 local craft = {
   enabled = false,
   attached = false,
+  hooks = {},
+  callbackFlags = {},
   callbackEvents = {
     "ProfessionsCustomerOrders.RecipeSelected",
     "ProfessionsCustomerOrders.RecraftCategorySelected",
   },
 }
+local SafeShowCraft, SafeHideCraft
 
 local function GetCraftForm()
   return ProfessionsCustomerOrdersFrame and ProfessionsCustomerOrdersFrame.Form
@@ -137,17 +190,36 @@ local function HideCraft()
   RestorePanelLayout(craft)
 end
 
+SafeShowCraft = function() RunIntegration("craftShow", ShowCraft) end
+SafeHideCraft = function() RunIntegration("craftHide", HideCraft) end
+
+local function SafeSelectCraftRecipient(contact)
+  RunIntegration("craftRecipient", function() SelectCraftRecipient(contact) end)
+end
+
 local function RegisterCraftCallbacks()
   if craft.callbacksRegistered or not EventRegistry then return end
   for _, event in ipairs(craft.callbackEvents) do
-    EventRegistry:RegisterCallback(event, ShowCraft, craft)
+    if not craft.callbackFlags[event] then
+      local succeeded = pcall(EventRegistry.RegisterCallback, EventRegistry, event, SafeShowCraft, craft)
+      if succeeded then craft.callbackFlags[event] = true end
+    end
   end
   craft.callbacksRegistered = true
+  for _, event in ipairs(craft.callbackEvents) do
+    if not craft.callbackFlags[event] then craft.callbacksRegistered = false; break end
+  end
+  return craft.callbacksRegistered
 end
 
 local function UnregisterCraftCallbacks()
-  if not craft.callbacksRegistered or not EventRegistry then return end
-  for _, event in ipairs(craft.callbackEvents) do EventRegistry:UnregisterCallback(event, craft) end
+  if not EventRegistry then return end
+  for _, event in ipairs(craft.callbackEvents) do
+    if craft.callbackFlags[event] then
+      local succeeded = pcall(EventRegistry.UnregisterCallback, EventRegistry, event, craft)
+      if succeeded then craft.callbackFlags[event] = nil end
+    end
+  end
   craft.callbacksRegistered = false
 end
 
@@ -155,20 +227,24 @@ local function AttachCraft()
   local form = GetCraftForm()
   if craft.attached or not craft.enabled or not ProfessionsCustomerOrdersFrame or not form then return false end
   craft.host = ProfessionsCustomerOrdersFrame
-  craft.container = UI:CreateContainer(
-    "craftOrder",
-    craft.host,
-    craft.host:GetFrameLevel(),
-    SelectCraftRecipient
-  )
+  if not craft.container then
+    local gotLevel, level = SafeMethod(craft.host, "GetFrameLevel")
+    if not gotLevel then return false end
+    local succeeded, container = pcall(UI.CreateContainer, UI, "craftOrder", craft.host, level, SafeSelectCraftRecipient)
+    if not succeeded then return false end
+    craft.container = container
+  end
   if not craft.container then return false end
-  craft.container:Hide()
-  craft.host:HookScript("OnHide", HideCraft)
-  form:HookScript("OnShow", ShowCraft)
-  form:HookScript("OnHide", HideCraft)
-  craft.attached = true
+  SafeMethod(craft.container, "Hide")
+  InstallScriptHook(craft.hooks, "hostHide", craft.host, "OnHide", SafeHideCraft)
+  InstallScriptHook(craft.hooks, "formShow", form, "OnShow", SafeShowCraft)
+  InstallScriptHook(craft.hooks, "formHide", form, "OnHide", SafeHideCraft)
+  craft.attached = craft.hooks.hostHide and craft.hooks.formShow and craft.hooks.formHide
+  if not craft.attached then return false end
   RegisterCraftCallbacks()
-  if craft.host:IsShown() and form:IsShown() then ShowCraft() end
+  local gotHostShown, hostShown = SafeMethod(craft.host, "IsShown")
+  local gotFormShown, formShown = SafeMethod(form, "IsShown")
+  if gotHostShown and hostShown and gotFormShown and formShown then SafeShowCraft() end
   return true
 end
 
@@ -176,14 +252,16 @@ local loader
 
 local function TryAttachLoadedInterfaces()
   if mail.attached then
-    if mail.host and mail.host:IsShown() then ShowMail() end
+    local gotShown, shown = SafeMethod(mail.host, "IsShown")
+    if gotShown and shown then SafeShowMail() end
   elseif IsAddOnLoaded("Blizzard_MailUI") then
     AttachMail()
   end
 
   if craft.attached then
     RegisterCraftCallbacks()
-    if craft.host and craft.host:IsShown() then ShowCraft() end
+    local gotShown, shown = SafeMethod(craft.host, "IsShown")
+    if gotShown and shown then SafeShowCraft() end
   elseif IsAddOnLoaded("Blizzard_ProfessionsCustomerOrders") then
     AttachCraft()
   end
@@ -221,8 +299,8 @@ end
 
 function Integrations:Shutdown()
   mail.enabled, craft.enabled = false, false
-  HideMail()
-  HideCraft()
+  SafeHideMail()
+  SafeHideCraft()
   UnregisterCraftCallbacks()
   if loader then loader:UnregisterAllEvents() end
 end

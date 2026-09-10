@@ -116,11 +116,9 @@ end
 
 function tracker:AddSettings(category, parentInitializer)
   if not category
-    or not Settings
-    or not Settings.RegisterProxySetting
-    or not Settings.CreateCheckbox
-    or not Settings.CreateDropdown
-    or not Settings.CreateElementInitializer
+    or not core.SettingsHelpers:CanRegister(
+      "RegisterProxySetting", "CreateCheckbox", "CreateDropdown", "CreateElementInitializer", "CreateControlTextContainer"
+    )
     or not SettingsPanel
     or not SettingsPanel.GetLayout then return end
 
@@ -188,15 +186,12 @@ end
 
 function tracker:RegisterSettings()
   if settingsRegistered
-    or not Settings
-    or not Settings.RegisterVerticalLayoutSubcategory
-    or not Settings.RegisterProxySetting
-    or not Settings.CreateCheckbox
-    or not Settings.RegisterAddOnCategory then return end
+    or not core.SettingsHelpers:CanRegister(
+      "RegisterVerticalLayoutSubcategory", "RegisterProxySetting", "CreateCheckbox", "RegisterAddOnCategory"
+    ) then return settingsRegistered == true end
   local rootCategory=core.GetRootCategory and core:GetRootCategory()
-  if not rootCategory then return end
+  if not rootCategory then return false end
 
-  settingsRegistered=true
   local category=Settings.RegisterVerticalLayoutSubcategory(rootCategory,"Stack Tracker")
   local definition=core.generalSettings and core.generalSettings.WHATEVROCD_FEATURE_STACKTRACKER
   local enableInitializer
@@ -207,4 +202,6 @@ function tracker:RegisterSettings()
   end
   self:AddSettings(category,enableInitializer)
   Settings.RegisterAddOnCategory(category)
+  settingsRegistered=true
+  return true
 end

@@ -35,6 +35,8 @@ local EQUIPMENT_FLYOUT_SLOTS = {
 local slotViews = {}
 local backgroundState = {}
 local flyoutButtonStates = setmetatable({}, { __mode = "k" })
+local IsUsableObject = assert(core.IsUsableObject, "WhatevrOCD safe object helpers must load first")
+local SafeMethod = assert(core.SafeMethod, "WhatevrOCD safe object helpers must load first")
 local backgroundNames = {
     "CharacterModelFrameBackgroundOverlay",
     "CharacterModelFrameBackgroundTopLeft",
@@ -44,6 +46,20 @@ local backgroundNames = {
     "CharacterModelFrameBackgroundBottomLeft",
     "CharacterModelFrameBackgroundBottomRight",
 }
+
+local function CaptureFlyoutButton(button)
+    local gotWidth, width = SafeMethod(button, "GetWidth")
+    local gotHeight, height = SafeMethod(button, "GetHeight")
+    local gotCount, count = SafeMethod(button, "GetNumPoints")
+    if not gotWidth or not gotHeight or not gotCount or type(count) ~= "number" then return nil end
+    local points = {}
+    for index = 1, count do
+        local values = { SafeMethod(button, "GetPoint", index) }
+        if not table.remove(values, 1) then return nil end
+        points[index] = values
+    end
+    return { width=width, height=height, points=points }
+end
 
 local function SetFont(fontString, size)
     local font = fontString:GetFont()
@@ -231,31 +247,31 @@ end
 local function ConfigureEquipmentFlyoutButtons()
     for _, slotName in ipairs(EQUIPMENT_FLYOUT_SLOTS) do
         local button = _G["Character" .. slotName .. "PopoutButton"]
-        if button then
+        if IsUsableObject(button) then
             if not flyoutButtonStates[button] then
-                local points = {}
-                for index = 1, button:GetNumPoints() do points[index] = { button:GetPoint(index) } end
-                flyoutButtonStates[button] = { width=button:GetWidth(), height=button:GetHeight(), points=points }
+                flyoutButtonStates[button] = CaptureFlyoutButton(button)
             end
-            button:SetWidth(13)
-            button:ClearAllPoints()
-            button:SetPoint("RIGHT", 11, 0)
+            if flyoutButtonStates[button] then
+                SafeMethod(button, "SetWidth", 13)
+                SafeMethod(button, "ClearAllPoints")
+                SafeMethod(button, "SetPoint", "RIGHT", 11, 0)
+            end
         end
     end
 
     for _, slotName in ipairs({ "MainHandSlot", "SecondaryHandSlot" }) do
         local button = _G["Character" .. slotName .. "PopoutButton"]
-        if button then
-            button:SetHeight(13)
+        if button and flyoutButtonStates[button] then
+            SafeMethod(button, "SetHeight", 13)
         end
     end
 end
 
 function UI:RestoreEquipmentFlyoutButtonStyle()
     for button, state in pairs(flyoutButtonStates) do
-        button:SetSize(state.width, state.height)
-        button:ClearAllPoints()
-        for _, point in ipairs(state.points) do button:SetPoint(unpack(point)) end
+        SafeMethod(button, "SetSize", state.width, state.height)
+        SafeMethod(button, "ClearAllPoints")
+        for _, point in ipairs(state.points) do SafeMethod(button, "SetPoint", unpack(point)) end
     end
     wipe(flyoutButtonStates)
     self.pendingFlyoutButtons = false

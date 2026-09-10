@@ -5,17 +5,14 @@ if not reminder then return end
 local settingsRegistered = false
 
 function reminder:RegisterSettings()
-  if settingsRegistered then return end
-  if not Settings
-    or not Settings.RegisterVerticalLayoutSubcategory
-    or not Settings.RegisterProxySetting
-    or not Settings.CreateCheckbox
-    or not Settings.RegisterAddOnCategory then
-    return
+  if settingsRegistered then return true end
+  if not core.SettingsHelpers:CanRegister(
+    "RegisterVerticalLayoutSubcategory", "RegisterProxySetting", "CreateCheckbox", "RegisterAddOnCategory"
+  ) then
+    return false
   end
   local rootCategory = core.GetRootCategory and core:GetRootCategory()
-  if not rootCategory then return end
-  settingsRegistered = true
+  if not rootCategory then return false end
   local category = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "Pet Reminder")
 
   local function addCheckbox(id, key, label, tooltip)
@@ -43,4 +40,6 @@ function reminder:RegisterSettings()
     "Hide pet reminders while your character is resting."
   )
   Settings.RegisterAddOnCategory(category)
+  settingsRegistered = true
+  return true
 end

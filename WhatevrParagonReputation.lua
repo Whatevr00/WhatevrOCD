@@ -8,6 +8,8 @@ local FALLBACK_STATUS_BAR_TEXTURE = "Interface\\TargetingFrame\\UI-StatusBar"
 local hookInstalled = false
 local loaderFrame
 local active = false
+local reportedEntries = setmetatable({}, { __mode = "k" })
+local globalEntryErrorReported = false
 
 local function GetDatabase()
   WhatevrOCDDB = WhatevrOCDDB or {}
@@ -107,6 +109,10 @@ local function EnhanceReputationEntry(entry)
   local storedRewards = GetStoredRewardCount(hasRewardPending, paragonStorageLevel)
   local baseValue = hasRewardPending and threshold or progress
 
+  for _, method in ipairs({ "UpdateBarValues", "UpdateBarColor", "UpdateBarProgressText", "UpdateReputationStandingText", "TryShowReputationStandingText" }) do
+    if type(reputationBar[method]) ~= "function" then return end
+  end
+
   reputationBar:UpdateBarValues(0, threshold, baseValue)
   reputationBar:UpdateBarColor(PARAGON_COLOR)
   reputationBar:UpdateBarProgressText(FormatProgressText(progress, threshold, storedRewards, tooLowLevelForParagon))
@@ -126,17 +132,35 @@ local function EnhanceReputationEntry(entry)
   overlay:Show()
 end
 
+local function SafeEnhanceReputationEntry(entry)
+  local succeeded, message = xpcall(function() EnhanceReputationEntry(entry) end, function(reason)
+    return tostring(reason) .. (debugstack and ("\n" .. debugstack(2, 20, 20)) or "")
+  end)
+  if succeeded then
+    if type(entry) == "table" then reportedEntries[entry] = nil else globalEntryErrorReported = false end
+    return
+  end
+  local alreadyReported = type(entry) == "table" and reportedEntries[entry] or globalEntryErrorReported
+  if alreadyReported then return end
+  if type(entry) == "table" then reportedEntries[entry] = true else globalEntryErrorReported = true end
+  local handler = geterrorhandler and geterrorhandler()
+  if type(handler) == "function" then handler("WhatevrOCD Paragon Reputation entry failed: " .. tostring(message)) end
+end
+
 local function RefreshReputationFrame()
   local frame = _G.ReputationFrame
-  if frame and frame:IsShown() and type(frame.Update) == "function" then frame:Update() end
+  if frame and type(frame.IsShown) == "function" and type(frame.Update) == "function" then
+    local shown, isShown = pcall(frame.IsShown, frame)
+    if shown and isShown then pcall(frame.Update, frame) end
+  end
 end
 
 local function InstallHook()
   if hookInstalled then return true end
   local mixin = _G.ReputationEntryMixin
   if type(mixin) ~= "table" or type(mixin.Initialize) ~= "function" then return false end
-  hooksecurefunc(mixin, "Initialize", EnhanceReputationEntry)
-  hookInstalled = true
+  hookInstalled = pcall(hooksecurefunc, mixin, "Initialize", SafeEnhanceReputationEntry)
+  if not hookInstalled then return false end
   if loaderFrame then loaderFrame:UnregisterAllEvents() end
   return true
 end

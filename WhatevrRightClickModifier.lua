@@ -44,9 +44,10 @@ local function HandleWorldMouseUp(_, button)
 end
 
 local function EnsureHook()
-  if hookInstalled then return end
-  WorldFrame:HookScript("OnMouseUp", HandleWorldMouseUp)
-  hookInstalled = true
+  if hookInstalled then return true end
+  if not WorldFrame or type(WorldFrame.HookScript) ~= "function" then return false end
+  hookInstalled = pcall(WorldFrame.HookScript, WorldFrame, "OnMouseUp", HandleWorldMouseUp)
+  return hookInstalled
 end
 
 core:RegisterGeneralSetting({

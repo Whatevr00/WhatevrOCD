@@ -1,0 +1,161 @@
+local function Check(condition, message)
+  if not condition then error(message, 2) end
+end
+
+wipe = function(value) for key in pairs(value) do value[key] = nil end end
+local frames = {}
+local function NewRegion()
+  local value = { shown=true }
+  function value:Show() self.shown = true end
+  function value:Hide() self.shown = false end
+  function value:IsShown() return self.shown end
+  function value:SetShown(shown) self.shown = shown == true end
+  function value:GetStringWidth() return 70 end
+  function value:GetWidth() return 26 end
+  function value:GetHeight() return 30 end
+  function value:GetSize() return 108, 30 end
+  function value:GetCenter() return 500, 400 end
+  for _, method in ipairs({
+    "SetSize", "SetPoint", "SetClampedToScreen", "SetMovable", "SetFrameStrata", "SetTexture", "SetWidth",
+    "SetGradient", "SetColorTexture", "SetFontObject", "SetText", "ClearAllPoints", "SetTextColor", "SetHitRectInsets",
+    "EnableMouse", "RegisterForDrag", "StartMoving", "StopMovingOrSizing", "SetScript", "SetAlpha", "SetChecked",
+  }) do value[method] = value[method] or function() end end
+  return value
+end
+
+CreateColor = function() return {} end
+UIParent = NewRegion()
+function UIParent:GetSize() return 1000, 800 end
+CreateFrame = function(_, _, _, template)
+  local frame = NewRegion()
+  frame.events, frame.scripts = {}, {}
+  function frame:RegisterEvent(event) self.events[event] = true end
+  function frame:UnregisterEvent(event) self.events[event] = nil end
+  function frame:UnregisterAllEvents() wipe(self.events) end
+  function frame:SetScript(event, callback) self.scripts[event] = callback end
+  function frame:CreateTexture() return NewRegion() end
+  function frame:CreateFontString() return NewRegion() end
+  if template == "UICheckButtonTemplate" then frame.Text = NewRegion() end
+  frames[#frames + 1] = frame
+  return frame
+end
+
+local function BaseCore()
+  local value = { deferred={} }
+  function value:Defer(key, _, callback, owner) self.deferred[key] = { callback=callback, owner=owner }; return true end
+  function value:CancelDeferred(key) local found=self.deferred[key]~=nil; self.deferred[key]=nil; return found end
+  function value:CancelDeferredOwner(owner)
+    local count=0
+    for key, entry in pairs(self.deferred) do if entry.owner==owner then self.deferred[key]=nil; count=count+1 end end
+    return count
+  end
+  function value:RegisterDatabaseRootKey() end
+  function value:PruneDatabaseTable(database, allowed) for key in pairs(database) do if not allowed[key] then database[key] = nil end end end
+  function value:RegisterGeneralSetting() end
+  function value:RegisterModule(_, module) value.module = module end
+  function value:TryOptionalRegistration(_, callback) return callback() end
+  function value:RunProtected(_, _, callback) return pcall(callback) end
+  return value
+end
+
+-- Auto Quest: the emergency module switch must stop quest events and hide its control without changing its saved feature setting.
+frames = {}
+WhatevrOCDDB = { autoQuest={ enabled=true, x=0, y=-180 } }
+IsLoggedIn = function() return true end
+local questCore = BaseCore()
+assert(loadfile("WhatevrAutoQuest.lua"))("WhatevrOCD", questCore)
+questCore.module:OnEnable()
+local questEvents, questToggle = frames[1], frames[2]
+Check(questEvents.events.GOSSIP_SHOW and questToggle.shown, "Auto Quest must enable events and show its toggle")
+questCore.module:OnDisable()
+Check(not next(questEvents.events) and not questToggle.shown and WhatevrOCDDB.autoQuest.enabled == true, "Auto Quest disable must preserve settings while stopping runtime UI and events")
+for _, frame in ipairs(frames) do Check(not next(frame.events), "Auto Quest disable must also stop pending loader events") end
+questCore.module:OnEnable()
+Check(questEvents.events.GOSSIP_SHOW and questToggle.shown, "Auto Quest must re-enable using its existing frames")
+Check(frames[4].events.ADDON_LOADED, "Auto Quest must restore its pending Edit Mode loader")
+
+-- Auto Potion: inventory listeners, macro work, and events must be reversible.
+frames = {}
+local potionCore = BaseCore()
+local potionCalls = {}
+potionCore.AutoPotion = {
+  InitializeStore=function() end, RegisterSettings=function() end,
+  HaveCatalogCountsChanged=function() return false end, ScheduleMacroUpdate=function() end,
+  HasPendingMacroUpdate=function() return false end, InvalidateMacroIndexes=function() end,
+  StopMacroUpdates=function() potionCalls[#potionCalls + 1] = "stop" end,
+}
+function potionCore:RegisterInventoryBatchListener() potionCalls[#potionCalls + 1] = "listen"; return true end
+function potionCore:UnregisterInventoryBatchListener() potionCalls[#potionCalls + 1] = "unlisten"; return true end
+assert(loadfile("WhatevrAutoPotion.lua"))("WhatevrOCD", potionCore)
+potionCore.module:OnEnable()
+Check(frames[1].events.BAG_UPDATE_DELAYED and potionCore.AutoPotion.enabled, "Auto Potion must enable runtime events")
+potionCore.module:OnDisable()
+Check(not next(frames[1].events) and not potionCore.AutoPotion.enabled and table.concat(potionCalls, ",") == "listen,stop,unlisten", "Auto Potion must fully stop and unregister")
+
+-- Pet Reminder: watcher events remain available after an emergency disable/re-enable.
+frames = {}
+local petCore = BaseCore()
+petCore.PetReminder = {
+  InitializeStore=function() end, InitializeUI=function() end, RegisterSettings=function() end,
+  IsSupportedSpecialization=function() return true end, HideReminder=function() end,
+  InvalidateSpellModel=function() end,
+  EvaluateState=function() return {} end, RenderState=function() end,
+}
+assert(loadfile("WhatevrPetReminder.lua"))("WhatevrOCD", petCore)
+petCore.module:OnEnable()
+Check(frames[1].events.PLAYER_ENTERING_WORLD and petCore.PetReminder.enabled, "Pet Reminder must enable watcher events")
+frames[1].scripts.OnEvent(frames[1], "PLAYER_ENTERING_WORLD")
+Check(next(petCore.deferred) ~= nil, "Pet Reminder must schedule evaluation through its owned queue")
+petCore.module:OnDisable()
+Check(not next(frames[1].events) and not petCore.PetReminder.enabled and not next(petCore.deferred), "Pet Reminder must stop events and owned deferred work")
+petCore.module:OnEnable()
+Check(frames[1].events.PLAYER_ENTERING_WORLD, "Pet Reminder must restore watcher events")
+
+-- Currency: event/listener/slash registrations must all be paired on disable.
+frames = {}
+WhatevrOCDCharDB = {}
+STANDARD_TEXT_FONT = "Fonts\\FRIZQT__.TT"
+CreateFont = function() local font = NewRegion(); function font:SetFont() end; return font end
+local currencyCore = BaseCore()
+currencyCore.CurrencyData = {}
+local currencyCalls = {}
+function currencyCore:RegisterInventoryBatchListener() currencyCalls[#currencyCalls + 1] = "listen"; return true end
+function currencyCore:UnregisterInventoryBatchListener() currencyCalls[#currencyCalls + 1] = "unlisten"; return true end
+function currencyCore:RegisterSlashSubcommand() currencyCalls[#currencyCalls + 1] = "slash"; return true end
+function currencyCore:UnregisterSlashSubcommand() currencyCalls[#currencyCalls + 1] = "unslash"; return true end
+assert(loadfile("WhatevrCurrency.lua"))("WhatevrOCD", currencyCore)
+currencyCore.module:OnEnable()
+local currencyEvents
+for _, frame in ipairs(frames) do if frame.events.PLAYER_ENTERING_WORLD then currencyEvents = frame end end
+Check(currencyEvents and currencyCalls[1] == "listen" and currencyCalls[2] == "slash", "Currency must register runtime inputs")
+currencyEvents.scripts.OnEvent(currencyEvents, "PLAYER_UPDATE_RESTING")
+Check(next(currencyCore.deferred) ~= nil, "Currency must schedule refresh work through its owned queue")
+currencyCore.module:OnDisable()
+Check(not next(currencyEvents.events) and not next(currencyCore.deferred) and table.concat(currencyCalls, ",") == "listen,slash,unlisten,unslash", "Currency must unregister runtime inputs and cancel deferred work")
+
+-- Favorite Contacts: its command exists only while the emergency module switch is enabled.
+frames = {}
+local contactsCore = BaseCore()
+local contactsSlash, contactsOpened
+contactsCore.FavoriteContacts = {
+  Store={ Initialize=function() end, RecordPlayer=function() end },
+  UI={ Initialize=function() end, RefreshAll=function() end, Shutdown=function() end, OpenManager=function() contactsOpened = true end },
+  Options={ RegisterSettings=function() end },
+  Integrations={ Initialize=function() end, Shutdown=function() end },
+}
+function contactsCore:RegisterSlashSubcommand(command, handler) contactsSlash = { command=command, handler=handler }; return true end
+function contactsCore:UnregisterSlashSubcommand(command, handler)
+  if contactsSlash and contactsSlash.command == command and contactsSlash.handler == handler then contactsSlash = nil; return true end
+  return false
+end
+assert(loadfile("WhatevrFavoriteContacts.lua"))("WhatevrOCD", contactsCore)
+contactsCore.module:OnEnable()
+Check(contactsSlash and contactsSlash.command == "contacts", "Favorite Contacts must register its command on enable")
+contactsSlash.handler()
+Check(contactsOpened == true, "the Favorite Contacts command must open its manager")
+contactsCore.module:OnDisable()
+Check(contactsSlash == nil, "Favorite Contacts must unregister its command on disable")
+contactsCore.module:OnEnable()
+Check(contactsSlash and contactsSlash.command == "contacts", "Favorite Contacts must restore its command on re-enable")
+
+print("WhatevrRuntimeLifecycle tests passed")

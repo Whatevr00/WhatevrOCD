@@ -12,8 +12,29 @@ local EVICTION_BATCH = 256
 
 local cache = {}
 local cacheByItemID = {}
+local buildingSnapshots = {}
 local cacheCount = 0
 local accessSerial = 0
+local IsSecretValue = issecretvalue or function() return false end
+
+local function SafeValueCall(func, ...)
+    if type(func) ~= "function" then return false end
+    local succeeded, value = pcall(func, ...)
+    if not succeeded or IsSecretValue(value) then return false end
+    return true, value
+end
+
+local function SafeField(object, field)
+    if type(object) ~= "table" or IsSecretValue(object) then return nil end
+    local succeeded, value = pcall(function() return object[field] end)
+    if not succeeded or IsSecretValue(value) then return nil end
+    return value
+end
+
+local function SafeObjectMethod(object, methodName, ...)
+    local method = SafeField(object, methodName)
+    return SafeValueCall(method, object, ...)
+end
 
 CharacterSheet.TRACKS = {
     { key = "explorer", name = "Explorer" },
@@ -59,7 +80,7 @@ CharacterSheet.ICON_ASSETS = {
 }
 
 local function NormalizeTrackName(trackString)
-    if type(trackString) ~= "string" then
+    if IsSecretValue(trackString) or type(trackString) ~= "string" then
         return nil
     end
 
@@ -77,38 +98,13 @@ local function NormalizeTrackName(trackString)
 end
 
 local function FirstCharacter(value)
-    if type(value) ~= "string" or value == "" then
+    if IsSecretValue(value) or type(value) ~= "string" or value == "" then
         return ""
     end
     if string.utf8sub then
         return string.utf8sub(value, 1, 1)
     end
     return value:sub(1, 1)
-end
-
-local function HasUpgradeTooltipLine(itemLink)
-    if not (C_TooltipInfo and C_TooltipInfo.GetHyperlink) then
-        return nil
-    end
-
-    local tooltipData = C_TooltipInfo.GetHyperlink(itemLink)
-    if not tooltipData or not tooltipData.lines then
-        return nil
-    end
-
-    local upgradeLineType = Enum
-        and Enum.TooltipDataLineType
-        and Enum.TooltipDataLineType.ItemUpgradeLevel
-    if not upgradeLineType then
-        return false
-    end
-
-    for _, line in ipairs(tooltipData.lines) do
-        if line.type == upgradeLineType then
-            return true
-        end
-    end
-    return false
 end
 
 local function RemoveCacheEntry(itemLink)
@@ -142,21 +138,27 @@ end
 
 local function GetDetailedItemLevel(itemLink)
     if C_Item and C_Item.GetDetailedItemLevelInfo then
-        return C_Item.GetDetailedItemLevelInfo(itemLink)
+        local succeeded, value = SafeValueCall(C_Item.GetDetailedItemLevelInfo, itemLink)
+        local readable = succeeded and (value == nil or type(value) == "number")
+        return readable and value or nil, readable
     end
     if GetDetailedItemLevelInfo then
-        return GetDetailedItemLevelInfo(itemLink)
+        local succeeded, value = SafeValueCall(GetDetailedItemLevelInfo, itemLink)
+        local readable = succeeded and (value == nil or type(value) == "number")
+        return readable and value or nil, readable
     end
-    return nil
+    return nil, false
 end
 
 local function BuildSnapshot(itemLink)
-    local itemID = C_Item and C_Item.GetItemIDForItemInfo and C_Item.GetItemIDForItemInfo(itemLink)
-    local itemLevel = GetDetailedItemLevel(itemLink)
-    local upgradeInfo = C_Item and C_Item.GetItemUpgradeInfo and C_Item.GetItemUpgradeInfo(itemLink)
-    local hasUpgradeLine = upgradeInfo and HasUpgradeTooltipLine(itemLink) or false
+    local itemIDSucceeded, itemID = SafeValueCall(C_Item and C_Item.GetItemIDForItemInfo, itemLink)
+    if not itemIDSucceeded or type(itemID) ~= "number" then itemID = nil end
+    local itemLevel, itemLevelSucceeded = GetDetailedItemLevel(itemLink)
+    local upgradeSucceeded, upgradeInfo = SafeValueCall(C_Item and C_Item.GetItemUpgradeInfo, itemLink)
+    if upgradeSucceeded and upgradeInfo ~= nil and type(upgradeInfo) ~= "table" then upgradeSucceeded = false end
+    if not upgradeSucceeded or type(upgradeInfo) ~= "table" then upgradeInfo = nil end
 
-    if itemLevel == nil and upgradeInfo == nil then
+    if not itemLevelSucceeded or not upgradeSucceeded or itemLevel == nil and upgradeInfo == nil then
         return {
             itemLink = itemLink,
             itemID = itemID,
@@ -169,22 +171,22 @@ local function BuildSnapshot(itemLink)
         itemLink = itemLink,
         itemID = itemID,
         itemLevel = itemLevel,
-        pending = upgradeInfo ~= nil and hasUpgradeLine == nil,
-        hasVisibleUpgrade = upgradeInfo ~= nil and hasUpgradeLine == true,
+        pending = false,
+        hasVisibleUpgrade = upgradeInfo ~= nil,
     }
 
     if snapshot.hasVisibleUpgrade then
-        snapshot.currentLevel = upgradeInfo.currentLevel
-        snapshot.maxLevel = upgradeInfo.maxLevel
-        snapshot.maxItemLevel = upgradeInfo.maxItemLevel
-        snapshot.trackString = upgradeInfo.trackString
-        snapshot.trackStringID = upgradeInfo.trackStringID
-        snapshot.trackKey = NormalizeTrackName(upgradeInfo.trackString)
-        snapshot.isMaxUpgrade = upgradeInfo.currentLevel == upgradeInfo.maxLevel
+        snapshot.currentLevel = SafeField(upgradeInfo, "currentLevel")
+        snapshot.maxLevel = SafeField(upgradeInfo, "maxLevel")
+        snapshot.maxItemLevel = SafeField(upgradeInfo, "maxItemLevel")
+        snapshot.trackString = SafeField(upgradeInfo, "trackString")
+        snapshot.trackStringID = SafeField(upgradeInfo, "trackStringID")
+        snapshot.trackKey = NormalizeTrackName(snapshot.trackString)
+        snapshot.isMaxUpgrade = snapshot.currentLevel ~= nil and snapshot.currentLevel == snapshot.maxLevel
 
-        local initial = FirstCharacter(upgradeInfo.trackString)
-        if initial ~= "" and upgradeInfo.currentLevel and upgradeInfo.maxLevel then
-            snapshot.rankText = ("%s%d/%d"):format(initial, upgradeInfo.currentLevel, upgradeInfo.maxLevel)
+        local initial = FirstCharacter(snapshot.trackString)
+        if initial ~= "" and type(snapshot.currentLevel) == "number" and type(snapshot.maxLevel) == "number" then
+            snapshot.rankText = ("%s%d/%d"):format(initial, snapshot.currentLevel, snapshot.maxLevel)
         end
     end
 
@@ -230,12 +232,16 @@ function Model:GetSnapshot(itemLink)
         entry.lastAccess = accessSerial
         return entry.snapshot
     end
+    if buildingSnapshots[itemLink] then return nil end
 
     if cacheCount >= CACHE_LIMIT then
         EvictOldEntries()
     end
 
-    local snapshot = BuildSnapshot(itemLink)
+    buildingSnapshots[itemLink] = true
+    local succeeded, snapshot = pcall(BuildSnapshot, itemLink)
+    buildingSnapshots[itemLink] = nil
+    if not succeeded then error(snapshot, 0) end
     cache[itemLink] = { snapshot = snapshot, lastAccess = accessSerial }
     cacheCount = cacheCount + 1
     if snapshot.itemID then
@@ -245,9 +251,16 @@ function Model:GetSnapshot(itemLink)
     return snapshot
 end
 
+function Model:GetCachedSnapshot(itemLink)
+    if type(itemLink) ~= "string" or itemLink == "" then return nil end
+    local entry = cache[itemLink]
+    return entry and entry.snapshot or nil
+end
+
 function Model:InvalidateAll()
     wipe(cache)
     wipe(cacheByItemID)
+    wipe(buildingSnapshots)
     cacheCount = 0
 end
 
@@ -263,21 +276,40 @@ function Model:InvalidateItemID(itemID)
     return true
 end
 
+function Model:InvalidatePendingItemID(itemID)
+    if not itemID then return false end
+    local itemLinks = cacheByItemID[itemID]
+    if not itemLinks then return false end
+
+    local pendingLinks = {}
+    for itemLink in pairs(itemLinks) do
+        local entry = cache[itemLink]
+        if entry and entry.snapshot and entry.snapshot.pending then
+            pendingLinks[#pendingLinks + 1] = itemLink
+        end
+    end
+    for _, itemLink in ipairs(pendingLinks) do RemoveCacheEntry(itemLink) end
+    return #pendingLinks > 0
+end
+
 function Model:GetItemLink(source)
     if type(source) == "string" then
         return source
     end
-    if type(source) ~= "table" or not C_Item or not C_Item.GetItemLink then
+    if type(source) ~= "table" or IsSecretValue(source) or not C_Item or not C_Item.GetItemLink then
         return nil
     end
 
-    if type(source.HasAnyLocation) ~= "function" or not source:HasAnyLocation() then
+    local locationSucceeded, hasLocation = SafeObjectMethod(source, "HasAnyLocation")
+    if not locationSucceeded or hasLocation ~= true then
         return nil
     end
-    if C_Item.DoesItemExist and not C_Item.DoesItemExist(source) then
+    local existsSucceeded, exists = SafeValueCall(C_Item.DoesItemExist, source)
+    if C_Item.DoesItemExist and (not existsSucceeded or exists ~= true) then
         return nil
     end
-    return C_Item.GetItemLink(source)
+    local succeeded, itemLink = SafeValueCall(C_Item.GetItemLink, source)
+    return succeeded and type(itemLink) == "string" and itemLink or nil
 end
 
 function Model:GetSnapshotForSource(source)
@@ -285,15 +317,13 @@ function Model:GetSnapshotForSource(source)
 end
 
 function Model:CreateEquipmentLocation(slotID)
-    return ItemLocation and ItemLocation.CreateFromEquipmentSlot
-        and ItemLocation:CreateFromEquipmentSlot(slotID)
-        or nil
+    local succeeded, location = SafeValueCall(ItemLocation and ItemLocation.CreateFromEquipmentSlot, ItemLocation, slotID)
+    return succeeded and location or nil
 end
 
 function Model:CreateBagLocation(bagID, slotID)
-    return ItemLocation and ItemLocation.CreateFromBagAndSlot
-        and ItemLocation:CreateFromBagAndSlot(bagID, slotID)
-        or nil
+    local succeeded, location = SafeValueCall(ItemLocation and ItemLocation.CreateFromBagAndSlot, ItemLocation, bagID, slotID)
+    return succeeded and location or nil
 end
 
 function CharacterSheet:GetThemeAsset(snapshot)

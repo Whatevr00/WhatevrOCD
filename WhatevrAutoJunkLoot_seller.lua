@@ -4,9 +4,33 @@ if not junk or not junk.Rules then return end
 
 local seller = {}
 junk.Seller = seller
+local DEFER_OWNER = "autoJunkSeller"
 
 local sessionSerial = 0
 local activeRun
+local IsSecretValue = issecretvalue or function() return false end
+
+local function safeField(value, key)
+  if type(value) ~= "table" or IsSecretValue(value) then return nil end
+  local succeeded, field = pcall(function() return value[key] end)
+  return succeeded and not IsSecretValue(field) and field or nil
+end
+local function safeNumber(value)
+  return type(value) == "number" and value or nil
+end
+
+local function readContainerInfo(bagID, slotID)
+  if not C_Container or type(C_Container.GetContainerItemInfo) ~= "function" then return false end
+  local succeeded, info = pcall(C_Container.GetContainerItemInfo, bagID, slotID)
+  if not succeeded or IsSecretValue(info) then return false end
+  return true, info
+end
+
+local function classifySlot(bagID, slotID, itemInfo)
+  return core:RunProtected("autoJunkSeller.classify", "Auto Junk seller classification", function()
+    return junk.Rules:Classify(bagID, slotID, itemInfo)
+  end)
+end
 
 local reasonLabels = {
   ["bank-managed"] = "bank-managed",
@@ -19,7 +43,8 @@ local reasonLabels = {
 }
 
 local function isMerchantOpen()
-  return MerchantFrame and MerchantFrame:IsShown()
+  local succeeded, shown = core.SafeMethod(MerchantFrame, "IsShown")
+  return succeeded and shown == true
 end
 
 local function getSourceBags()
@@ -45,13 +70,14 @@ end
 
 local function getItemGUID(bagID, slotID)
   if not C_Item or type(C_Item.GetItemGUID) ~= "function" or not ItemLocation then return nil end
-  local location = ItemLocation:CreateFromBagAndSlot(bagID, slotID)
+  local created, location = pcall(ItemLocation.CreateFromBagAndSlot, ItemLocation, bagID, slotID)
+  if not created or not location or IsSecretValue(location) then return nil end
   local succeeded, guid = pcall(C_Item.GetItemGUID, location)
-  return succeeded and guid or nil
+  return succeeded and not IsSecretValue(guid) and guid or nil
 end
 
 local function entryStillMatches(entry, itemInfo)
-  if not itemInfo or itemInfo.itemID ~= entry.itemID then return false end
+  if not itemInfo or safeField(itemInfo, "itemID") ~= entry.itemID then return false end
   if not entry.guid then return true end
   local guid = getItemGUID(entry.bagID, entry.slotID)
   return guid == nil or guid == entry.guid
@@ -76,16 +102,19 @@ local function report(run)
     local reasons = {}
     local ordered = {
       "bank-managed", "refundable", "warbound", "equipment-set", "unbound",
-      "never-sell", "bag-excluded", "no-value",
+      "bag-excluded", "no-value",
     }
     for _, reason in ipairs(ordered) do
       local count = stats.protected[reason]
-      if count and count > 0 then reasons[#reasons + 1] = count .. " " .. reasonLabels[reason] end
+      if count and count > 0 then
+        local label = reasonLabels[reason] or tostring(reason):gsub("%-", " ")
+        reasons[#reasons + 1] = count .. " " .. label
+      end
     end
     if stats.failed > 0 then reasons[#reasons + 1] = stats.failed .. " failed or unresolved" end
     parts[#parts + 1] = ("skipped %d (%s)"):format(skipped, table.concat(reasons, ", "))
   end
-  print("|cff33ff99WhatevrOCD Auto Junk Loot:|r " .. table.concat(parts, "; ") .. ".")
+  core:Print(table.concat(parts, "; ") .. ".", "Auto Junk Loot")
 end
 
 local finishRun
@@ -98,32 +127,39 @@ local function scanBags(run)
   run.unresolvedSlots = 0
 
   for _, bagID in ipairs(sourceBags) do
-    local numSlots = C_Container.GetContainerNumSlots(bagID) or 0
+    local slotsRead, numSlots = pcall(C_Container.GetContainerNumSlots, bagID)
+    numSlots = slotsRead and not IsSecretValue(numSlots) and type(numSlots) == "number" and numSlots or 0
     for slotID = 1, numSlots do
-      local itemInfo = C_Container.GetContainerItemInfo(bagID, slotID)
-      if itemInfo and itemInfo.itemID then
-        local decision, reason = junk.Rules:Classify(bagID, slotID, itemInfo)
+      local readable, itemInfo = readContainerInfo(bagID, slotID)
+      local itemID = readable and safeField(itemInfo, "itemID")
+      if not readable then
+        run.stats.failed = run.stats.failed + 1
+      elseif itemID then
+        local classified, decision, reason = classifySlot(bagID, slotID, itemInfo)
+        if not classified then decision = nil end
         if decision == "sell" then
-          local vendorPrice = junk.Rules:GetVendorPrice(itemInfo)
+          local priced, vendorPrice = core:RunProtected("autoJunkSeller.vendorPrice",
+            "Auto Junk seller vendor-price lookup", function() return junk.Rules:GetVendorPrice(itemInfo) end)
+          vendorPrice = priced and vendorPrice or nil
           if type(vendorPrice) == "number" and vendorPrice > 0 then
             run.queue[#run.queue + 1] = {
               bagID = bagID,
               slotID = slotID,
-              itemID = itemInfo.itemID,
+              itemID = itemID,
               guid = getItemGUID(bagID, slotID),
-              stackCount = itemInfo.stackCount or 1,
+              stackCount = safeNumber(safeField(itemInfo, "stackCount")) or 1,
               vendorPrice = vendorPrice,
               reason = reason,
               lockTimeouts = 0,
             }
           else
-            run.unresolvedIDs[itemInfo.itemID] = true
+            run.unresolvedIDs[itemID] = true
             run.unresolvedSlots = run.unresolvedSlots + 1
           end
         elseif decision == "protect" then
           addProtected(run.stats, reason)
         elseif decision == nil then
-          run.unresolvedIDs[itemInfo.itemID] = true
+          run.unresolvedIDs[itemID] = true
           run.unresolvedSlots = run.unresolvedSlots + 1
         end
       end
@@ -148,9 +184,9 @@ local function rescan(run)
       run.waitingForData[itemID] = true
       junk.Rules:RequestItemData(itemID)
     end
-    C_Timer.After(0.75, function()
+    core:Defer("autoJunkSeller.dataWait", 0.75, function()
       if activeRun == run and run.waitingForData then rescan(run) end
-    end)
+    end, DEFER_OWNER)
   else
     beginQueue(run)
   end
@@ -168,9 +204,10 @@ local function advance(run, sold)
 end
 
 local function pendingChanged(pending)
-  local info = C_Container.GetContainerItemInfo(pending.bagID, pending.slotID)
-  if not info or info.itemID ~= pending.itemID then return true end
-  return info.stackCount ~= pending.stackCount
+  local readable, info = readContainerInfo(pending.bagID, pending.slotID)
+  if not readable then return false end
+  if not info or safeField(info, "itemID") ~= pending.itemID then return true end
+  return safeField(info, "stackCount") ~= pending.stackCount
 end
 
 function seller:CheckPending()
@@ -182,10 +219,11 @@ function seller:CheckPending()
   end
 
   if pending.kind == "lock" then
-    local info = C_Container.GetContainerItemInfo(pending.bagID, pending.slotID)
+    local readable, info = readContainerInfo(pending.bagID, pending.slotID)
+    if not readable then return end
     if not entryStillMatches(pending, info) then
       advance(run, false)
-    elseif not info.isLocked then
+    elseif safeField(info, "isLocked") ~= true then
       run.pending = nil
       processNext(run)
     end
@@ -195,7 +233,7 @@ function seller:CheckPending()
 end
 
 local function scheduleTimeout(run, pending, delay)
-  C_Timer.After(delay, function()
+  core:Defer("autoJunkSeller.pending", delay, function()
     if activeRun ~= run or run.pending ~= pending or run.serial ~= sessionSerial then return end
     seller:CheckPending()
     if run.pending ~= pending then return end
@@ -212,7 +250,7 @@ local function scheduleTimeout(run, pending, delay)
       run.stats.failed = run.stats.failed + 1
       advance(run, false)
     end
-  end)
+  end, DEFER_OWNER)
 end
 
 local function beginSale(run, entry, itemInfo)
@@ -222,7 +260,7 @@ local function beginSale(run, entry, itemInfo)
     slotID = entry.slotID,
     itemID = entry.itemID,
     guid = entry.guid,
-    stackCount = itemInfo.stackCount or entry.stackCount,
+    stackCount = safeNumber(safeField(itemInfo, "stackCount")) or entry.stackCount,
     vendorPrice = entry.vendorPrice,
   }
   run.pending = pending
@@ -249,9 +287,11 @@ processNext = function(run)
       finishRun(run)
       return
     end
-    local itemInfo = C_Container.GetContainerItemInfo(entry.bagID, entry.slotID)
-    if entryStillMatches(entry, itemInfo) then
-      if itemInfo.isLocked then
+    local readable, itemInfo = readContainerInfo(entry.bagID, entry.slotID)
+    if not readable then
+      run.stats.failed = run.stats.failed + 1
+    elseif entryStillMatches(entry, itemInfo) then
+      if safeField(itemInfo, "isLocked") == true then
         local pending = {
           kind = "lock", bagID = entry.bagID, slotID = entry.slotID,
           itemID = entry.itemID, guid = entry.guid,
@@ -261,7 +301,8 @@ processNext = function(run)
         return
       end
 
-      local decision, reason = junk.Rules:Classify(entry.bagID, entry.slotID, itemInfo)
+      local classified, decision, reason = classifySlot(entry.bagID, entry.slotID, itemInfo)
+      if not classified then decision = nil end
       if decision == "sell" then
         beginSale(run, entry, itemInfo)
         return
@@ -278,9 +319,12 @@ end
 finishRun = function(run)
   if activeRun ~= run then return end
   activeRun = nil
-  report(run)
-  junk.Rules:InvalidateEquipmentSets()
-  if junk.RequestBaganatorRefresh then junk:RequestBaganatorRefresh() end
+  core:CancelDeferredOwner(DEFER_OWNER)
+  core:RunProtected("autoJunkSeller.report", "Auto Junk seller summary", function() report(run) end)
+  core:RunProtected("autoJunkSeller.cleanup", "Auto Junk seller cleanup", function()
+    junk.Rules:InvalidateEquipmentSets()
+    if junk.RequestBaganatorRefresh then junk:RequestBaganatorRefresh() end
+  end)
   if core.EndInventoryBatch then core:EndInventoryBatch("autoJunkSeller") end
 end
 
@@ -288,13 +332,13 @@ function seller:ScheduleStart()
   self:Cancel()
   if not junk:GetSetting("autoSell") then return end
   local serial = sessionSerial
-  C_Timer.After(0.35, function()
+  core:Defer("autoJunkSeller.start", 0.35, function()
     if serial ~= sessionSerial or not isMerchantOpen() or not junk.enabled then return end
     local run = { serial = serial, scanPass = 0 }
     activeRun = run
     if core.BeginInventoryBatch then core:BeginInventoryBatch("autoJunkSeller") end
     rescan(run)
-  end)
+  end, DEFER_OWNER)
 end
 
 function seller:OnItemData(itemID)
@@ -304,7 +348,7 @@ function seller:OnItemData(itemID)
   run.waitingForData[itemID] = nil
   if not next(run.waitingForData) then
     run.waitingForData = nil
-    C_Timer.After(0, function() rescan(run) end)
+    core:Defer("autoJunkSeller.rescan", 0, function() rescan(run) end, DEFER_OWNER)
   end
   return true
 end
@@ -315,6 +359,7 @@ end
 
 function seller:Cancel()
   sessionSerial = sessionSerial + 1
+  core:CancelDeferredOwner(DEFER_OWNER)
   activeRun = nil
   if core.EndInventoryBatch then core:EndInventoryBatch("autoJunkSeller") end
 end

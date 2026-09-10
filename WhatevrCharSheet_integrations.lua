@@ -7,6 +7,26 @@ CharacterSheet.Integrations = Integrations
 local BAG_ICON_SIZE = 12
 local BAGANATOR_WIDGET_ID = "whatevr_char_sheet_upgrade_icons"
 local initialized = {}
+local function RunIntegration(id, callback)
+    return core:RunProtected("characterSheet.integration." .. id, "Character Sheet integration '" .. id .. "'", callback)
+end
+
+local function InstallScriptHook(id, target, event, callback)
+    if initialized[id] then return true end
+    if not target or type(target.HookScript) ~= "function" then return false end
+    local succeeded = pcall(target.HookScript, target, event, callback)
+    if succeeded then initialized[id] = true end
+    return succeeded
+end
+
+local function InstallSecureHook(id, target, method, callback)
+    if initialized[id] then return true end
+    local succeeded
+    if method then succeeded = pcall(hooksecurefunc, target, method, callback)
+    else succeeded = pcall(hooksecurefunc, target, callback) end
+    if succeeded then initialized[id] = true end
+    return succeeded
+end
 
 local function IsActive()
     return CharacterSheet.Controller and CharacterSheet.Controller.active == true
@@ -76,6 +96,10 @@ local function RefreshBankButton(button)
         source = CharacterSheet.Model:CreateBagLocation(button:GetBankTabID(), button:GetContainerSlotID())
     end
     CharacterSheet.UI:ApplyUpgradeIcon(button, source, BAG_ICON_SIZE)
+end
+
+local function SafeRefreshBankButton(button)
+    RunIntegration("bank", function() RefreshBankButton(button) end)
 end
 
 function Integrations:RefreshLoot()
@@ -160,7 +184,7 @@ function Integrations:InitializeBaganator()
         return
     end
 
-    Baganator.API.RegisterCornerWidget("Whatevr Upgrade Icons", BAGANATOR_WIDGET_ID, function(text, details)
+    local succeeded = pcall(Baganator.API.RegisterCornerWidget, "Whatevr Upgrade Icons", BAGANATOR_WIDGET_ID, function(text, details)
         text:SetText("")
         if not IsActive() then return false end
         local snapshot = details and details.itemLink
@@ -182,8 +206,10 @@ function Integrations:InitializeBaganator()
         return text
     end, { corner = "top_left", priority = 1 })
 
-    initialized.baganator = true
-    self:RefreshBaganator()
+    if succeeded then
+        initialized.baganator = true
+        self:RefreshBaganator()
+    end
 end
 
 local processedItemLevelLines = setmetatable({}, { __mode = "k" })
@@ -194,22 +220,25 @@ local function GetDisplayedSnapshot(tooltip)
         return nil
     end
     local _, itemLink = TooltipUtil.GetDisplayedItem(tooltip)
-    return CharacterSheet.Model:GetSnapshot(itemLink)
+    return CharacterSheet.Model:GetCachedSnapshot(itemLink)
 end
 
 function Integrations:InitializeTooltips()
     if initialized.tooltips
         or not TooltipDataProcessor
         or not Enum
-        or not Enum.TooltipDataLineType then
+        or not Enum.TooltipDataLineType
+        or type(TooltipDataProcessor.AddLinePreCall) ~= "function" then
         return
     end
 
     local itemLevelType = Enum.TooltipDataLineType.ItemLevel
     local upgradeType = Enum.TooltipDataLineType.ItemUpgradeLevel
-    if itemLevelType then
-        TooltipDataProcessor.AddLinePreCall(itemLevelType, function(tooltip, lineData)
+    if itemLevelType and not initialized.tooltipItemLevel then
+        local succeeded = pcall(TooltipDataProcessor.AddLinePreCall, itemLevelType, function(tooltip, lineData)
+            RunIntegration("tooltipItemLevel", function()
             if not IsActive() then return end
+            if type(lineData) ~= "table" or (issecretvalue and issecretvalue(lineData)) then return end
             if processedItemLevelLines[lineData] then
                 return
             end
@@ -224,12 +253,16 @@ function Integrations:InitializeTooltips()
             if type(lineData.leftText) == "string" then
                 lineData.leftText = lineData.leftText .. "/" .. snapshot.maxItemLevel
             end
+            end)
         end)
+        if succeeded then initialized.tooltipItemLevel = true end
     end
 
-    if upgradeType then
-        TooltipDataProcessor.AddLinePreCall(upgradeType, function(tooltip, lineData)
+    if upgradeType and not initialized.tooltipUpgrade then
+        local succeeded = pcall(TooltipDataProcessor.AddLinePreCall, upgradeType, function(tooltip, lineData)
+            RunIntegration("tooltipUpgrade", function()
             if not IsActive() then return end
+            if type(lineData) ~= "table" or (issecretvalue and issecretvalue(lineData)) then return end
             if processedUpgradeLines[lineData] then
                 return
             end
@@ -244,9 +277,12 @@ function Integrations:InitializeTooltips()
             elseif type(lineData.rightText) == "string" then
                 lineData.rightText = icon .. " " .. lineData.rightText
             end
+            end)
         end)
+        if succeeded then initialized.tooltipUpgrade = true end
     end
-    initialized.tooltips = true
+    initialized.tooltips = (not itemLevelType or initialized.tooltipItemLevel)
+        and (not upgradeType or initialized.tooltipUpgrade)
 end
 
 function Integrations:InitializeBlizzardBags()
@@ -254,12 +290,12 @@ function Integrations:InitializeBlizzardBags()
         return
     end
     if EventRegistry and EventRegistry.RegisterCallback then
-        EventRegistry:RegisterCallback("ContainerFrame.OpenBag", function()
-            if IsActive() then
-                CharacterSheet.Controller:Request("bags")
-            end
+        local succeeded = pcall(EventRegistry.RegisterCallback, EventRegistry, "ContainerFrame.OpenBag", function()
+            RunIntegration("bags", function()
+                if IsActive() then CharacterSheet.Controller:Request("bags") end
+            end)
         end, self)
-        initialized.bags = true
+        if succeeded then initialized.bags = true end
     end
 end
 
@@ -267,56 +303,63 @@ function Integrations:InitializeBank()
     if initialized.bank or not BankPanelItemButtonMixin then
         return
     end
-    hooksecurefunc(BankPanelItemButtonMixin, "Refresh", RefreshBankButton)
-    initialized.bank = true
+    InstallSecureHook("bank", BankPanelItemButtonMixin, "Refresh", SafeRefreshBankButton)
 end
 
 function Integrations:InitializeFlyout()
-    if initialized.flyout or not EquipmentFlyoutFrame then
+    if not EquipmentFlyoutFrame then
         return
     end
-    EquipmentFlyoutFrame:HookScript("OnShow", function()
-        if IsActive() then
-            CharacterSheet.Controller:Request("flyout")
-        end
-        C_Timer.After(0, function()
-            if IsActive() then CharacterSheet.UI:RefreshEquipmentFlyoutButtonStyle() end
+    InstallScriptHook("flyoutShow", EquipmentFlyoutFrame, "OnShow", function()
+        RunIntegration("flyoutShow", function()
+            if IsActive() then CharacterSheet.Controller:Request("flyout") end
+            core:Defer("characterSheet.flyoutStyle", 0, function()
+                if IsActive() then CharacterSheet.UI:RefreshEquipmentFlyoutButtonStyle() end
+            end, "characterSheet")
         end)
     end)
-    EquipmentFlyoutFrame:HookScript("OnHide", function()
-        C_Timer.After(0, function()
-            if IsActive() then CharacterSheet.UI:RefreshEquipmentFlyoutButtonStyle() end
+    InstallScriptHook("flyoutHide", EquipmentFlyoutFrame, "OnHide", function()
+        RunIntegration("flyoutHide", function()
+            core:Defer("characterSheet.flyoutStyle", 0, function()
+                if IsActive() then CharacterSheet.UI:RefreshEquipmentFlyoutButtonStyle() end
+            end, "characterSheet")
         end)
     end)
-    if type(EquipmentFlyout_UpdateItems) == "function" then
-        hooksecurefunc("EquipmentFlyout_UpdateItems", function()
-            if IsActive() then
-                CharacterSheet.Controller:Request("flyout")
-            end
+    if type(EquipmentFlyout_UpdateItems) == "function" and not initialized.flyoutUpdate then
+        InstallSecureHook("flyoutUpdate", "EquipmentFlyout_UpdateItems", nil, function()
+            RunIntegration("flyoutUpdate", function()
+                if IsActive() then CharacterSheet.Controller:Request("flyout") end
+            end)
         end)
     end
-    initialized.flyout = true
+    initialized.flyout = initialized.flyoutShow and initialized.flyoutHide
+        and (type(EquipmentFlyout_UpdateItems) ~= "function" or initialized.flyoutUpdate)
 end
 
 function Integrations:InitializeCharacterFrame()
-    if initialized.character or not CharacterFrame then
+    if not CharacterFrame then
         return
     end
-    CharacterFrame:HookScript("OnShow", function()
-        if not IsActive() then return end
-        CharacterSheet.UI:HideBackground()
-        CharacterSheet.UI:ShowEquipmentFlyoutButtons()
-        if CharacterSheet.Controller then
-            CharacterSheet.Controller:Request("character")
-            CharacterSheet.Controller:Request("background")
-        end
+    InstallScriptHook("characterShow", CharacterFrame, "OnShow", function()
+        RunIntegration("characterShow", function()
+            if not IsActive() then return end
+            CharacterSheet.UI:HideBackground()
+            CharacterSheet.UI:ShowEquipmentFlyoutButtons()
+            if CharacterSheet.Controller then
+                CharacterSheet.Controller:Request("character")
+                CharacterSheet.Controller:Request("background")
+            end
+        end)
     end)
-    if PaperDollSidebarTab1 then
-        PaperDollSidebarTab1:HookScript("OnClick", function()
-            if IsActive() then CharacterSheet.UI:ShowEquipmentFlyoutButtons() end
+    if PaperDollSidebarTab1 and not initialized.paperDollClick then
+        InstallScriptHook("paperDollClick", PaperDollSidebarTab1, "OnClick", function()
+            RunIntegration("paperDollClick", function()
+                if IsActive() then CharacterSheet.UI:ShowEquipmentFlyoutButtons() end
+            end)
         end)
     end
-    initialized.character = true
+    initialized.character = initialized.characterShow
+        and (not PaperDollSidebarTab1 or initialized.paperDollClick)
 end
 
 function Integrations:InitializeAvailable(loadedAddon)

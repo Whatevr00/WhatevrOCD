@@ -3,42 +3,21 @@ local restocking = core.Restocking
 if not restocking then return end
 
 local page
-local displayCache = {}
 local inventoryListenerRegistered = false
 local eventFrame = CreateFrame("Frame")
 local inventoryRefreshPending = false
 local HandleInventoryBatch
-
-local function requestItemData(itemID)
-  if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(itemID) end
-end
-
-local function getDisplay(itemID)
-  local cached = displayCache[itemID]
-  if cached then return cached end
-  local name, link, quality, icon
-  if C_Item and C_Item.GetItemInfo then
-    name, link, quality, _, _, _, _, _, _, icon = C_Item.GetItemInfo(itemID)
-  end
-  if not icon and C_Item and C_Item.GetItemIconByID then icon = C_Item.GetItemIconByID(itemID) end
-  cached = { name = name or ("Item " .. itemID), link = link, quality = quality, icon = icon or 134400 }
-  displayCache[itemID] = cached
-  if not name then requestItemData(itemID) end
-  return cached
-end
 
 local function refreshManager()
   if core.InventoryManager then core.InventoryManager:RefreshSelected() end
 end
 
 local function addRule(value)
-  local parsedItemID = core.ItemOwnership:ParseItemID(value)
+  local parsedItemID = core:ParseItemID(value)
   if parsedItemID and restocking:HasRule(parsedItemID) then return true, true end
   local itemID, duplicate = restocking:AddRule(value, 1, "warband")
   if not itemID then return false end
-  displayCache[itemID] = nil
-  requestItemData(itemID)
-  refreshManager()
+  core.InventoryManager:InvalidateItem(itemID)
   return true, duplicate
 end
 
@@ -59,7 +38,7 @@ function restocking:ShowImport()
     actionText="Import Rules",
     import=function(text) return restocking:ImportRules(text) end,
     summary=function(result)
-      for _, itemID in ipairs(result.changed) do displayCache[itemID] = nil; requestItemData(itemID) end
+      core.InventoryManager:InvalidateItems(result.changed)
       return ("|cff80ff80Added %d; updated %d.|r |cffffcc00Duplicates %d; invalid %d.|r")
         :format(result.added, result.updated, result.duplicate, result.invalid)
     end,
@@ -250,7 +229,7 @@ function restocking:CreateManagerPage(parent)
     local carriedCounts = restocking:BuildCounts(restocking:GetCarriedBags(), rules)
     local entries = {}
     for itemID, rule in pairs(rules) do
-      local display = getDisplay(itemID)
+      local display = core.InventoryManager:GetItemDisplay(itemID)
       entries[#entries + 1] = {
         itemID = itemID, target = rule.target, bank = rule.bank,
         name = display.name, link = display.link, icon = display.icon,
@@ -273,7 +252,6 @@ function restocking:SetManagerEventsEnabled(value)
     if not inventoryListenerRegistered then
       inventoryListenerRegistered = core:RegisterInventoryBatchListener("restockingUI", HandleInventoryBatch) == true
     end
-    eventFrame:RegisterEvent("ITEM_DATA_LOAD_RESULT")
     eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
     eventFrame:RegisterEvent("BANKFRAME_OPENED")
     eventFrame:RegisterEvent("BANKFRAME_CLOSED")
@@ -293,11 +271,7 @@ HandleInventoryBatch = function(active)
   end
 end
 
-eventFrame:SetScript("OnEvent", function(_, event, itemID, succeeded)
-  if event == "ITEM_DATA_LOAD_RESULT" and type(itemID) == "number" then
-    if not restocking:HasRule(itemID) then return end
-    if succeeded then displayCache[itemID] = nil end
-  end
+eventFrame:SetScript("OnEvent", function(_, event)
   if core.InventoryManager:IsEnabled() and page and page:IsShown() then
     if event == "BAG_UPDATE_DELAYED" and core.IsInventoryBatchActive and core:IsInventoryBatchActive() then
       inventoryRefreshPending = true

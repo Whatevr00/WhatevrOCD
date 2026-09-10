@@ -12,9 +12,14 @@ domains:RegisterDomain("integrations", "integrations", DEFAULTS)
 local eventFrame = CreateFrame("Frame")
 local optionHooksInstalled = false
 local barHooksInstalled = false
+local optionHookFlags = {}
+local barHookFlags = {}
 local widgets = setmetatable({}, { __mode="k" })
 local receiver = {}
 local lastPreferZygor
+local function RunIntegration(id, callback)
+  return core:RunProtected("integration." .. id, "integration '" .. id .. "'", callback)
+end
 
 local function Enabled(key)
   return domains:IsEnabled("integrations",key)
@@ -66,8 +71,12 @@ local function ApplyWidget(widget)
   if r then widget.text:SetTextColor(r,g,b,a or 1) end
 end
 
+local function SafeApplyWidget(widget)
+  RunIntegration("bigWigsWidget", function() ApplyWidget(widget) end)
+end
+
 local function RefreshWidgets()
-  for widget in pairs(widgets) do ApplyWidget(widget) end
+  for widget in pairs(widgets) do SafeApplyWidget(widget) end
 end
 
 local function InstallOptionHooks()
@@ -75,21 +84,31 @@ local function InstallOptionHooks()
   local aceGUI=LibStub("AceGUI-3.0",true)
   local base=aceGUI and rawget(aceGUI,"WidgetBase")
   if not base then return end
-  optionHooksInstalled=true
-  hooksecurefunc(base,"SetUserData",function(widget,field)
-    if field~="option" or widget.type~="CheckBox" then return end
-    local option,module,key=widget:GetUserData("option"),widget:GetUserData("module"),widget:GetUserData("key")
-    if not WidgetContext(widget) then return end
-    C_Timer.After(0,function()
-      if widget:GetUserData("option")==option and widget:GetUserData("module")==module and widget:GetUserData("key")==key then ApplyWidget(widget) end
+  if not optionHookFlags.setUserData then
+    optionHookFlags.setUserData=pcall(hooksecurefunc,base,"SetUserData",function(widget,field)
+      RunIntegration("bigWigsSetUserData", function()
+        if field~="option" or widget.type~="CheckBox" then return end
+        local option,module,key=widget:GetUserData("option"),widget:GetUserData("module"),widget:GetUserData("key")
+        if not WidgetContext(widget) then return end
+        core:Defer("integrations.widget." .. tostring(widget), 0, function()
+          RunIntegration("bigWigsDeferredWidget", function()
+            if widget:GetUserData("option")==option and widget:GetUserData("module")==module and widget:GetUserData("key")==key then SafeApplyWidget(widget) end
+          end)
+        end, "integrations")
+      end)
     end)
-  end)
-  hooksecurefunc(base,"Fire",function(widget,event)
-    if event~="OnValueChanged" and event~="OnValueConfirmed" then return end
-    if widget.type=="ColorPicker" then RefreshWidgets(); return end
-    ApplyWidget(widget)
-    if widget.GetUserData then ApplyWidget(widget:GetUserData("master")) end
-  end)
+  end
+  if not optionHookFlags.fire then
+    optionHookFlags.fire=pcall(hooksecurefunc,base,"Fire",function(widget,event)
+      RunIntegration("bigWigsFire", function()
+        if event~="OnValueChanged" and event~="OnValueConfirmed" then return end
+        if widget.type=="ColorPicker" then RefreshWidgets(); return end
+        SafeApplyWidget(widget)
+        if widget.GetUserData then SafeApplyWidget(widget:GetUserData("master")) end
+      end)
+    end)
+  end
+  optionHooksInstalled=optionHookFlags.setUserData and optionHookFlags.fire
 end
 
 local function ApplyBar(_,_,bar,module,key)
@@ -103,11 +122,19 @@ local function ApplyBar(_,_,bar,module,key)
   end
 end
 
+local function SafeApplyBar(_, _, bar, module, key)
+  RunIntegration("bigWigsBar", function() ApplyBar(nil, nil, bar, module, key) end)
+end
+
 local function InstallBarHooks()
   if barHooksInstalled or not _G.BigWigsLoader or type(BigWigsLoader.RegisterMessage)~="function" then return end
-  barHooksInstalled=true
-  BigWigsLoader.RegisterMessage(receiver,"BigWigs_BarCreated",ApplyBar)
-  BigWigsLoader.RegisterMessage(receiver,"BigWigs_BarEmphasized",function(_,_,bar) ApplyBar(nil,nil,bar) end)
+  if not barHookFlags.created then
+    barHookFlags.created=pcall(BigWigsLoader.RegisterMessage,receiver,"BigWigs_BarCreated",SafeApplyBar)
+  end
+  if not barHookFlags.emphasized then
+    barHookFlags.emphasized=pcall(BigWigsLoader.RegisterMessage,receiver,"BigWigs_BarEmphasized",SafeApplyBar)
+  end
+  barHooksInstalled=barHookFlags.created and barHookFlags.emphasized
 end
 
 local function BigWigsEnabled()
@@ -147,5 +174,5 @@ end
 domains:RegisterController("integrations",{
   Initialize=function() RefreshEvents(); ApplyAll() end,
   Apply=function() RefreshEvents(); ApplyAll() end,
-  Disable=function() eventFrame:UnregisterAllEvents(); RefreshWidgets() end,
+  Disable=function() core:CancelDeferredOwner("integrations"); eventFrame:UnregisterAllEvents(); RefreshWidgets() end,
 })

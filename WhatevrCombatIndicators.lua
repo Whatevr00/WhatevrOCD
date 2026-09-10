@@ -216,16 +216,33 @@ local function SetEditMode(active)
 end
 
 local function RegisterEditModeCallbacks()
-  if editMode.registered then return end
-  editMode.registered = true
+  editMode.hooks = editMode.hooks or {}
+  local hooks = editMode.hooks
   if EventRegistry and EventRegistry.RegisterCallback then
-    EventRegistry:RegisterCallback("EditMode.Enter", function() SetEditMode(true) end, "WhatevrOCDIndicators")
-    EventRegistry:RegisterCallback("EditMode.Exit", function() SetEditMode(false) end, "WhatevrOCDIndicators")
+    if not hooks.enter then
+      hooks.enter = pcall(EventRegistry.RegisterCallback, EventRegistry, "EditMode.Enter", function()
+        if domains.active then pcall(SetEditMode, true) end
+      end, "WhatevrOCDIndicators")
+    end
+    if not hooks.exit then
+      hooks.exit = pcall(EventRegistry.RegisterCallback, EventRegistry, "EditMode.Exit", function()
+        if domains.active then pcall(SetEditMode, false) end
+      end, "WhatevrOCDIndicators")
+    end
   end
   if _G.EditModeManagerFrame then
-    EditModeManagerFrame:HookScript("OnShow", function() SetEditMode(true) end)
-    EditModeManagerFrame:HookScript("OnHide", function() SetEditMode(false) end)
+    if not hooks.show and type(EditModeManagerFrame.HookScript) == "function" then
+      hooks.show = pcall(EditModeManagerFrame.HookScript, EditModeManagerFrame, "OnShow", function()
+        if domains.active then pcall(SetEditMode, true) end
+      end)
+    end
+    if not hooks.hide and type(EditModeManagerFrame.HookScript) == "function" then
+      hooks.hide = pcall(EditModeManagerFrame.HookScript, EditModeManagerFrame, "OnHide", function()
+        if domains.active then pcall(SetEditMode, false) end
+      end)
+    end
   end
+  editMode.registered = hooks.enter and hooks.exit and hooks.show and hooks.hide
 end
 
 local function CreateMountFrame()
@@ -361,7 +378,9 @@ local function ShowAlert(text, sound)
   alertFrame.text:SetText(text); alertFrame:Show(); PlayConfiguredSound(sound)
   alertToken = alertToken + 1
   local token = alertToken
-  C_Timer.After(2, function() if alertToken == token and alertFrame and alertFrame:IsShown() and not editMode.active then alertFrame.fade:Play() end end)
+  core:Defer("combatIndicators.alertFade", 2, function()
+    if alertToken == token and alertFrame and alertFrame:IsShown() and not editMode.active then alertFrame.fade:Play() end
+  end, "combatIndicators")
 end
 
 local function IsTracked(collection, spellID)
@@ -378,20 +397,21 @@ local function HandleSuccessfulCast(unit, spellID)
     if GetTime() - lastConfirmedInterrupt <= 0.25 then return end
     interruptToken = interruptToken + 1
     local token = interruptToken
-    C_Timer.After(0.1, function()
+    core:Defer("combatIndicators.interrupt", 0.1, function()
       if domains.active and interruptToken == token then interruptToken = 0; ShowAlert("INTERRUPT FAILED", domains:Get("combatIndicators", "failedInterruptSound")) end
-    end)
+    end, "combatIndicators")
   end
   if domains:Get("combatIndicators", "failedDispelEnabled") and IsTracked(DISPELS, spellID) then
     local attempts = 0
+    local deferKey = "combatIndicators.dispel." .. tostring(spellID)
     local function VerifyDispel()
       if not domains.active or not Enabled("failedActionAlerts") then return end
       if DispelStartedCooldown(spellID) then return end
       attempts = attempts + 1
-      if attempts < 3 then C_Timer.After(0.05, VerifyDispel); return end
+      if attempts < 3 then core:Defer(deferKey, 0.05, VerifyDispel, "combatIndicators"); return end
       ShowAlert("DISPEL FAILED", domains:Get("combatIndicators", "failedDispelSound"))
     end
-    C_Timer.After(0.1, VerifyDispel)
+    core:Defer(deferKey, 0.1, VerifyDispel, "combatIndicators")
   end
 end
 
@@ -422,7 +442,9 @@ local function SetPreyStage(stage)
     preyVisibilityHooks[anchor] = true
     anchor:HookScript("OnHide",function() if preyFrame then preyFrame:Hide() end end)
     anchor:HookScript("OnShow",function()
-      C_Timer.After(0,function() if domains.active and ScanPreyWidgets then ScanPreyWidgets() end end)
+      core:Defer("combatIndicators.preyScan", 0, function()
+        if domains.active and ScanPreyWidgets then ScanPreyWidgets() end
+      end, "combatIndicators")
     end)
   end
   if not Enabled("preyProgressBar") or not stage or not anchor or not anchor:IsShown() then preyFrame:Hide(); return end
@@ -526,5 +548,5 @@ end
 domains:RegisterController("combatIndicators",{
   Initialize=function() RefreshEvents(); ApplyAll() end,
   Apply=function() RefreshEvents(); ApplyAll() end,
-  Disable=function() eventFrame:UnregisterAllEvents(); interruptToken=0; alertToken=alertToken+1; if mountFrame then mountFrame:Hide() end; if cooldownFrame then cooldownFrame.fade:Stop(); cooldownFrame:Hide() end; if alertFrame then alertFrame.fade:Stop(); alertFrame:Hide() end; if preyFrame then preyFrame:Hide() end end,
+  Disable=function() core:CancelDeferredOwner("combatIndicators"); eventFrame:UnregisterAllEvents(); interruptToken=0; alertToken=alertToken+1; if mountFrame then mountFrame:Hide() end; if cooldownFrame then cooldownFrame.fade:Stop(); cooldownFrame:Hide() end; if alertFrame then alertFrame.fade:Stop(); alertFrame:Hide() end; if preyFrame then preyFrame:Hide() end end,
 })

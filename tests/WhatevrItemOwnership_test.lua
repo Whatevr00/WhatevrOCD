@@ -18,6 +18,25 @@ local state = {
 local cleanupCalls = 0
 local failJunkCleanup = false
 local core = {}
+local deferred = {}
+function core:Defer(key, delay, callback, owner)
+  local current = deferred[key]
+  if current then current.callback, current.owner = callback, owner; return true end
+  current = { callback=callback, owner=owner }
+  deferred[key] = current
+  C_Timer.After(delay, function()
+    if deferred[key] ~= current then return end
+    deferred[key] = nil
+    current.callback()
+  end)
+  return true
+end
+function core:ParseItemID(value)
+  if type(value) == "number" then value = math.floor(value); return value > 0 and value or nil end
+  if type(value) ~= "string" then return nil end
+  local itemID = tonumber(value:match("|Hitem:(%d+):") or value:match("item:(%d+)") or value:match("^%s*(%d+)%s*$"))
+  return itemID and itemID > 0 and math.floor(itemID) or nil
+end
 
 core.Restocking = {
   enabled = false,
@@ -53,10 +72,10 @@ chunk("WhatevrOCD", core)
 local ownership = core.ItemOwnership
 local owner = ownership.Owner
 
-Check(ownership:ParseItemID(123.9) == 123, "numeric item IDs must be normalized")
-Check(ownership:ParseItemID("|Hitem:456:0:0|h[Test]|h") == 456, "item links must be parsed centrally")
-Check(ownership:ParseItemID(" 789 ") == 789, "plain item IDs must be parsed centrally")
-Check(ownership:ParseItemID("not an item") == nil, "invalid item values must be rejected")
+Check(core:ParseItemID(123.9) == 123, "numeric item IDs must be normalized")
+Check(core:ParseItemID("|Hitem:456:0:0|h[Test]|h") == 456, "item links must be parsed centrally")
+Check(core:ParseItemID(" 789 ") == 789, "plain item IDs must be parsed centrally")
+Check(core:ParseItemID("not an item") == nil, "invalid item values must be rejected")
 Check(ownership.PERSIST_WHEN_DISABLED == true, "saved ownership must persist while modules are disabled")
 Check(ownership.Priority[owner.RESTOCKING] > ownership.Priority[owner.BANK], "restocking must outrank bank")
 Check(ownership.Priority[owner.BANK] > ownership.Priority[owner.JUNK], "bank must outrank junk")
@@ -122,11 +141,23 @@ Check(notifications == beforeTransactionNotifications + 1, "bulk transaction mus
 Check(lastNotification[107] == owner.JUNK and lastNotification[108] == owner.JUNK, "bulk notification must contain every changed item")
 
 local reportsBeforeFailure = #reported
+local healthyNotificationsBeforeFailure = notifications
 ownership:RegisterListener("failing-test", function() error("simulated listener failure") end)
 ownership:Claim(109, owner.JUNK, function() state.junk[109] = true end)
 Check(#reported == reportsBeforeFailure + 1, "listener failure must be reported once immediately")
 for _ = 1, 3 do table.remove(scheduled, 1)() end
 Check(#reported == reportsBeforeFailure + 2, "repeated listener failures must produce one final aggregate")
+Check(notifications == healthyNotificationsBeforeFailure + 1, "successful listeners must not be called again during another listener's retries")
 ownership:UnregisterListener("failing-test")
+
+state.junk[110] = true
+failJunkCleanup = true
+claimed, status = ownership:Claim(110, owner.BANK, function() state.warband[110] = true end)
+Check(claimed and status == "claimed-pending-reconciliation", "exhaustion test claim must remain authoritative")
+for _ = 1, 3 do table.remove(scheduled, 1)() end
+Check(state.junk[110] == true and #scheduled == 0, "ownership cleanup retries must stop at their bounded limit")
+failJunkCleanup = false
+ownership:Reconcile()
+Check(state.junk[110] == nil, "an explicit later reconciliation must recover after retry exhaustion")
 
 print("WhatevrItemOwnership tests passed")

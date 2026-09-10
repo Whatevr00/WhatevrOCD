@@ -6,9 +6,25 @@ local db
 local totalsFrame
 local auctionsFrame
 local uiAttached = false
-local UpdateTotals
+local totalsFrameReady = false
+local auctionHookInstalled = false
+local UpdateTotals, SafeUpdateTotals
 local runtimeEnabled = false
 local events = CreateFrame("Frame")
+local IsSecretValue = issecretvalue or function() return false end
+
+local function SafeField(value, key)
+  if type(value) ~= "table" or IsSecretValue(value) then return nil end
+  local succeeded, result = pcall(function() return value[key] end)
+  if not succeeded or IsSecretValue(result) then return nil end
+  return result
+end
+
+local function SafeNumber(value)
+  if value == nil or IsSecretValue(value) then return nil end
+  local succeeded, result = pcall(tonumber, value)
+  return succeeded and result or nil
+end
 
 local function EnsureDatabase()
   WhatevrOCDDB = WhatevrOCDDB or {}
@@ -20,37 +36,55 @@ end
 local function GetDatabase() if not db then EnsureDatabase() end; return db end
 
 local function CreateTotalsFrame()
-  if totalsFrame then return totalsFrame end
+  if totalsFrameReady then return totalsFrame end
   auctionsFrame = AuctionHouseFrame and AuctionHouseFrame.AuctionsFrame
   local anchor = auctionsFrame and auctionsFrame.CancelAuctionButton
   if not anchor then return nil end
-  totalsFrame = CreateFrame("Frame", "WhatevrOCD_AuctionTotals", anchor)
-  totalsFrame:SetSize(210, 32)
-  totalsFrame:SetPoint("RIGHT", anchor, "LEFT", -10, 0)
-  totalsFrame.Text = totalsFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  totalsFrame.Text:SetAllPoints()
-  totalsFrame.Text:SetJustifyH("RIGHT")
-  totalsFrame.Text:SetJustifyV("MIDDLE")
+  local candidate = CreateFrame("Frame", nil, anchor)
+  local succeeded, message = pcall(function()
+    candidate:SetSize(210, 32)
+    candidate:SetPoint("RIGHT", anchor, "LEFT", -10, 0)
+    candidate.Text = candidate:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    candidate.Text:SetAllPoints()
+    candidate.Text:SetJustifyH("RIGHT")
+    candidate.Text:SetJustifyV("MIDDLE")
+  end)
+  if not succeeded then
+    if candidate and type(candidate.Hide) == "function" then pcall(candidate.Hide, candidate) end
+    error(message, 0)
+  end
+  totalsFrame = candidate
+  totalsFrameReady = true
   return totalsFrame
 end
 
 local function AttachAuctionHouseUI()
   if uiAttached then return true end
-  auctionsFrame = AuctionHouseFrame and AuctionHouseFrame.AuctionsFrame
-  if not auctionsFrame or not CreateTotalsFrame() then return false end
-  auctionsFrame:HookScript("OnShow", function() UpdateTotals() end)
-  uiAttached = true
-  return true
+  local succeeded, attached = core:RunProtected("auctionHouse.attachment", "Auction House attachment", function()
+    auctionsFrame = AuctionHouseFrame and AuctionHouseFrame.AuctionsFrame
+    if not auctionsFrame or not CreateTotalsFrame() then return false end
+    if not auctionHookInstalled then
+      auctionHookInstalled = pcall(auctionsFrame.HookScript, auctionsFrame, "OnShow", function() SafeUpdateTotals() end)
+    end
+    uiAttached = totalsFrameReady and auctionHookInstalled
+    return uiAttached
+  end)
+  return succeeded and attached == true
 end
 
 local function CalculateTotals()
+  if not C_AuctionHouse or type(C_AuctionHouse.GetOwnedAuctions) ~= "function" then return nil end
+  local succeeded, auctions = pcall(C_AuctionHouse.GetOwnedAuctions)
+  if not succeeded or type(auctions) ~= "table" or IsSecretValue(auctions) then return nil end
   local sold, listed = 0, 0
-  for _, auction in ipairs(C_AuctionHouse.GetOwnedAuctions() or {}) do
-    local amount = tonumber(auction.buyoutAmount) or 0
-    if auction.status == Enum.AuctionStatus.Sold then
+  for _, auction in ipairs(auctions) do
+    local amount = SafeNumber(SafeField(auction, "buyoutAmount")) or 0
+    local quantity = SafeNumber(SafeField(auction, "quantity")) or 0
+    local status = SafeField(auction, "status")
+    if status == Enum.AuctionStatus.Sold then
       sold = sold + amount
     else
-      listed = listed + amount * (tonumber(auction.quantity) or 0)
+      listed = listed + amount * quantity
     end
   end
   return sold, listed
@@ -64,13 +98,21 @@ UpdateTotals = function()
   if not AttachAuctionHouseUI() then return end
   totalsFrame:Show()
   if not auctionsFrame:IsShown() then return end
-  if C_AuctionHouse.HasFullOwnedAuctionResults
-    and not C_AuctionHouse.HasFullOwnedAuctionResults() then
-    totalsFrame.Text:SetText("Loading auction totals…")
-    return
+  if C_AuctionHouse.HasFullOwnedAuctionResults then
+    local succeeded, complete = pcall(C_AuctionHouse.HasFullOwnedAuctionResults)
+    if not succeeded or IsSecretValue(complete) then totalsFrame.Text:SetText("Auction totals unavailable"); return end
+    if not complete then totalsFrame.Text:SetText("Loading auction totals…"); return end
   end
   local sold, listed = CalculateTotals()
+  if sold == nil then totalsFrame.Text:SetText("Auction totals unavailable"); return end
   totalsFrame.Text:SetText(("Sold: %s\nListed: %s"):format(GetMoneyString(sold, true), GetMoneyString(listed, true)))
+end
+
+SafeUpdateTotals = function()
+  local succeeded = core:RunProtected("auctionHouse.totals", "Auction House totals", UpdateTotals)
+  if succeeded then return true end
+  if totalsFrame and totalsFrame.Text then pcall(totalsFrame.Text.SetText, totalsFrame.Text, "Auction totals unavailable") end
+  return false
 end
 
 local function RefreshEvents()
@@ -93,9 +135,9 @@ events:SetScript("OnEvent", function(self, event, loadedAddon)
     AttachAuctionHouseUI()
   elseif event == "AUCTION_HOUSE_SHOW" then
     AttachAuctionHouseUI()
-    UpdateTotals()
+    SafeUpdateTotals()
   elseif auctionsFrame and auctionsFrame:IsShown() then
-    UpdateTotals()
+    SafeUpdateTotals()
   end
 end)
 
@@ -111,7 +153,7 @@ core:RegisterGeneralSetting({
   set = function(value)
     GetDatabase().showOwnedAuctionTotals = value == true
     RefreshEvents()
-    UpdateTotals()
+    SafeUpdateTotals()
   end,
 })
 

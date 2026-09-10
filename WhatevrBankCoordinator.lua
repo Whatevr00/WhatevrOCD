@@ -12,6 +12,10 @@ local activeCycle
 local pending
 local retryAfterCombat = false
 local retryAfterCursor = false
+local DEFER_OWNER = "bankCoordinator"
+local TIMEOUT_KEY = "bankCoordinator.transferTimeout"
+local UNLOCK_KEY = "bankCoordinator.unlock"
+local START_KEY = "bankCoordinator.start"
 
 local function cursorIsEmpty()
   return not GetCursorInfo or GetCursorInfo() == nil
@@ -41,6 +45,19 @@ local function reportError(message)
   if type(handler) == "function" then handler(message) end
 end
 
+local IsSecretValue = issecretvalue or function() return false end
+local function readContainerSlot(bag, slot)
+  if not C_Container or type(C_Container.GetContainerItemInfo) ~= "function" then return false end
+  local succeeded, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+  if not succeeded or IsSecretValue(info) then return false end
+  if info == nil then return true, nil end
+  local fieldsRead, itemID, stackCount, isLocked = pcall(function()
+    return info.itemID, info.stackCount, info.isLocked
+  end)
+  if not fieldsRead or IsSecretValue(itemID) or IsSecretValue(stackCount) or IsSecretValue(isLocked) then return false end
+  return true, itemID, type(stackCount) == "number" and stackCount or 0, isLocked == true
+end
+
 local function invokeCallback(callback, succeeded, reason, serial)
   if type(callback) ~= "function" then return true end
   local callbackSucceeded, errorMessage = xpcall(function()
@@ -66,15 +83,33 @@ local function cancelPending()
   pending = nil
 end
 
+local function finalizeCycle(cycle, reason)
+  if not cycle or cycle.finalized then return end
+  cycle.finalized = true
+  for _, phase in ipairs(cycle.phaseList or {}) do
+    if type(phase.finalizer) == "function" then
+      local succeeded, message = xpcall(function()
+        phase.finalizer(cycle.serial, reason)
+      end, function(errorMessage)
+        return ("WhatevrOCD bank phase '%s' finalizer failed: %s"):format(phase.id, tostring(errorMessage))
+      end)
+      if not succeeded then reportError(message) end
+    end
+  end
+end
+
 function coordinator:IsCycleActive(serial)
   return activeCycle ~= nil and activeCycle.serial == serial and cycleSerial == serial
 end
 
-function coordinator:CancelCycle()
+function coordinator:CancelCycle(reason)
+  local cycle = activeCycle
   cycleSerial = cycleSerial + 1
-  if activeCycle and core.EndInventoryBatch then core:EndInventoryBatch("bankCoordinator") end
+  core:CancelDeferredOwner(DEFER_OWNER)
+  if cycle and core.EndInventoryBatch then core:EndInventoryBatch("bankCoordinator") end
   activeCycle = nil
   cancelPending()
+  finalizeCycle(cycle, reason or "cancelled")
 end
 
 local runNextPhase
@@ -96,6 +131,7 @@ runNextPhase = function(cycle)
   if not phase then
     activeCycle = nil
     if core.EndInventoryBatch then core:EndInventoryBatch("bankCoordinator") end
+    finalizeCycle(cycle, "complete")
     return
   end
 
@@ -130,7 +166,7 @@ function coordinator:StartCycle()
     end)
     if not succeeded then reportError(corrected); return end
     if corrected > 0 then
-      print(("|cff80c0ffWhatevrOCD|r: Corrected %d item ownership conflict%s before bank transfers."):format(
+      core:Print(("Corrected %d item ownership conflict%s before bank transfers."):format(
         corrected, corrected == 1 and "" or "s"
       ))
     end
@@ -153,23 +189,26 @@ function coordinator:StartCycle()
 end
 
 local function sourceChanged(operation)
-  local info = C_Container.GetContainerItemInfo(operation.sourceBag, operation.sourceSlot)
-  if not info or info.itemID ~= operation.itemID then return true end
-  return (info.stackCount or 0) <= operation.sourceCount - operation.amount
+  local readable, itemID, stackCount = readContainerSlot(operation.sourceBag, operation.sourceSlot)
+  if not readable then return false end
+  if itemID ~= operation.itemID then return true end
+  return stackCount <= operation.sourceCount - operation.amount
 end
 
 local function destinationChanged(operation)
   if type(operation.destinationBag) ~= "number" or type(operation.destinationSlot) ~= "number" then
     return false
   end
-  local info = C_Container.GetContainerItemInfo(operation.destinationBag, operation.destinationSlot)
-  return info and info.itemID == operation.itemID
-    and (info.stackCount or 0) >= operation.destinationCount + operation.amount
+  local readable, itemID, stackCount = readContainerSlot(operation.destinationBag, operation.destinationSlot)
+  return readable and itemID == operation.itemID
+    and stackCount >= operation.destinationCount + operation.amount
 end
 
 local function completePending(operation, succeeded, reason)
   if pending ~= operation then return end
   pending = nil
+  core:CancelDeferred(TIMEOUT_KEY)
+  core:CancelDeferred(UNLOCK_KEY)
   invokeCallback(operation.callback, succeeded, reason, operation.serial)
 end
 
@@ -178,10 +217,11 @@ function coordinator:CheckPending()
   if not operation or not self:IsCycleActive(operation.serial) then return end
 
   if operation.waitingForUnlock then
-    local info = C_Container.GetContainerItemInfo(operation.sourceBag, operation.sourceSlot)
-    if not info or info.itemID ~= operation.itemID then
+    local readable, itemID, _, isLocked = readContainerSlot(operation.sourceBag, operation.sourceSlot)
+    if not readable then return end
+    if itemID ~= operation.itemID then
       completePending(operation, false, "moved")
-    elseif not info.isLocked then
+    elseif not isLocked then
       pending = nil
       self:ExecuteTransfer(operation.action, operation.callback, operation.serial)
     end
@@ -198,15 +238,15 @@ function coordinator:CheckPending()
 end
 
 local function scheduleTimeout(operation, delay)
-  C_Timer.After(delay, function()
+  core:Defer(TIMEOUT_KEY, delay, function()
     if pending ~= operation or not coordinator:IsCycleActive(operation.serial) then return end
     coordinator:CheckPending()
     if pending ~= operation then return end
     completePending(operation, false, operation.waitingForUnlock and "locked" or "timeout")
-  end)
+  end, DEFER_OWNER)
 end
 
-local function placeTransfer(operation, info)
+local function placeTransfer(operation)
   local action = operation.action
   if not action.destinationBag or not action.destinationSlot then return false, "destination" end
 
@@ -247,9 +287,13 @@ function coordinator:ExecuteTransfer(action, callback, serial)
     return
   end
 
-  local info = C_Container.GetContainerItemInfo(action.sourceBag, action.sourceSlot)
+  local sourceReadable, sourceItemID, sourceCount, sourceLocked = readContainerSlot(action.sourceBag, action.sourceSlot)
   local amount = math.floor(tonumber(action.amount) or 0)
-  if not info or info.itemID ~= action.itemID or amount < 1 or amount > (info.stackCount or 0) then
+  if not sourceReadable then
+    invokeCallback(callback, false, "unreadable", serial)
+    return
+  end
+  if sourceItemID ~= action.itemID or amount < 1 or amount > sourceCount then
     invokeCallback(callback, false, "changed", serial)
     return
   end
@@ -261,21 +305,24 @@ function coordinator:ExecuteTransfer(action, callback, serial)
     sourceBag = action.sourceBag,
     sourceSlot = action.sourceSlot,
     itemID = action.itemID,
-    sourceCount = info.stackCount,
+    sourceCount = sourceCount,
     amount = amount,
   }
   if type(action.destinationBag) == "number" and type(action.destinationSlot) == "number" then
-    local destinationInfo = C_Container.GetContainerItemInfo(action.destinationBag, action.destinationSlot)
-    if destinationInfo and (action.requireEmptyDestination or destinationInfo.itemID ~= action.itemID) then
+    local destinationReadable, destinationItemID, destinationCount = readContainerSlot(action.destinationBag, action.destinationSlot)
+    if not destinationReadable then
+      invokeCallback(callback, false, "destination unreadable", serial)
+      return
+    end
+    if destinationItemID and (action.requireEmptyDestination or destinationItemID ~= action.itemID) then
       invokeCallback(callback, false, "destination changed", serial)
       return
     end
     operation.destinationBag = action.destinationBag
     operation.destinationSlot = action.destinationSlot
-    operation.destinationCount = destinationInfo and destinationInfo.itemID == action.itemID
-      and (destinationInfo.stackCount or 0) or 0
+    operation.destinationCount = destinationItemID == action.itemID and destinationCount or 0
   end
-  if info.isLocked then
+  if sourceLocked then
     operation.waitingForUnlock = true
     pending = operation
     operation.unlockAttemptsRemaining = 100
@@ -288,16 +335,16 @@ function coordinator:ExecuteTransfer(action, callback, serial)
         completePending(operation, false, "locked")
         return
       end
-      C_Timer.After(0.1, awaitUnlock)
+      core:Defer(UNLOCK_KEY, 0.1, awaitUnlock, DEFER_OWNER)
     end
-    C_Timer.After(0.1, awaitUnlock)
+    core:Defer(UNLOCK_KEY, 0.1, awaitUnlock, DEFER_OWNER)
     return
   end
 
   pending = operation
   local succeeded, reason
   if action.mode == "placed" then
-    succeeded, reason = placeTransfer(operation, info)
+    succeeded, reason = placeTransfer(operation)
   else
     succeeded = pcall(
       C_Container.UseContainerItem,
@@ -337,13 +384,14 @@ local function updateRuntime()
   end
 end
 
-function coordinator:RegisterPhase(id, priority, handler)
-  if type(id) ~= "string" or id == "" or type(handler) ~= "function" then return end
+function coordinator:RegisterPhase(id, priority, handler, finalizer)
+  if type(id) ~= "string" or id == "" or type(handler) ~= "function"
+    or (finalizer ~= nil and type(finalizer) ~= "function") then return end
   if phases[id] then
     reportError(("WhatevrOCD duplicate bank phase registration '%s'"):format(id))
     return false
   end
-  phases[id] = { id=id, enabled=false, priority=tonumber(priority) or 100, handler=handler }
+  phases[id] = { id=id, enabled=false, priority=tonumber(priority) or 100, handler=handler, finalizer=finalizer }
   return true
 end
 
@@ -363,9 +411,9 @@ eventFrame:SetScript("OnEvent", function(_, event)
     bankOpen = true
     retryAfterCombat = false
     retryAfterCursor = false
-    C_Timer.After(0.15, function()
+    core:Defer(START_KEY, 0.15, function()
       if bankOpen then coordinator:StartCycle() end
-    end)
+    end, DEFER_OWNER)
   elseif event == "BANKFRAME_CLOSED" then
     bankOpen = false
     retryAfterCombat = false
@@ -377,12 +425,12 @@ eventFrame:SetScript("OnEvent", function(_, event)
   elseif event == "PLAYER_REGEN_ENABLED" then
     if retryAfterCombat and bankOpen then
       retryAfterCombat = false
-      C_Timer.After(0.1, function() if bankOpen then coordinator:StartCycle() end end)
+      core:Defer(START_KEY, 0.1, function() if bankOpen then coordinator:StartCycle() end end, DEFER_OWNER)
     end
   elseif event == "CURSOR_CHANGED" then
     if retryAfterCursor and bankOpen and cursorIsEmpty() then
       retryAfterCursor = false
-      C_Timer.After(0, function() if bankOpen then coordinator:StartCycle() end end)
+      core:Defer(START_KEY, 0, function() if bankOpen then coordinator:StartCycle() end end, DEFER_OWNER)
     end
   else
     coordinator:CheckPending()

@@ -31,9 +31,9 @@ local function onEvent(self, event, ...)
   elseif event == "BAG_SLOT_FLAGS_UPDATED" then
     junk:RequestBaganatorRefresh()
   elseif event == "ITEM_DATA_LOAD_RESULT" or event == "GET_ITEM_INFO_RECEIVED" then
-    local itemID = ...
-    local relevant = junk.Rules:InvalidateItemData(itemID)
-    junk:OnItemData(itemID)
+    local itemID, succeeded = ...
+    if succeeded == false then return end
+    local relevant = junk.Rules:InvalidatePendingItemData(itemID)
     relevant = junk.Seller:OnItemData(itemID) or relevant
     if relevant then junk:RequestBaganatorRefresh() end
   end

@@ -49,10 +49,6 @@ end
 
 manager:RegisterPage("junk", 10, CreatePage)
 
-function junk:OnItemData(itemID)
-  if itemID then manager:InvalidateItem(itemID) end
-end
-
 function junk:ShowExport(scope)
   if not manager:IsEnabled() then return end
   local label = scope == "warband" and "Warband Junk" or "Character Junk"
@@ -84,7 +80,7 @@ function junk:UpdateMerchantButton()
   if not merchantButton then
     merchantButton = CreateFrame("Button", nil, MerchantFrame, "SharedButtonTemplate")
     merchantButton:SetSize(128, 32)
-    merchantButton:SetText("Inventory Manager")
+    merchantButton:SetText("Junk List")
     merchantButton:SetScript("OnClick", function() manager:Toggle("junk") end)
   end
   merchantButton:ClearAllPoints()

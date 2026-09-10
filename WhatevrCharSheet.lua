@@ -6,7 +6,6 @@ local inventoryListenerRegistered = false
 local Controller = {
     dirty = {},
     dirtyEquipmentSlots = {},
-    scheduled = false,
     active = false,
 }
 CharacterSheet.Controller = Controller
@@ -35,14 +34,9 @@ function Controller:Request(kind, value)
         self.dirty[kind or "all"] = true
     end
 
-    if self.scheduled then
-        return
-    end
-    self.scheduled = true
-    C_Timer.After(0, function()
-        self.scheduled = false
+    core:Defer("characterSheet.flush", 0, function()
         self:Flush()
-    end)
+    end, "characterSheet")
 end
 
 function Controller:Flush()
@@ -87,8 +81,9 @@ end
 
 local eventFrame = CreateFrame("Frame")
 
-local function RefreshAfterItemData(itemID)
-    if CharacterSheet.Model:InvalidateItemID(itemID) then Controller:Request("all") end
+local function RefreshAfterItemData(itemID, succeeded)
+    if succeeded == false then return end
+    if CharacterSheet.Model:InvalidatePendingItemID(itemID) then Controller:Request("all") end
 end
 
 local function RequestInventoryRefresh()
@@ -180,12 +175,13 @@ function module:OnEnable()
     end
     RegisterEvents()
     CharacterSheet.Integrations:InitializeAvailable()
-    CharacterSheet.Options:Register()
+    core:TryOptionalRegistration("settings.characterSheet", function() return CharacterSheet.Options:Register() end, 20)
     CharacterSheet.UI:HideBackground()
     Controller:Request("all")
 end
 
 function module:OnDisable()
+    core:CancelDeferredOwner("characterSheet")
     Controller.active = false
     inventoryRefreshPending = false
     if inventoryListenerRegistered then
