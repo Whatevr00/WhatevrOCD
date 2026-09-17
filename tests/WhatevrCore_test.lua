@@ -4,6 +4,7 @@ end
 
 wipe = function(value) for key in pairs(value) do value[key] = nil end end
 SlashCmdList = {}
+issecretvalue = function(value) return type(value) == "table" and value.secret == true end
 local timers, errors, messages = {}, {}, {}
 C_Timer = { After=function(_, callback) timers[#timers + 1] = callback end }
 geterrorhandler = function() return function(message) errors[#errors + 1] = message end end
@@ -23,6 +24,9 @@ end
 local core = {}
 assert(loadfile("WhatevrOCD.lua"))("WhatevrOCDTest", core)
 Check(core:ParseItemID("|Hitem:321:0|h[Test]|h") == 321, "core item parsing must accept links")
+local safeObject={ Read=function() return "visible",nil,{ secret=true } end }
+Check(core.SafeMethod(safeObject,"Read") == false,"safe object calls must reject secret values in any return position")
+Check(core.SafeField({ value={ secret=true } },"value") == false,"safe field reads must reject secret values")
 
 local protectedAttempts = 0
 local errorsBeforeProtected = #errors
@@ -48,6 +52,15 @@ core:Defer("test", 0, function() deferredValue = 2 end)
 Check(#timers == 1, "a keyed deferred callback must coalesce")
 table.remove(timers, 1)()
 Check(deferredValue == 2, "the newest coalesced callback must run")
+local errorsBeforeDeferredFailure = #errors
+for _ = 1, 2 do
+  core:Defer("failing", 0, function() error("expected deferred failure") end)
+  table.remove(timers, 1)()
+end
+Check(#errors == errorsBeforeDeferredFailure + 1, "repeated failures for one deferred key must report once")
+core:Defer("failing", 0, function() end); table.remove(timers, 1)()
+core:Defer("failing", 0, function() error("expected recovered deferred failure") end); table.remove(timers, 1)()
+Check(#errors == errorsBeforeDeferredFailure + 2, "a successful deferred callback must reset failure suppression")
 core:Defer("cancel", 0, function() deferredValue = 3 end)
 Check(core:CancelDeferred("cancel"), "a pending deferred callback must be cancellable")
 table.remove(timers, 1)()
@@ -65,6 +78,30 @@ local errorsBeforeInvalidDeferred = #errors
 Check(core:Defer("invalid-owner", 0, function() end, {}) == false, "non-string deferred owners must be rejected")
 Check(core:Defer("invalid-delay", math.huge, function() end, "owner") == false, "non-finite deferred delays must be rejected")
 Check(#errors == errorsBeforeInvalidDeferred + 2, "invalid deferred metadata must report both failures")
+
+local refreshCalls, failRefresh = {}, true
+Baganator = { API={ RequestItemButtonsRefresh=function(reasons)
+  if failRefresh then error("expected refresh failure") end
+  refreshCalls[#refreshCalls + 1] = reasons and table.concat(reasons, ",") or "full"
+end } }
+core:RequestBaganatorRefresh("z")
+core:RequestBaganatorRefresh("a")
+table.remove(timers, 1)()
+failRefresh = false
+core:RequestBaganatorRefresh("m")
+table.remove(timers, 1)()
+Check(refreshCalls[1] == "a,m,z", "failed Baganator refresh reasons must be retained and delivered in stable order")
+local reentrant = true
+Baganator.API.RequestItemButtonsRefresh = function(reasons)
+  refreshCalls[#refreshCalls + 1] = reasons and table.concat(reasons, ",") or "full"
+  if reentrant then reentrant = false; core:RequestBaganatorRefresh("same") end
+end
+core:RequestBaganatorRefresh("same")
+table.remove(timers, 1)()
+table.remove(timers, 1)()
+Check(refreshCalls[#refreshCalls - 1] == "same" and refreshCalls[#refreshCalls] == "same",
+  "a re-entrant Baganator refresh must survive cleanup of the request currently being delivered")
+Baganator = nil
 
 local optionalAttempts = 0
 local errorsBeforeOptional = #errors

@@ -1,4 +1,5 @@
 local _, core = ...
+local Unpack = unpack or table.unpack
 
 local CharacterSheet = core.CharacterSheet
 local inventoryRefreshPending = false
@@ -13,6 +14,11 @@ CharacterSheet.Controller = Controller
 local function ResetDirtyState(controller)
     wipe(controller.dirty)
     wipe(controller.dirtyEquipmentSlots)
+end
+
+function Controller:InvalidateDisplayCache()
+    CharacterSheet.Model:InvalidateAll()
+    CharacterSheet.UI:ClearAllSignatures()
 end
 
 function Controller:Request(kind, value)
@@ -102,14 +108,14 @@ local function HandleInventoryBatch(active)
     end
 end
 
-eventFrame:SetScript("OnEvent", function(_, event, ...)
+local function DispatchEvent(_, event, ...)
     if event == "PLAYER_ENTERING_WORLD" then
-        CharacterSheet.Model:InvalidateAll()
+        Controller:InvalidateDisplayCache()
         CharacterSheet.Integrations:InitializeAvailable()
         Controller:Request("all")
     elseif event == "PLAYER_EQUIPMENT_CHANGED" then
-        local slotID = ...
-        Controller:Request("equipmentSlot", slotID)
+        Controller:InvalidateDisplayCache()
+        Controller:Request("character")
         Controller:Request("flyout")
     elseif event == "BAG_UPDATE_DELAYED" then
         RequestInventoryRefresh()
@@ -133,6 +139,13 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
             Controller:Request("baganator")
         end
     end
+end
+
+eventFrame:SetScript("OnEvent",function(frame,event,...)
+    local arguments={ n=select("#",...), ... }
+    core:RunProtected("characterSheet.event." .. tostring(event),"Character Sheet event '" .. tostring(event) .. "'",function()
+        DispatchEvent(frame,event,Unpack(arguments,1,arguments.n))
+    end)
 end)
 
 local function RegisterEvents()

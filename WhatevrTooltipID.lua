@@ -11,10 +11,7 @@ local VALUE_COLOR = { r = 1.00, g = 0.82, b = 0.00 }
 local IsUsableObject = assert(core.IsUsableObject, "WhatevrOCD safe object helpers must load first")
 local SafeMethod = assert(core.SafeMethod, "WhatevrOCD safe object helpers must load first")
 
-local function SafeField(object, field)
-    if not object or IsSecretValue(object) then return false end
-    return pcall(function() return object[field] end)
-end
+local SafeField = assert(core.SafeField, "WhatevrOCD safe field helper must load first")
 
 local TYPE_DEFINITIONS = {
     {
@@ -315,7 +312,9 @@ function Controller:SetEnabled(enabled)
 end
 
 eventFrame:SetScript("OnEvent", function()
-    Controller:RestoreNativeAuraIDs()
+    core:RunProtected("tooltipID.logout", "Tooltip ID logout cleanup", function()
+        Controller:RestoreNativeAuraIDs()
+    end)
 end)
 
 local module = {

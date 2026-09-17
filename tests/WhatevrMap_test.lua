@@ -53,6 +53,18 @@ local core = {
   end,
   CancelDeferredOwner=function() end,
 }
+function core.SafeCall(callback, ...)
+  if type(callback) ~= "function" then return false end
+  return pcall(callback, ...)
+end
+function core.SafeMethod(object, method, ...)
+  if type(object) ~= "table" or type(object[method]) ~= "function" then return false end
+  return pcall(object[method], object, ...)
+end
+function core.SafeField(object, field)
+  if type(object) ~= "table" then return false end
+  return pcall(function() return object[field] end)
+end
 
 assert(loadfile("WhatevrMap.lua"))("WhatevrOCD", core)
 Check(controller ~= nil, "map controller must register")

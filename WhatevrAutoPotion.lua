@@ -22,7 +22,7 @@ local function HandleInventoryBatch(active)
   end
 end
 
-local function onEvent(_, event, ...)
+local function onEventUnsafe(_, event, ...)
   if event == "PLAYER_LOGIN" then
     potion:HaveCatalogCountsChanged()
     potion:ScheduleMacroUpdate()
@@ -34,6 +34,13 @@ local function onEvent(_, event, ...)
     potion:InvalidateMacroIndexes()
     potion:ScheduleMacroUpdate()
   end
+end
+
+local function onEvent(frame,event,...)
+  local arguments={ n=select("#",...), ... }
+  core:RunProtected("autoPotion.event." .. tostring(event),"Auto Potion event '" .. tostring(event) .. "'",function()
+    onEventUnsafe(frame,event,(unpack or table.unpack)(arguments,1,arguments.n))
+  end)
 end
 
 local function enableRuntime()

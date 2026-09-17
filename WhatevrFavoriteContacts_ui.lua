@@ -20,6 +20,22 @@ local containers = {}
 local masque, masqueGroups = nil, {}
 local manager, editor
 local dragState, dragIcon
+local failedWindows = {}
+local SafeMethod = assert(core.SafeMethod, "WhatevrOCD safe method helper must load first")
+
+local function ConstructWindow(id, constructor)
+  if failedWindows[id] then return nil end
+  local result
+  local succeeded = core:RunProtected("favoriteContacts.window." .. id,
+    "Favorite Contacts " .. id .. " window construction", function()
+      result = constructor()
+    end)
+  if succeeded and result then return result end
+  failedWindows[id] = true
+  local partial = _G[id]
+  if partial and type(partial.Hide) == "function" then pcall(partial.Hide, partial) end
+  return nil
+end
 
 local function HideButtonFramePortrait(frame)
   if frame.PortraitContainer then frame.PortraitContainer:Hide() end
@@ -28,7 +44,10 @@ end
 
 local function GetMasqueGroup(key, label)
   if not masque then return nil end
-  if not masqueGroups[key] then masqueGroups[key] = masque:Group(ADDON_NAME, "Favorite Contacts", label) end
+  if not masqueGroups[key] then
+    local succeeded, group = SafeMethod(masque, "Group", ADDON_NAME, "Favorite Contacts", label)
+    if succeeded then masqueGroups[key] = group end
+  end
   return masqueGroups[key]
 end
 
@@ -68,7 +87,7 @@ end
 
 local function AddButtonToMasque(button, group)
   if not group then return end
-  group:AddButton(button, {
+  SafeMethod(group, "AddButton", button, {
     Icon = button.Icon, Normal = button.Normal, Pushed = button.Pushed,
     Highlight = button.Highlight, Checked = button.Checked,
   }, "Action")
@@ -85,7 +104,7 @@ local function RefreshContainer(container)
     end
     button.Icon:SetVertexColor(1, 1, 1, button.disabled and 0.5 or 1)
   end
-  if container.masqueGroup then container.masqueGroup:ReSkin(true) end
+  if container.masqueGroup then SafeMethod(container.masqueGroup, "ReSkin", true) end
 end
 
 function UI:RefreshAll()
@@ -226,7 +245,7 @@ local function CreateIconPicker(owner)
     Icons:Apply(button.Icon, entry.value)
     picker.IconButtons[#picker.IconButtons + 1], picker.ButtonByEntry[entry] = button, button
   end
-  if masqueGroup then masqueGroup:ReSkin(true) end
+  if masqueGroup then SafeMethod(masqueGroup, "ReSkin", true) end
   picker.CloseButton = CreateFrame("Button", nil, picker, "UIPanelButtonTemplate")
   picker.CloseButton:SetSize(90, 22)
   picker.CloseButton:SetPoint("BOTTOMRIGHT", -8, 8)
@@ -326,7 +345,8 @@ local function CreateEditor()
 end
 
 function UI:ShowManualEditor(id)
-  editor = editor or CreateEditor()
+  editor = editor or ConstructWindow("WhatevrOCDFavoriteContactsEditor", CreateEditor)
+  if not editor then return false end
   local contact = id and Store:GetContactByID(id) or nil
   if contact and contact.kind ~= "manual" then return end
   editor.contactID = id
@@ -344,6 +364,7 @@ function UI:ShowManualEditor(id)
   editor:Show()
   editor.Recipient:SetFocus()
   editor.Recipient:HighlightText()
+  return true
 end
 
 local function ShowCapacityError(context)
@@ -502,7 +523,8 @@ function UI:RefreshManager()
 end
 
 function UI:OpenManager()
-  manager = manager or CreateManager()
+  manager = manager or ConstructWindow("WhatevrOCDFavoriteContactsManager", CreateManager)
+  if not manager then return false end
   if not manager.Empty then
     manager.Empty = manager.Content:CreateFontString(nil, "ARTWORK", "GameFontDisable")
     manager.Empty:SetPoint("TOPLEFT", 8, -12)
@@ -512,6 +534,7 @@ function UI:OpenManager()
   manager:SetPoint("CENTER", UIParent, "CENTER")
   manager:Show()
   self:RefreshManager()
+  return true
 end
 
 local function CreateContactButton(container, slot)
@@ -561,7 +584,7 @@ function UI:CreateContainer(context, parent, frameLevel, onSelect, onDropItem)
   for slot = 1, Store:GetSlotLimit(context) do container.buttons[slot] = CreateContactButton(container, slot) end
   containers[context] = container
   RefreshContainer(container)
-  if container.masqueGroup then container.masqueGroup:ReSkin(true) end
+  if container.masqueGroup then SafeMethod(container.masqueGroup, "ReSkin", true) end
   return container
 end
 
@@ -571,7 +594,8 @@ function UI:HideEditor(context)
 end
 
 function UI:Initialize()
-  masque = _G.LibStub and _G.LibStub("Masque", true) or nil
+  local succeeded, library = pcall(function() return _G.LibStub and _G.LibStub("Masque", true) or nil end)
+  masque = succeeded and library or nil
   StaticPopupDialogs[DELETE_DIALOG] = {
     text = "Remove %s from Favorite Contacts?",
     button1 = YES, button2 = NO,

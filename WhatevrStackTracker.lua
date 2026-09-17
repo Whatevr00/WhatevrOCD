@@ -1,4 +1,5 @@
 local _, core = ...
+local Unpack = unpack or table.unpack
 core:RegisterDatabaseRootKey("account", "stackTracker")
 
 local BUTTON_SIZE = 44
@@ -28,6 +29,9 @@ local initialized = false
 local enabled = false
 local inventoryUpdatePending = false
 local inventoryListenerRegistered = false
+
+local SafeCall = assert(core.SafeCall, "WhatevrOCD safe call helper must load first")
+local SafeMethod = assert(core.SafeMethod, "WhatevrOCD safe method helper must load first")
 
 local function GetDatabase()
   WhatevrOCDDB = WhatevrOCDDB or {}
@@ -104,8 +108,10 @@ end
 
 local function EnsureMasque()
   if Masque or not LibStub then return end
-  Masque = LibStub("Masque", true)
-  if Masque then masqueGroup = Masque:Group("WhatevrOCD", "Stack Tracker") end
+  local succeeded, candidate = pcall(function() return LibStub("Masque", true) end)
+  if not succeeded or not candidate then return end
+  local groupCreated, group = SafeMethod(candidate, "Group", "WhatevrOCD", "Stack Tracker")
+  if groupCreated and group then Masque, masqueGroup = candidate, group end
 end
 
 local function GetCountScopeLabel()
@@ -116,32 +122,35 @@ local function GetCountScopeLabel()
 end
 
 local function GetItemCountForScope()
-  if not trackedItemID then return 0 end
+  if not trackedItemID then return true, 0 end
   local scope = GetDatabase().countScope
   local includeBank = scope ~= "bags"
   local includeReagentBank = scope ~= "bags"
   local includeAccountBank = scope == "all"
-  return C_Item.GetItemCount(trackedItemID, includeBank, false, includeReagentBank, includeAccountBank) or 0
+  local succeeded, count = SafeCall(C_Item and C_Item.GetItemCount,
+    trackedItemID, includeBank, false, includeReagentBank, includeAccountBank)
+  return succeeded and type(count) == "number", type(count) == "number" and count or nil
 end
 
 local function CreateFloatText()
   if floatText then return end
-  floatText = CreateFrame("Frame", nil, UIParent)
-  floatText:SetSize(100, 40)
-  floatText.text = floatText:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
-  floatText.text:SetPoint("CENTER")
-  floatText.text:SetTextColor(0, 1, 0)
-  floatText:Hide()
-  floatText.anim = floatText:CreateAnimationGroup()
-  local move = floatText.anim:CreateAnimation("Translation")
+  local candidate = CreateFrame("Frame", nil, UIParent)
+  candidate:SetSize(100, 40)
+  candidate.text = candidate:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+  candidate.text:SetPoint("CENTER")
+  candidate.text:SetTextColor(0, 1, 0)
+  candidate:Hide()
+  candidate.anim = candidate:CreateAnimationGroup()
+  local move = candidate.anim:CreateAnimation("Translation")
   move:SetOffset(0, 24)
   move:SetDuration(0.6)
   move:SetSmoothing("OUT")
-  local fade = floatText.anim:CreateAnimation("Alpha")
+  local fade = candidate.anim:CreateAnimation("Alpha")
   fade:SetFromAlpha(1)
   fade:SetToAlpha(0)
   fade:SetDuration(0.6)
-  floatText.anim:SetScript("OnFinished", function() floatText:Hide() end)
+  candidate.anim:SetScript("OnFinished", function() candidate:Hide() end)
+  floatText = candidate
 end
 
 local function ShowFloatIncrease(delta)
@@ -178,65 +187,66 @@ end
 
 local function CreateButton()
   if button then return end
-  button = CreateFrame("Button", "WhatevrOCDStackTrackerButton", UIParent)
-  button:SetSize(BUTTON_SIZE, BUTTON_SIZE)
-  button:SetMovable(true)
-  button:SetClampedToScreen(true)
-  button:RegisterForDrag("LeftButton")
+  local candidate = CreateFrame("Button", "WhatevrOCDStackTrackerButton", UIParent)
+  candidate:SetSize(BUTTON_SIZE, BUTTON_SIZE)
+  candidate:SetMovable(true)
+  candidate:SetClampedToScreen(true)
+  candidate:RegisterForDrag("LeftButton")
 
-  local background = button:CreateTexture(nil, "BACKGROUND")
+  local background = candidate:CreateTexture(nil, "BACKGROUND")
   background:SetAllPoints()
   background:SetColorTexture(0, 0, 0, 0.85)
-  local icon = button:CreateTexture(nil, "ARTWORK")
+  local icon = candidate:CreateTexture(nil, "ARTWORK")
   icon:SetPoint("TOPLEFT", 3, -3)
   icon:SetPoint("BOTTOMRIGHT", -3, 3)
   icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-  button:SetNormalTexture("Interface\\Buttons\\UI-Quickslot2")
-  local normal = button:GetNormalTexture()
+  candidate:SetNormalTexture("Interface\\Buttons\\UI-Quickslot2")
+  local normal = candidate:GetNormalTexture()
   normal:ClearAllPoints()
   normal:SetAllPoints()
-  button:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-  local highlight = button:GetHighlightTexture()
+  candidate:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+  local highlight = candidate:GetHighlightTexture()
   highlight:ClearAllPoints()
   highlight:SetPoint("TOPLEFT", 3, -3)
   highlight:SetPoint("BOTTOMRIGHT", -3, 3)
-  local cooldown = CreateFrame("Cooldown", nil, button, "CooldownFrameTemplate")
+  local cooldown = CreateFrame("Cooldown", nil, candidate, "CooldownFrameTemplate")
   cooldown:SetAllPoints(icon)
   cooldown:SetDrawEdge(false)
-  local count = button:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
+  local count = candidate:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
   count:SetPoint("BOTTOMRIGHT", -3, 3)
   local font, _, flags = count:GetFont()
   count:SetFont(font, 24, flags)
   count:SetShadowColor(0, 0, 0)
   count:SetShadowOffset(1, -1)
 
-  button.icon = icon
-  button.cooldown = cooldown
-  button.count = count
-  button.normal = normal
-  button:SetScript("OnEnter", ShowButtonTooltip)
-  button:SetScript("OnLeave", HideTooltip)
-  button:SetScript("OnDragStart", function(self)
+  candidate.icon = icon
+  candidate.cooldown = cooldown
+  candidate.count = count
+  candidate.normal = normal
+  candidate:SetScript("OnEnter", ShowButtonTooltip)
+  candidate:SetScript("OnLeave", HideTooltip)
+  candidate:SetScript("OnDragStart", function(self)
     if IsShiftKeyDown() and not InCombatLockdown() then
       self.isMoving = true
       self:StartMoving()
     end
   end)
-  button:SetScript("OnDragStop", function(self)
+  candidate:SetScript("OnDragStop", function(self)
     if not self.isMoving then return end
     self.isMoving = nil
     self:StopMovingOrSizing()
     SaveButtonPosition()
   end)
 
-  ApplyButtonPosition()
-  tracker:ApplyCooldownNumberStyle()
   EnsureMasque()
   if masqueGroup then
-    masqueGroup:AddButton(button, { Icon = icon, Cooldown = cooldown, Count = count, Normal = normal }, "Action")
-    masqueGroup:ReSkin(true)
+    SafeMethod(masqueGroup, "AddButton", candidate, { Icon = icon, Cooldown = cooldown, Count = count, Normal = normal }, "Action")
+    SafeMethod(masqueGroup, "ReSkin", true)
   end
-  button:Hide()
+  candidate:Hide()
+  button = candidate
+  ApplyButtonPosition()
+  tracker:ApplyCooldownNumberStyle()
 end
 
 local function UpdateButtonVisibility()
@@ -258,7 +268,8 @@ local function UpdateCooldown()
     if button then button.cooldown:SetCooldown(0, 0) end
     return
   end
-  local startTime, duration, enableCooldownTimer = C_Item.GetItemCooldown(trackedItemID)
+  local succeeded, startTime, duration, enableCooldownTimer = SafeCall(C_Item and C_Item.GetItemCooldown, trackedItemID)
+  if not succeeded then return end
   if enableCooldownTimer and enableCooldownTimer ~= 0 and startTime and duration and duration > 0 then
     button.cooldown:SetCooldown(startTime, duration)
   else
@@ -267,17 +278,19 @@ local function UpdateCooldown()
 end
 
 local function RefreshItemMetadata(requestLoad)
-  trackedItemName, trackedItemLink, trackedItemQuality, trackedItemIcon = nil, nil, nil, nil
   itemLoadFailed = false
   if not trackedItemID then
+    trackedItemName, trackedItemLink, trackedItemQuality, trackedItemIcon = nil, nil, nil, nil
     UpdateIcon()
     return
   end
-  local resolvedID, _, _, _, instantIcon = C_Item.GetItemInfoInstant(trackedItemID)
-  if resolvedID then trackedItemIcon = instantIcon end
-  trackedItemName, trackedItemLink, trackedItemQuality, _, _, _, _, _, _, trackedItemIcon = C_Item.GetItemInfo(trackedItemID)
-  if not trackedItemIcon then trackedItemIcon = instantIcon or C_Item.GetItemIconByID(trackedItemID) end
-  if requestLoad and not trackedItemName then C_Item.RequestLoadItemDataByID(tostring(trackedItemID)) end
+  local instantOK, resolvedID, _, _, _, instantIcon = SafeCall(C_Item and C_Item.GetItemInfoInstant, trackedItemID)
+  local infoOK, name, link, quality, _, _, _, _, _, _, infoIcon = SafeCall(C_Item and C_Item.GetItemInfo, trackedItemID)
+  local iconOK, fallbackIcon = SafeCall(C_Item and C_Item.GetItemIconByID, trackedItemID)
+  if not instantOK and not infoOK and not iconOK then itemLoadFailed = true; return end
+  trackedItemName, trackedItemLink, trackedItemQuality = name, link, quality
+  trackedItemIcon = infoIcon or (resolvedID and instantIcon) or fallbackIcon
+  if requestLoad and not trackedItemName then SafeCall(C_Item and C_Item.RequestLoadItemDataByID, trackedItemID) end
   UpdateIcon()
 end
 
@@ -287,7 +300,8 @@ local function UpdateCount(announce)
     UpdateCountText()
     return
   end
-  local count = GetItemCountForScope()
+  local succeeded, count = GetItemCountForScope()
+  if not succeeded then return end
   if announce and lastCount ~= nil and count ~= lastCount then
     local delta = count - lastCount
     if delta > 0 then ShowFloatIncrease(delta) end
@@ -317,8 +331,8 @@ local function SetTrackedItem(itemID)
     return true
   end
 
-  local resolvedID = C_Item.GetItemInfoInstant(itemID)
-  if not resolvedID then return false end
+  local succeeded, resolvedID = SafeCall(C_Item and C_Item.GetItemInfoInstant, itemID)
+  if not succeeded or type(resolvedID) ~= "number" then return false end
   trackedItemID = resolvedID
   db.trackedItemID = resolvedID
   lastCount = nil
@@ -331,7 +345,7 @@ local function SetTrackedItem(itemID)
   return true
 end
 
-local function HandleEvent(_, event, ...)
+local function HandleEventUnsafe(_, event, ...)
   if event == "BAG_UPDATE_DELAYED" then
     if core.IsInventoryBatchActive and core:IsInventoryBatchActive() then
       inventoryUpdatePending = true
@@ -353,6 +367,14 @@ local function HandleEvent(_, event, ...)
     UpdateCooldown()
     RefreshSettings()
   end
+end
+
+local function HandleEvent(frame, event, ...)
+  local arguments = { ... }
+  core:RunProtected("stackTracker.event." .. tostring(event),
+    "Stack Tracker event '" .. tostring(event) .. "'", function()
+      HandleEventUnsafe(frame, event, Unpack(arguments))
+    end)
 end
 
 local function HandleInventoryBatch(active)

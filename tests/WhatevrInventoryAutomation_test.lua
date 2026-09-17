@@ -47,6 +47,7 @@ local core = {
   TryOptionalRegistration=function(_, _, callback) return callback() end,
 }
 function core:RunProtected(_, _, callback) return pcall(callback) end
+function core.SafeCall(callback, ...) if type(callback)~="function" then return false end return pcall(callback, ...) end
 function core:ParseItemID(value)
   if type(value) == "number" then value = math.floor(value); return value > 0 and value or nil end
   local itemID = type(value) == "string" and tonumber(value:match("item:(%d+)") or value:match("^%s*(%d+)%s*$"))

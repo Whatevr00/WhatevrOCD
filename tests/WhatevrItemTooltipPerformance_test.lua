@@ -3,6 +3,8 @@ local function Check(condition, message)
 end
 
 local core = { CharacterSheet={} }
+function core.SafeCall(callback, ...) if type(callback)~="function" then return false end return pcall(callback, ...) end
+function core.SafeField(value,key) if type(value)~="table" then return false end return pcall(function() return value[key] end) end
 function core:RegisterDatabaseRootKey() end
 function core:RunProtected(_, _, callback) return pcall(callback) end
 
@@ -40,6 +42,20 @@ Check(tooltipDataCalls == 0, "snapshot generation must never request nested tool
 Check(model:GetCachedSnapshot(itemLink) == snapshot, "tooltip lookup must reuse the existing snapshot")
 Check(not model:InvalidatePendingItemID(123), "item-data events must not invalidate a completed snapshot")
 Check(model:GetCachedSnapshot(itemLink) == snapshot, "completed snapshots must survive item-data notifications")
+
+local retiredLink = "|Hitem:321|h[Retired Season Item]|h"
+C_Item.GetItemIDForItemInfo = function(link) return link == retiredLink and 321 or 123 end
+C_Item.GetDetailedItemLevelInfo = function(link) return link == retiredLink and 246 or 650 end
+C_Item.GetItemUpgradeInfo = function(link)
+  if link == retiredLink then
+    return { currentLevel=0, maxLevel=0, maxItemLevel=246, trackString="Champion", trackStringID=4 }
+  end
+  return { currentLevel=4, maxLevel=8, maxItemLevel=700, trackString="Hero", trackStringID=5 }
+end
+local retiredSnapshot = model:GetSnapshot(retiredLink)
+Check(retiredSnapshot and retiredSnapshot.itemLevel == 246 and not retiredSnapshot.hasVisibleUpgrade
+    and retiredSnapshot.trackKey == nil and retiredSnapshot.rankText == nil,
+  "retired-season zero-rank data must show item level without a track icon or rank text")
 
 local pendingLink = "|Hitem:456|h[Pending Item]|h"
 C_Item.GetItemIDForItemInfo = function(link)

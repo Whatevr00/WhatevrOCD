@@ -16,20 +16,21 @@ end
 
 local function createFrame()
   if frame then return frame end
-  frame = CreateFrame("Frame", "WhatevrOCDPetReminderFrame", UIParent)
-  frame:SetSize(45, 145)
-  frame:SetPoint("CENTER", UIParent, "CENTER", 0, 300)
-  frame:Hide()
+  local candidate = CreateFrame("Frame", "WhatevrOCDPetReminderFrame", UIParent)
+  candidate:SetSize(45, 145)
+  candidate:SetPoint("CENTER", UIParent, "CENTER", 0, 300)
+  candidate:Hide()
 
-  icon = frame:CreateTexture(nil, "OVERLAY")
-  icon:SetSize(54, 54)
-  icon:SetPoint("CENTER", 0, 20)
+  local newIcon = candidate:CreateTexture(nil, "OVERLAY")
+  newIcon:SetSize(54, 54)
+  newIcon:SetPoint("CENTER", 0, 20)
 
-  text = frame:CreateFontString(nil, "OVERLAY")
-  text:SetPoint("CENTER", 0, -40)
-  text:SetFont("Fonts\\FRIZQT__.TTF", 32, "OUTLINE")
-  text:SetShadowOffset(1, -1)
-  text:SetShadowColor(0, 0, 0, 1)
+  local newText = candidate:CreateFontString(nil, "OVERLAY")
+  newText:SetPoint("CENTER", 0, -40)
+  newText:SetFont("Fonts\\FRIZQT__.TTF", 32, "OUTLINE")
+  newText:SetShadowOffset(1, -1)
+  newText:SetShadowColor(0, 0, 0, 1)
+  frame,icon,text=candidate,newIcon,newText
   return frame
 end
 

@@ -12,8 +12,11 @@ local equipmentSetsDirty = true
 
 local function getLocation(bagID, slotID)
   if not ItemLocation or type(ItemLocation.CreateFromBagAndSlot) ~= "function" then return nil end
-  local location = ItemLocation:CreateFromBagAndSlot(bagID, slotID)
-  if location and (not location.IsValid or location:IsValid()) then return location end
+  local created,location=pcall(ItemLocation.CreateFromBagAndSlot,ItemLocation,bagID,slotID)
+  if not created or not location then return nil end
+  if type(location.IsValid)~="function" then return location end
+  local checked,valid=pcall(location.IsValid,location)
+  if checked and valid==true then return location end
   return nil
 end
 
@@ -25,10 +28,13 @@ local function getStaticInfo(itemInfo)
 
   local name, _, quality, _, _, _, _, _, equipLocation, icon, sellPrice, classID, subClassID
   if C_Item and C_Item.GetItemInfo then
-    name, _, quality, _, _, _, _, _, equipLocation, icon, sellPrice, classID, subClassID = C_Item.GetItemInfo(link)
+    local ok
+    ok,name,_,quality,_,_,_,_,_,equipLocation,icon,sellPrice,classID,subClassID=pcall(C_Item.GetItemInfo,link)
+    if not ok then name,quality,equipLocation,icon,sellPrice,classID,subClassID=nil,nil,nil,nil,nil,nil,nil end
   end
   if C_Item and C_Item.GetItemInfoInstant then
-    local _, _, _, instantEquipLocation, _, instantClassID, instantSubClassID = C_Item.GetItemInfoInstant(link)
+    local ok,_,_,_,instantEquipLocation,_,instantClassID,instantSubClassID=pcall(C_Item.GetItemInfoInstant,link)
+    if not ok then instantEquipLocation,instantClassID,instantSubClassID=nil,nil,nil end
     equipLocation = equipLocation or instantEquipLocation
     classID = classID or instantClassID
     subClassID = subClassID or instantSubClassID
@@ -43,7 +49,7 @@ local function getStaticInfo(itemInfo)
     and subClassID == Enum.ItemGemSubclass.Artifactrelic
   local itemLevel
   if C_Item and C_Item.GetDetailedItemLevelInfo then
-    itemLevel = C_Item.GetDetailedItemLevelInfo(link)
+    local ok,value=pcall(C_Item.GetDetailedItemLevelInfo,link); if ok then itemLevel=value end
   end
 
   cached = {
@@ -88,8 +94,10 @@ local function rebuildEquipmentSets()
   if not C_EquipmentSet or not C_EquipmentSet.GetEquipmentSetIDs or not C_EquipmentSet.GetItemLocations then
     return
   end
-  for _, setID in ipairs(C_EquipmentSet.GetEquipmentSetIDs()) do
-    local locations = C_EquipmentSet.GetItemLocations(setID)
+  local gotSets,setIDs=pcall(C_EquipmentSet.GetEquipmentSetIDs)
+  for _, setID in ipairs(gotSets and type(setIDs)=="table" and setIDs or {}) do
+    local gotLocations,locations=pcall(C_EquipmentSet.GetItemLocations,setID)
+    locations=gotLocations and type(locations)=="table" and locations or {}
     for _, packedLocation in pairs(locations or {}) do
       if packedLocation and packedLocation > 1 then
         local onPlayer, inBags, bagID, slotID = unpackEquipmentLocation(packedLocation)
@@ -127,7 +135,10 @@ function rules:IsBagExcluded(bagID)
 end
 
 function rules:Classify(bagID, slotID, suppliedInfo)
-  local itemInfo = suppliedInfo or (C_Container and C_Container.GetContainerItemInfo(bagID, slotID))
+  local itemInfo=suppliedInfo
+  if not itemInfo and C_Container and type(C_Container.GetContainerItemInfo)=="function" then
+    local readable,value=pcall(C_Container.GetContainerItemInfo,bagID,slotID); if readable then itemInfo=value end
+  end
   if not itemInfo or not itemInfo.itemID then return "ignore", "empty" end
   local itemID = itemInfo.itemID
   local bankDeposit = core.AutoBankDeposit
@@ -189,7 +200,7 @@ function rules:GetVendorPrice(itemInfo)
 end
 
 function rules:RequestItemData(itemID)
-  if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(itemID) end
+  if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID,itemID) end
 end
 
 function rules:InvalidateItemData(itemID)

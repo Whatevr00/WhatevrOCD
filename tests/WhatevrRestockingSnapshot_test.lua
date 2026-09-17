@@ -21,6 +21,9 @@ C_Container = {
 }
 
 local core = { Restocking={} }
+function core.SafeCall(callback, ...) if type(callback)~="function" then return false end return pcall(callback, ...) end
+function core.SafeField(value,key) if type(value)~="table" then return false end return pcall(function() return value[key] end) end
+function core.SafeMethod(value,method,...) if type(value)~="table" or type(value[method])~="function" then return false end return pcall(value[method],value,...) end
 assert(loadfile("WhatevrRestocking_model.lua"))("WhatevrOCD", core)
 local restocking = core.Restocking
 local snapshot = restocking:BuildInventorySnapshot({ 0, 1 })

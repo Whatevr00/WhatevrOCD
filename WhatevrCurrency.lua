@@ -65,22 +65,17 @@ local function GetGeneralConfig() return currencyDB.general end
 local function GetEntryConfig(entry) return currencyDB.entries[entry.key] end
 
 -- Cached metadata, quantities, and profession eligibility
-local IsSecretValue = issecretvalue or function() return false end
+local TryCall = assert(core.SafeCall, "WhatevrOCD safe call helper must load first")
+local TryField = assert(core.SafeField, "WhatevrOCD safe field helper must load first")
+local TryMethod = assert(core.SafeMethod, "WhatevrOCD safe method helper must load first")
 local function SafeCall(func, ...)
-  if type(func) ~= "function" then return nil end
-  local succeeded, first, second, third, fourth, fifth, sixth, seventh, eighth = pcall(func, ...)
-  if not succeeded
-    or IsSecretValue(first) or IsSecretValue(second) or IsSecretValue(third) or IsSecretValue(fourth)
-    or IsSecretValue(fifth) or IsSecretValue(sixth) or IsSecretValue(seventh) or IsSecretValue(eighth) then
-    return nil
-  end
+  local succeeded, first, second, third, fourth, fifth, sixth, seventh, eighth = TryCall(func, ...)
+  if not succeeded then return nil end
   return first, second, third, fourth, fifth, sixth, seventh, eighth
 end
 local function SafeField(value, key)
-  if type(value) ~= "table" or IsSecretValue(value) then return nil end
-  local succeeded, field = pcall(function() return value[key] end)
-  if not succeeded or IsSecretValue(field) then return nil end
-  return field
+  local succeeded,field=TryField(value,key)
+  return succeeded and field or nil
 end
 
 local professionSkillLines = {}
@@ -157,13 +152,17 @@ local tracker, MasqueGroup, nameFont, valueFont
 local masqueActive=false
 local function CreateTracker()
   if tracker then return end
-  local masque=_G.LibStub and _G.LibStub("Masque",true)
-  MasqueGroup=masque and masque:Group("WhatevrOCD","Currency") or nil
-  masqueActive=MasqueGroup~=nil
+  local masqueRead,masque=pcall(function() return _G.LibStub and _G.LibStub("Masque",true) or nil end)
+  masque=masqueRead and masque or nil
+  local groupCreated,newMasqueGroup=TryMethod(masque,"Group","WhatevrOCD","Currency")
+  newMasqueGroup=groupCreated and newMasqueGroup or nil
   local fontPath=_G.STANDARD_TEXT_FONT or select(1,GameFontHighlight:GetFont())
-  nameFont=CreateFont("WhatevrCurrencyFont12"); nameFont:SetFont(fontPath,12,"OUTLINE")
-  valueFont=CreateFont("WhatevrCurrencyFont16"); valueFont:SetFont(fontPath,16,"OUTLINE")
-  tracker=CreateFrame("Frame",TRACKER_NAME,UIParent); tracker:SetSize(300,220); tracker:EnableMouse(false); tracker:Hide()
+  local newNameFont=CreateFont("WhatevrCurrencyFont12"); newNameFont:SetFont(fontPath,12,"OUTLINE")
+  local newValueFont=CreateFont("WhatevrCurrencyFont16"); newValueFont:SetFont(fontPath,16,"OUTLINE")
+  local candidate=CreateFrame("Frame",TRACKER_NAME,UIParent)
+  candidate:SetSize(300,220); candidate:EnableMouse(false); candidate:Hide()
+  MasqueGroup,nameFont,valueFont,tracker=newMasqueGroup,newNameFont,newValueFont,candidate
+  masqueActive=MasqueGroup~=nil
 end
 local function AnchorTracker()
   local backpack=_G.MainMenuBarBackpackButton
@@ -230,7 +229,7 @@ local function CreateRow(entry)
     if IsShiftKeyDown() then GameTooltip:Hide(); OpenSettingsPage(); return end
     if entry.type=="currency" and GetGeneralConfig().clickOpenCurrency~=false and type(ToggleCharacter)=="function" then ToggleCharacter("TokenFrame") end
   end)
-  if masqueActive then MasqueGroup:AddButton(button,{Icon=icon,Normal=normal},"Action") end
+  if masqueActive then TryMethod(MasqueGroup,"AddButton",button,{Icon=icon,Normal=normal},"Action") end
   rowsByKey[entry.key]=row; return row
 end
 local function GetRow(entry) return rowsByKey[entry.key] or CreateRow(entry) end
@@ -295,7 +294,7 @@ local function RenderRows()
     if not row:IsShown() then row:Show() end
   end
   for key,row in pairs(rowsByKey) do if not desired[key] and not row.isFading then row.desiredVisible=false; row:SetAlpha(1); row:Hide() end end
-  if masqueActive and (layoutChanged or skinDirty) then MasqueGroup:ReSkin(true) end
+  if masqueActive and (layoutChanged or skinDirty) then TryMethod(MasqueGroup,"ReSkin",true) end
   wipe(renderedKeys); wipe(renderedOrder)
   for index,entry in ipairs(entries) do renderedKeys[entry.key]=true; renderedOrder[index]=entry.key end
 end
@@ -373,6 +372,12 @@ local function HandleEvent(_,event,...)
     if succeeded and entry then RefreshMetadata(entry); QueueUpdate("render") end
   end
 end
+local function ProtectedHandleEvent(frame,event,...)
+  local arguments={ n=select("#",...), ... }
+  core:RunProtected("currency.event." .. tostring(event),"Currency event '" .. tostring(event) .. "'",function()
+    HandleEvent(frame,event,(unpack or table.unpack)(arguments,1,arguments.n))
+  end)
+end
 local function HandleInventoryBatch(active)
   if not active and inventoryUpdatePending then
     inventoryUpdatePending=false
@@ -421,7 +426,7 @@ function module:OnEnable()
   end
   runtimeEvents = runtimeEvents or CreateFrame("Frame")
   for _,event in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_UPDATE_RESTING","CURRENCY_DISPLAY_UPDATE","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED","ITEM_DATA_LOAD_RESULT"}) do runtimeEvents:RegisterEvent(event) end
-  runtimeEvents:SetScript("OnEvent",HandleEvent)
+  runtimeEvents:SetScript("OnEvent",ProtectedHandleEvent)
   if not inventoryListenerRegistered then
     inventoryListenerRegistered = core:RegisterInventoryBatchListener("currency", HandleInventoryBatch) == true
   end

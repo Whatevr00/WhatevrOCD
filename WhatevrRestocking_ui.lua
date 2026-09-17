@@ -7,6 +7,11 @@ local inventoryListenerRegistered = false
 local eventFrame = CreateFrame("Frame")
 local inventoryRefreshPending = false
 local HandleInventoryBatch
+local SafeCall = assert(core.SafeCall, "WhatevrOCD safe call helper must load first")
+
+local function RunAction(id, callback)
+  return core:RunProtected("restocking.ui." .. id, "Restocking UI action '" .. id .. "'", callback)
+end
 
 local function refreshManager()
   if core.InventoryManager then core.InventoryManager:RefreshSelected() end
@@ -53,7 +58,6 @@ end
 function restocking:CreateManagerPage(parent)
   if page then return page end
   local frame = CreateFrame("Frame", nil, parent)
-  page = frame
 
   local input = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
   input:SetSize(270, 28)
@@ -77,20 +81,22 @@ function restocking:CreateManagerPage(parent)
     input:ClearFocus()
     feedback:SetText(duplicate and "|cffffcc00Rule already exists.|r" or "|cff80ff80Rule added with target 1.|r")
   end
-  local function receiveItem()
-    local cursorType, itemID, itemLink = GetCursorInfo()
+  local function receiveItemUnsafe()
+    local readCursor, cursorType, itemID, itemLink = SafeCall(GetCursorInfo)
+    if not readCursor then return end
     if cursorType == "item" then
       local accepted, duplicate = addRule(itemLink or itemID)
       if accepted then
-        ClearCursor()
+        SafeCall(ClearCursor)
         input:SetText("")
         feedback:SetText(duplicate and "|cffffcc00Rule already exists.|r" or "|cff80ff80Rule added with target 1.|r")
       end
     end
   end
-  input:SetScript("OnEnterPressed", function(self) submit(self:GetText()) end)
+  local function receiveItem() RunAction("receiveItem", receiveItemUnsafe) end
+  input:SetScript("OnEnterPressed", function(self) RunAction("submit", function() submit(self:GetText()) end) end)
   input:SetScript("OnReceiveDrag", receiveItem)
-  addButton:SetScript("OnClick", function() submit(input:GetText()) end)
+  addButton:SetScript("OnClick", function() RunAction("submit", function() submit(input:GetText()) end) end)
   addButton:SetScript("OnReceiveDrag", receiveItem)
 
   local header = frame:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
@@ -153,12 +159,14 @@ function restocking:CreateManagerPage(parent)
       row.target:SetScript("OnEscapePressed", function(self) self:ClearFocus() row.target:SetText(row.savedTarget or 1) end)
       row.target:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
       row.target:SetScript("OnEditFocusLost", function(self)
-        local value = math.floor(tonumber(self:GetText()) or 0)
-        if value < 1 or not restocking:SetTarget(row.itemID, value) then
-          self:SetText(row.savedTarget or 1)
-        else
-          row.savedTarget = value
-        end
+        RunAction("target", function()
+          local value = math.floor(tonumber(self:GetText()) or 0)
+          if value < 1 or not restocking:SetTarget(row.itemID, value) then
+            self:SetText(row.savedTarget or 1)
+          else
+            row.savedTarget = value
+          end
+        end)
       end)
       row.bankDropdown = CreateFrame("Frame", nil, row, "UIDropDownMenuTemplate")
       row.bankDropdown:SetPoint("LEFT", 458, -2)
@@ -172,7 +180,9 @@ function restocking:CreateManagerPage(parent)
           local rule = restocking:GetRules()[row.itemID]
           info.checked = rule and rule.bank == value or false
           info.func = function()
-            if restocking:SetBank(row.itemID, value) then refreshManager() end
+            RunAction("bank", function()
+              if restocking:SetBank(row.itemID, value) then refreshManager() end
+            end)
           end
           UIDropDownMenu_AddButton(info)
         end
@@ -183,7 +193,9 @@ function restocking:CreateManagerPage(parent)
       row.remove:SetText("Remove")
       row.remove:SetScript("OnReceiveDrag", receiveItem)
       row.remove:SetScript("OnClick", function()
-        if restocking:RemoveRule(row.itemID) then refreshManager() end
+        RunAction("remove", function()
+          if restocking:RemoveRule(row.itemID) then refreshManager() end
+        end)
       end)
       row:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -212,12 +224,12 @@ function restocking:CreateManagerPage(parent)
   exportButton:SetSize(120, 24)
   exportButton:SetPoint("BOTTOMLEFT", 0, 10)
   exportButton:SetText("Export Rules")
-  exportButton:SetScript("OnClick", function() restocking:ShowExport() end)
+  exportButton:SetScript("OnClick", function() RunAction("export", function() restocking:ShowExport() end) end)
   local importButton = CreateFrame("Button", nil, frame, "SharedButtonTemplate")
   importButton:SetSize(120, 24)
   importButton:SetPoint("LEFT", exportButton, "RIGHT", 8, 0)
   importButton:SetText("Import Rules")
-  importButton:SetScript("OnClick", function() restocking:ShowImport() end)
+  importButton:SetScript("OnClick", function() RunAction("import", function() restocking:ShowImport() end) end)
   local note = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
   note:SetPoint("LEFT", importButton, "RIGHT", 14, 0)
   note:SetPoint("RIGHT", -4, 0)
@@ -244,7 +256,8 @@ function restocking:CreateManagerPage(parent)
     scrollBox:SetDataProvider(CreateDataProvider(entries), true)
   end
   function frame:ContainsItem(itemID) return restocking:HasRule(itemID) end
-  return frame
+  page = frame
+  return page
 end
 
 function restocking:SetManagerEventsEnabled(value)
@@ -272,13 +285,15 @@ HandleInventoryBatch = function(active)
 end
 
 eventFrame:SetScript("OnEvent", function(_, event)
-  if core.InventoryManager:IsEnabled() and page and page:IsShown() then
-    if event == "BAG_UPDATE_DELAYED" and core.IsInventoryBatchActive and core:IsInventoryBatchActive() then
-      inventoryRefreshPending = true
-    else
-      core.InventoryManager:RefreshSelected()
+  core:RunProtected("restockingUI.event." .. tostring(event), "Restocking UI event '" .. tostring(event) .. "'", function()
+    if core.InventoryManager:IsEnabled() and page and page:IsShown() then
+      if event == "BAG_UPDATE_DELAYED" and core.IsInventoryBatchActive and core:IsInventoryBatchActive() then
+        inventoryRefreshPending = true
+      else
+        core.InventoryManager:RefreshSelected()
+      end
     end
-  end
+  end)
 end)
 
 core.InventoryManager:RegisterPage("restocking", 30, function(parent)

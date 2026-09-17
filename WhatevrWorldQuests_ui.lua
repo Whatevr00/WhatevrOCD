@@ -129,6 +129,17 @@ end
 function Adapter:ShowTooltip(row)
   local entry = row and row.whatevrEntry
   if not entry or not GameTooltip then return end
+
+  -- Use Blizzard's world-quest tooltip builder so live time, objectives,
+  -- widgets, faction details, and all reward types stay in sync with the
+  -- current client. Isolate it from addon execution because Midnight tooltip
+  -- layout can consume secret values.
+  if type(TaskPOI_OnEnter) == "function" and type(securecallfunction) == "function" then
+    local succeeded = pcall(securecallfunction, TaskPOI_OnEnter, row)
+    if succeeded then return end
+  end
+
+  -- Compatibility fallback for clients where the native builder is absent.
   GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
   GameTooltip:SetText(entry.title, entry.r, entry.g, entry.b)
   if entry.timeLeftMinutes and type(SecondsToTime) == "function" then
@@ -162,7 +173,7 @@ end
 function Adapter:ShowQuestOnMap(entry)
   if not entry.mapID or not C_Map or type(C_Map.OpenWorldMap) ~= "function" then return end
   if InCombatLockdown and InCombatLockdown() then return end
-  C_Map.OpenWorldMap(entry.mapID)
+  core.SafeCall(C_Map.OpenWorldMap, entry.mapID)
 end
 
 function Adapter:ShowContextMenu(row, entry, actions)
@@ -170,14 +181,26 @@ function Adapter:ShowContextMenu(row, entry, actions)
   MenuUtil.CreateContextMenu(row, function(_, rootDescription)
     rootDescription:CreateTitle(entry.title)
     rootDescription:CreateButton(entry.tracked and "Untrack Quest" or "Track Quest", function()
-      actions.toggleTracking(entry.questID)
+      core:RunProtected("worldQuests.action.tracking", "World Quest tracking action", function()
+        actions.toggleTracking(entry.questID)
+      end)
     end)
     local superTracked = C_SuperTrack.GetSuperTrackedQuestID() == entry.questID
     rootDescription:CreateButton(superTracked and "Stop Super Tracking" or "Super Track Quest", function()
-      actions.toggleSuperTracking(entry.questID)
+      core:RunProtected("worldQuests.action.superTracking", "World Quest super-tracking action", function()
+        actions.toggleSuperTracking(entry.questID)
+      end)
     end)
-    rootDescription:CreateButton("Show on Map", function() self:ShowQuestOnMap(entry) end)
-    rootDescription:CreateButton("Link to Chat", function() self:InsertQuestLink(entry.questID) end)
+    rootDescription:CreateButton("Show on Map", function()
+      core:RunProtected("worldQuests.action.showOnMap", "World Quest map action", function()
+        self:ShowQuestOnMap(entry)
+      end)
+    end)
+    rootDescription:CreateButton("Link to Chat", function()
+      core:RunProtected("worldQuests.action.link", "World Quest chat-link action", function()
+        self:InsertQuestLink(entry.questID)
+      end)
+    end)
   end)
 end
 
@@ -214,6 +237,8 @@ local function ResetRow(_, row)
   row:Hide()
   row:ClearAllPoints()
   row.questID = nil
+  row.questName = nil
+  row.numbObjectives = nil
   row.whatevrEntry = nil
   row.whatevrContentSignature = nil
 end
@@ -246,18 +271,17 @@ local function InitializeRow(row)
   row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
   row:SetScript("OnClick", function(self, mouseButton)
-    local entry = self.whatevrEntry
-    if not entry then return end
-    if mouseButton == "RightButton" then
-      Adapter:ShowContextMenu(self, entry, uiActions)
-      return
-    end
-    if Adapter:TryInsertModifiedQuestLink(entry.questID) then return end
-    if IsShiftKeyDown() then
-      ToggleTracking(entry.questID)
-    elseif uiActions and uiActions.toggleSuperTracking then
-      uiActions.toggleSuperTracking(entry.questID)
-    end
+    core:RunProtected("worldQuests.rowClick", "World Quest row click", function()
+      local entry = self.whatevrEntry
+      if not entry then return end
+      if mouseButton == "RightButton" then Adapter:ShowContextMenu(self, entry, uiActions); return end
+      if Adapter:TryInsertModifiedQuestLink(entry.questID) then return end
+      if IsShiftKeyDown() then
+        ToggleTracking(entry.questID)
+      elseif uiActions and uiActions.toggleSuperTracking then
+        uiActions.toggleSuperTracking(entry.questID)
+      end
+    end)
   end)
   row:SetScript("OnEnter", function(self)
     local entry = self.whatevrEntry
@@ -337,8 +361,11 @@ local function ApplyEntry(row, entry)
   local oldSignature = row.whatevrContentSignature
   row.whatevrEntry = entry
   row.questID = entry.questID
+  row.questName = entry.title
   row.mapID = entry.mapID
   row.numObjectives = entry.numObjectives
+  -- Blizzard's GameTooltip_AddQuest field retains this historical spelling.
+  row.numbObjectives = entry.numObjectives
   row.infoX = entry.x
   row.infoY = entry.y
   row.Text:SetText(entry.title)

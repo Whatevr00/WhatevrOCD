@@ -10,6 +10,7 @@ local loaderFrame
 local active = false
 local reportedEntries = setmetatable({}, { __mode = "k" })
 local globalEntryErrorReported = false
+local SafeMethod = assert(core.SafeMethod, "WhatevrOCD safe object helpers must load first")
 
 local function GetDatabase()
   WhatevrOCDDB = WhatevrOCDDB or {}
@@ -23,38 +24,45 @@ end
 
 local function HideOverlay(reputationBar)
   local overlay = reputationBar and reputationBar.WhatevrOCDParagonOverlay
-  if overlay then overlay:Hide() end
+  if overlay then SafeMethod(overlay, "Hide") end
 end
 
 local function ApplyStatusBarTexture(sourceBar, targetBar)
-  local sourceTexture = sourceBar and sourceBar:GetStatusBarTexture()
-  local sourceAtlas = sourceTexture and sourceTexture.GetAtlas and sourceTexture:GetAtlas()
+  local _, sourceTexture = SafeMethod(sourceBar, "GetStatusBarTexture")
+  local _, sourceAtlas = SafeMethod(sourceTexture, "GetAtlas")
   if sourceAtlas then
-    targetBar:SetStatusBarTexture(FALLBACK_STATUS_BAR_TEXTURE)
-    targetBar:GetStatusBarTexture():SetAtlas(sourceAtlas, false)
-    return
+    if not SafeMethod(targetBar, "SetStatusBarTexture", FALLBACK_STATUS_BAR_TEXTURE) then return false end
+    local _, targetTexture = SafeMethod(targetBar, "GetStatusBarTexture")
+    return SafeMethod(targetTexture, "SetAtlas", sourceAtlas, false)
   end
 
-  local texture = sourceTexture and sourceTexture:GetTexture()
-  targetBar:SetStatusBarTexture(texture or FALLBACK_STATUS_BAR_TEXTURE)
+  local _, texture = SafeMethod(sourceTexture, "GetTexture")
+  return SafeMethod(targetBar, "SetStatusBarTexture", texture or FALLBACK_STATUS_BAR_TEXTURE)
 end
 
 local function CreateBarOverlay(reputationBar)
-  local overlay = CreateFrame("StatusBar", nil, reputationBar)
-  overlay:SetAllPoints(reputationBar)
-  overlay:SetFrameLevel(reputationBar:GetFrameLevel())
-  overlay:EnableMouse(false)
-  ApplyStatusBarTexture(reputationBar, overlay)
-  overlay:SetStatusBarColor(PARAGON_OVERLAY_COLOR:GetRGB())
+  local overlay
+  local succeeded = core:RunProtected("paragonReputation.overlay", "Paragon Reputation overlay", function()
+    local candidate = CreateFrame("StatusBar", nil, reputationBar)
+    overlay = candidate
+    candidate:SetAllPoints(reputationBar)
+    candidate:SetFrameLevel(reputationBar:GetFrameLevel())
+    candidate:EnableMouse(false)
+    assert(ApplyStatusBarTexture(reputationBar, candidate))
+    candidate:SetStatusBarColor(PARAGON_OVERLAY_COLOR:GetRGB())
 
-  local spark = overlay:CreateTexture(nil, "ARTWORK", nil, 1)
-  spark:SetTexture("Interface\\CastingBar\\UI-CastingBar-Spark")
-  spark:SetPoint("CENTER", overlay:GetStatusBarTexture(), "RIGHT")
-  spark:SetBlendMode("ADD")
-  spark:SetSize(38, 38)
-  spark:SetVertexColor(0.25, 0.75, 1)
-  overlay.spark = spark
-
+    local spark = candidate:CreateTexture(nil, "ARTWORK", nil, 1)
+    spark:SetTexture("Interface\\CastingBar\\UI-CastingBar-Spark")
+    spark:SetPoint("CENTER", candidate:GetStatusBarTexture(), "RIGHT")
+    spark:SetBlendMode("ADD")
+    spark:SetSize(38, 38)
+    spark:SetVertexColor(0.25, 0.75, 1)
+    candidate.spark = spark
+  end)
+  if not succeeded then
+    SafeMethod(overlay, "Hide")
+    return nil
+  end
   reputationBar.WhatevrOCDParagonOverlay = overlay
   return overlay
 end
@@ -125,6 +133,7 @@ local function EnhanceReputationEntry(entry)
   end
 
   local overlay = reputationBar.WhatevrOCDParagonOverlay or CreateBarOverlay(reputationBar)
+  if not overlay then return end
   ApplyStatusBarTexture(reputationBar, overlay)
   overlay:SetMinMaxValues(0, threshold)
   overlay:SetValue(progress)
@@ -171,7 +180,9 @@ local function WaitForReputationUI()
   loaderFrame:RegisterEvent("ADDON_LOADED")
   loaderFrame:RegisterEvent("PLAYER_LOGIN")
   loaderFrame:SetScript("OnEvent", function()
-    if InstallHook() then RefreshReputationFrame() end
+    core:RunProtected("paragonReputation.loader", "Paragon Reputation loader", function()
+      if InstallHook() then RefreshReputationFrame() end
+    end)
   end)
 end
 

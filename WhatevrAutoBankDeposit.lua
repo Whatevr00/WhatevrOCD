@@ -6,6 +6,9 @@ if not bankDeposit or not coordinator then return end
 local runtimeEnabled = false
 local DEFER_KEY = "autoBankDeposit.continuation"
 
+local safeCall = assert(core.SafeCall, "WhatevrOCD safe call helper must load first")
+local safeField = assert(core.SafeField, "WhatevrOCD safe field helper must load first")
+
 local function scheduleContinuation(serial, callback)
   core:Defer(DEFER_KEY, 0, function()
     if not coordinator:IsCycleActive(serial) then return end
@@ -31,42 +34,65 @@ local carriedBags = sourceBags()
 
 local function canUseBank(bankType)
   if not C_Bank or bankType == nil then return false end
-  local okView, canView = pcall(C_Bank.CanViewBank, bankType)
-  local okUse, canUse = pcall(C_Bank.CanUseBank, bankType)
-  local okReason, reason = pcall(C_Bank.FetchBankLockedReason, bankType)
+  local okView, canView = safeCall(C_Bank.CanViewBank, bankType)
+  local okUse, canUse = safeCall(C_Bank.CanUseBank, bankType)
+  local okReason, reason = safeCall(C_Bank.FetchBankLockedReason, bankType)
   return okView and canView == true and okUse and canUse == true and okReason and reason == nil
 end
 
 local function locationFor(bag, slot)
   if not ItemLocation or not ItemLocation.CreateFromBagAndSlot then return nil end
-  local location = ItemLocation:CreateFromBagAndSlot(bag, slot)
-  return location and (not location.IsValid or location:IsValid()) and location or nil
+  local created, location = safeCall(ItemLocation.CreateFromBagAndSlot, ItemLocation, bag, slot)
+  if not created or not location then return nil end
+  local readValidator, validator = safeField(location, "IsValid")
+  if not readValidator then return nil end
+  if type(validator) ~= "function" then return location end
+  local checked, valid = safeCall(validator, location)
+  return checked and valid == true and location or nil
 end
 
 local function allowedInBank(bankType, location)
   if not location or not C_Bank or type(C_Bank.IsItemAllowedInBankType) ~= "function" then return false end
-  local succeeded, allowed = pcall(C_Bank.IsItemAllowedInBankType, bankType, location)
+  local succeeded, allowed = safeCall(C_Bank.IsItemAllowedInBankType, bankType, location)
   return succeeded and allowed == true
 end
 
 local function refundable(location)
   if not location or not C_Item or type(C_Item.CanBeRefunded) ~= "function" then return nil end
-  local succeeded, value = pcall(C_Item.CanBeRefunded, location)
+  local succeeded, value = safeCall(C_Item.CanBeRefunded, location)
   if not succeeded then return nil end
   return value == true
 end
 
-local function collectSlots(itemSet)
-  local slots = {}
+local function copyItemSet(source)
+  local result = {}
+  for itemID, included in pairs(type(source) == "table" and source or {}) do
+    if included == true then result[itemID] = true end
+  end
+  return result
+end
+
+local function collectQueues(tasks)
+  for _, task in ipairs(tasks) do task.queue = {} end
   for _, bag in ipairs(carriedBags) do
-    for slot = 1, C_Container.GetContainerNumSlots(bag) do
-      local info = C_Container.GetContainerItemInfo(bag, slot)
-      if info and itemSet[info.itemID] then
-        slots[#slots + 1] = { bag = bag, slot = slot, itemID = info.itemID }
+    local readCount, slotCount = safeCall(C_Container and C_Container.GetContainerNumSlots, bag)
+    if readCount and type(slotCount) == "number" and slotCount >= 0 then
+      for slot = 1, math.floor(slotCount) do
+        local readInfo, info = safeCall(C_Container.GetContainerItemInfo, bag, slot)
+        local readItem, itemID = false, nil
+        if readInfo and info then readItem, itemID = safeField(info, "itemID") end
+        itemID = readItem and itemID or nil
+        if type(itemID) == "number" then
+          for _, task in ipairs(tasks) do
+            if task.itemSet[itemID] then
+              task.queue[#task.queue + 1] = { bag = bag, slot = slot, itemID = itemID }
+              break
+            end
+          end
+        end
       end
     end
   end
-  return slots
 end
 
 local function report(stats)
@@ -94,20 +120,23 @@ local function runDepositPhase(serial, done)
   local tasks = {}
   local personalType = Enum and Enum.BankType and Enum.BankType.Character
   local accountType = Enum and Enum.BankType and Enum.BankType.Account
-  if bankDeposit:IsDestinationEnabled("personal") and next(bankDeposit:GetItemSet("personal")) then
+  local personalSet = copyItemSet(bankDeposit:GetItemSet("personal"))
+  local warbandSet = copyItemSet(bankDeposit:GetItemSet("warband"))
+  if bankDeposit:IsDestinationEnabled("personal") and next(personalSet) then
     tasks[#tasks + 1] = {
-      destination = "personal", bankType = personalType, itemSet = bankDeposit:GetItemSet("personal"),
+      destination = "personal", bankType = personalType, itemSet = personalSet,
     }
   end
-  if bankDeposit:IsDestinationEnabled("warband") and next(bankDeposit:GetItemSet("warband")) then
+  if bankDeposit:IsDestinationEnabled("warband") and next(warbandSet) then
     tasks[#tasks + 1] = {
-      destination = "warband", bankType = accountType, itemSet = bankDeposit:GetItemSet("warband"),
+      destination = "warband", bankType = accountType, itemSet = warbandSet,
     }
   end
   if #tasks == 0 then done() return end
+  collectQueues(tasks)
 
   local stats = { personal = 0, warband = 0, unavailable = 0, ineligible = 0, refundable = 0, failed = 0 }
-  local taskIndex, queue, queueIndex = 1, nil, 1
+  local taskIndex, queueIndex = 1, 1
   local process
 
   local function finish()
@@ -119,28 +148,33 @@ local function runDepositPhase(serial, done)
     if not coordinator:IsCycleActive(serial) then return end
     local task = tasks[taskIndex]
     if not task then finish() return end
-    if not queue then
-      queue = collectSlots(task.itemSet)
+    if queueIndex == 1 then
       queueIndex = 1
       if not canUseBank(task.bankType) then
-        stats.unavailable = stats.unavailable + #queue
+        stats.unavailable = stats.unavailable + #task.queue
         taskIndex = taskIndex + 1
-        queue = nil
         process()
         return
       end
     end
 
-    local entry = queue[queueIndex]
+    local entry = task.queue[queueIndex]
     if not entry then
       taskIndex = taskIndex + 1
-      queue = nil
+      queueIndex = 1
       process()
       return
     end
     queueIndex = queueIndex + 1
-    local info = C_Container.GetContainerItemInfo(entry.bag, entry.slot)
-    if not info or info.itemID ~= entry.itemID or not task.itemSet[entry.itemID] then process() return end
+    local readInfo, info = safeCall(C_Container and C_Container.GetContainerItemInfo, entry.bag, entry.slot)
+    if not readInfo then stats.failed = stats.failed + 1; process(); return end
+    if not info then process(); return end
+    local readItem, itemID = safeField(info, "itemID")
+    local readCount, stackCount = safeField(info, "stackCount")
+    if not readItem or not readCount then stats.failed = stats.failed + 1; process(); return end
+    if itemID ~= entry.itemID or not task.itemSet[entry.itemID] then process() return end
+    stackCount = tonumber(stackCount)
+    if not stackCount or stackCount < 1 then stats.failed = stats.failed + 1; process(); return end
     local location = locationFor(entry.bag, entry.slot)
     if not allowedInBank(task.bankType, location) then
       stats.ineligible = stats.ineligible + 1
@@ -162,7 +196,7 @@ local function runDepositPhase(serial, done)
 
     coordinator:ExecuteTransfer({
       sourceBag = entry.bag, sourceSlot = entry.slot, itemID = entry.itemID,
-      amount = info.stackCount, bankType = task.bankType,
+      amount = stackCount, bankType = task.bankType,
     }, function(succeeded)
       if not coordinator:IsCycleActive(serial) then return end
       if succeeded then

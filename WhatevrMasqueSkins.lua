@@ -1,13 +1,19 @@
 -- WhatevrMasqueSkins.lua
 
 local addonName = ...
-local masque = LibStub and LibStub("Masque", true)
+local libraryRead, masque = pcall(function() return LibStub and LibStub("Masque", true) or nil end)
+masque = libraryRead and masque or nil
 if not masque then return end
 
-local version = C_AddOns.GetAddOnMetadata(addonName, "Version") or "1.0.0"
+local metadataRead,version=pcall(C_AddOns and C_AddOns.GetAddOnMetadata,addonName,"Version")
+version=metadataRead and version or "1.0.0"
 local texturePath = [[Interface\AddOns\WhatevrOCD\Textures\]]
+local function AddSkin(name,definition,replace)
+  local succeeded=pcall(masque.AddSkin,masque,name,definition,replace)
+  return succeeded
+end
 
-masque:AddSkin("Cooldown Manager", {
+AddSkin("Cooldown Manager", {
   Shape="Blizzard", API_VERSION=110210,
   Description="Replicates Blizzard's cooldown manager", Version=version, Author="Felicific",
   Mask={Atlas="UI-HUD-CoolDownManager-Mask",SetAllPoints=true},
@@ -19,7 +25,7 @@ masque:AddSkin("Cooldown Manager", {
   },
 })
 
-masque:AddSkin("Blizzard Modern - Dark", {
+AddSkin("Blizzard Modern - Dark", {
   API_VERSION=110210, Shape="Blizzard", Template="Blizzard Modern",
   Author="Jeremy Batten", Version=version,
   Description="Blizzard's modern button style with a darker graphite frame.",
@@ -55,7 +61,7 @@ masque:AddSkin("Blizzard Modern - Dark", {
   },
 })
 
-masque:AddSkin("Kenzo", {
+AddSkin("Kenzo", {
   Author="icw82", Version=version, API_VERSION=110210, Shape="Square",
   Description="A clean graphite skin with restrained, modern interaction accents.",
 

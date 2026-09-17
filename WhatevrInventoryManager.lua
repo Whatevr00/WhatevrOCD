@@ -16,9 +16,11 @@ local settingsCategory
 local itemDataFrame
 local REFRESH_KEY = "inventoryManager.refresh"
 local managerConstructionFailed = false
+local transferDialogConstructionFailed = false
 local failedPages = {}
 local failedPageRefreshes = {}
 local IsSecretValue = issecretvalue or function() return false end
+local SafeCall = assert(core.SafeCall, "WhatevrOCD safe call helper must load first")
 
 local components = {
   { id="bank", get=function() return core.AutoBankDeposit end, settings=true },
@@ -179,14 +181,15 @@ function Manager:CreateItemList(parent, config)
     if not config.externalRefresh then holder:Refresh() end
   end
   local function ReceiveItem()
-    local cursorType, itemID, itemLink = GetCursorInfo()
+    local readCursor, cursorType, itemID, itemLink = SafeCall(GetCursorInfo)
+    if not readCursor then return end
     if cursorType ~= "item" then return end
     local accepted, duplicate, reason, acceptedID = config.add(itemLink or itemID)
     if not accepted then
       feedback:SetText((config.failureText and config.failureText(reason)) or "|cffff6060Unable to assign item.|r")
       return
     end
-    ClearCursor()
+    SafeCall(ClearCursor)
     input:SetText("")
     acceptedID = acceptedID or itemID
     displayCache[acceptedID] = nil
@@ -194,12 +197,15 @@ function Manager:CreateItemList(parent, config)
     feedback:SetText((config.successText and config.successText(duplicate)) or "|cff80ff80Item assigned.|r")
     if not config.externalRefresh then holder:Refresh() end
   end
-  input:SetScript("OnEnterPressed", function(self) Submit(self:GetText()) end)
-  input:SetScript("OnReceiveDrag", ReceiveItem)
-  addButton:SetScript("OnClick", function() Submit(input:GetText()) end)
-  addButton:SetScript("OnReceiveDrag", ReceiveItem)
-  inset:EnableMouse(true); inset:SetScript("OnReceiveDrag", ReceiveItem)
-  scrollBox:EnableMouse(true); scrollBox:SetScript("OnReceiveDrag", ReceiveItem)
+  local function RunItemAction(id, callback)
+    core:RunProtected("inventoryManager.itemList." .. id, "Inventory Manager item-list action", callback)
+  end
+  input:SetScript("OnEnterPressed", function(self) RunItemAction("submit", function() Submit(self:GetText()) end) end)
+  input:SetScript("OnReceiveDrag", function() RunItemAction("receiveDrag", ReceiveItem) end)
+  addButton:SetScript("OnClick", function() RunItemAction("add", function() Submit(input:GetText()) end) end)
+  addButton:SetScript("OnReceiveDrag", function() RunItemAction("receiveDrag", ReceiveItem) end)
+  inset:EnableMouse(true); inset:SetScript("OnReceiveDrag", function() RunItemAction("receiveDrag", ReceiveItem) end)
+  scrollBox:EnableMouse(true); scrollBox:SetScript("OnReceiveDrag", function() RunItemAction("receiveDrag", ReceiveItem) end)
 
   local view = CreateScrollBoxListLinearView()
   view:SetElementExtent(36)
@@ -227,9 +233,9 @@ function Manager:CreateItemList(parent, config)
       row.remove:SetSize(64, 22); row.remove:SetPoint("RIGHT", -2, 0); row.remove:SetText("Remove")
       row.name:SetPoint("RIGHT", row.remove, "LEFT", -6, 0)
       row.remove:SetScript("OnClick", function()
-        if config.remove(row.itemID) then
-          if not config.externalRefresh then holder:Refresh() end
-        end
+        RunItemAction("remove", function()
+          if config.remove(row.itemID) and not config.externalRefresh then holder:Refresh() end
+        end)
       end)
     end
     row.itemID, row.itemLink = data.itemID, data.link
@@ -256,42 +262,50 @@ end
 
 local function CreateTransferDialog()
   if transferDialog then return transferDialog end
-  local dialog = CreateFrame("Frame", "WhatevrOCD_InventoryTransfer", UIParent, "ButtonFrameTemplate")
+  if transferDialogConstructionFailed then return nil end
+  local succeeded, dialog = core:RunProtected("inventoryManager.transferDialog",
+    "Inventory Manager transfer-dialog construction", function()
+    local created = CreateFrame("Frame", "WhatevrOCD_InventoryTransfer", UIParent, "ButtonFrameTemplate")
+    created:Hide(); created:SetSize(450, 400); created:SetPoint("CENTER"); created:SetToplevel(true); created:SetClampedToScreen(true)
+    created:SetMovable(true); created:EnableMouse(true); created:RegisterForDrag("LeftButton")
+    if ButtonFrameTemplate_HidePortrait then ButtonFrameTemplate_HidePortrait(created) end
+    if ButtonFrameTemplate_HideButtonBar then ButtonFrameTemplate_HideButtonBar(created) end
+    if created.Inset then created.Inset:Hide() end
+    created:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    created:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+    created.CloseButton:SetScript("OnClick", function(self) self:GetParent():Hide() end)
+    created.instructions = created:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    created.instructions:SetPoint("TOPLEFT", 24, -52); created.instructions:SetPoint("TOPRIGHT", -24, -52); created.instructions:SetJustifyH("LEFT")
+    local inset = CreateFrame("Frame", nil, created, "InsetFrameTemplate")
+    inset:SetPoint("TOPLEFT", created.instructions, "BOTTOMLEFT", 0, -10); inset:SetPoint("BOTTOMRIGHT", -24, 54)
+    local scrollFrame = CreateFrame("ScrollFrame", nil, inset, "InputScrollFrameTemplate")
+    scrollFrame.hideCharCount = true; scrollFrame:SetPoint("TOPLEFT", 8, -8); scrollFrame:SetPoint("BOTTOMRIGHT", -8, 8)
+    if scrollFrame.CharCount then scrollFrame.CharCount:Hide() end
+    created.editBox = scrollFrame.EditBox; created.editBox:SetAutoFocus(false); created.editBox:SetMultiLine(true); created.editBox:SetFontObject(ChatFontNormal)
+    created.editBox:SetScript("OnEscapePressed", function() created:Hide() end)
+    created.selectAll = CreateFrame("Button", nil, created, "SharedButtonTemplate")
+    created.selectAll:SetSize(110, 24); created.selectAll:SetPoint("BOTTOMRIGHT", -24, 20); created.selectAll:SetText("Select All")
+    created.selectAll:SetScript("OnClick", function() created.editBox:SetFocus(); created.editBox:HighlightText() end)
+    created.action = CreateFrame("Button", nil, created, "SharedButtonTemplate")
+    created.action:SetSize(110, 24); created.action:SetPoint("BOTTOMLEFT", 24, 20)
+    return created
+  end)
+  if not succeeded or not dialog then transferDialogConstructionFailed = true; return nil end
   transferDialog = dialog
-  dialog:Hide(); dialog:SetSize(450, 400); dialog:SetPoint("CENTER"); dialog:SetToplevel(true); dialog:SetClampedToScreen(true)
-  dialog:SetMovable(true); dialog:EnableMouse(true); dialog:RegisterForDrag("LeftButton")
-  if ButtonFrameTemplate_HidePortrait then ButtonFrameTemplate_HidePortrait(dialog) end
-  if ButtonFrameTemplate_HideButtonBar then ButtonFrameTemplate_HideButtonBar(dialog) end
-  if dialog.Inset then dialog.Inset:Hide() end
-  dialog:SetScript("OnDragStart", function(self) self:StartMoving() end)
-  dialog:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-  dialog.CloseButton:SetScript("OnClick", function(self) self:GetParent():Hide() end)
   UISpecialFrames[#UISpecialFrames + 1] = dialog:GetName()
-  dialog.instructions = dialog:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-  dialog.instructions:SetPoint("TOPLEFT", 24, -52); dialog.instructions:SetPoint("TOPRIGHT", -24, -52); dialog.instructions:SetJustifyH("LEFT")
-  local inset = CreateFrame("Frame", nil, dialog, "InsetFrameTemplate")
-  inset:SetPoint("TOPLEFT", dialog.instructions, "BOTTOMLEFT", 0, -10); inset:SetPoint("BOTTOMRIGHT", -24, 54)
-  local scrollFrame = CreateFrame("ScrollFrame", nil, inset, "InputScrollFrameTemplate")
-  scrollFrame.hideCharCount = true; scrollFrame:SetPoint("TOPLEFT", 8, -8); scrollFrame:SetPoint("BOTTOMRIGHT", -8, 8)
-  if scrollFrame.CharCount then scrollFrame.CharCount:Hide() end
-  dialog.editBox = scrollFrame.EditBox; dialog.editBox:SetAutoFocus(false); dialog.editBox:SetMultiLine(true); dialog.editBox:SetFontObject(ChatFontNormal)
-  dialog.editBox:SetScript("OnEscapePressed", function() dialog:Hide() end)
-  dialog.selectAll = CreateFrame("Button", nil, dialog, "SharedButtonTemplate")
-  dialog.selectAll:SetSize(110, 24); dialog.selectAll:SetPoint("BOTTOMRIGHT", -24, 20); dialog.selectAll:SetText("Select All")
-  dialog.selectAll:SetScript("OnClick", function() dialog.editBox:SetFocus(); dialog.editBox:HighlightText() end)
-  dialog.action = CreateFrame("Button", nil, dialog, "SharedButtonTemplate")
-  dialog.action:SetSize(110, 24); dialog.action:SetPoint("BOTTOMLEFT", 24, 20)
-  return dialog
+  return transferDialog
 end
 
 function Manager:ShowExport(options)
   local dialog = CreateTransferDialog()
+  if not dialog then return false end
   dialog:SetTitle(options.title); dialog.instructions:SetText(options.instructions); dialog.action:Hide()
   dialog.editBox:SetText(options.text or ""); dialog:Show(); dialog:Raise(); dialog.editBox:SetFocus(); dialog.editBox:HighlightText()
 end
 
 function Manager:ShowImport(options)
   local dialog = CreateTransferDialog()
+  if not dialog then return false end
   dialog:SetTitle(options.title); dialog.instructions:SetText(options.instructions); dialog.editBox:SetText("")
   dialog.action:SetText(options.actionText or "Import")
   dialog.action:SetScript("OnClick", function()
@@ -429,7 +443,9 @@ function Manager:SetEnabled(value)
   if enabled then
     itemDataFrame = itemDataFrame or CreateFrame("Frame")
     itemDataFrame:SetScript("OnEvent", function(_, _, itemID, succeeded)
-      if succeeded and type(itemID) == "number" then Manager:InvalidateItem(itemID) end
+      core:RunProtected("inventoryManager.itemData","Inventory Manager item-data event",function()
+        if succeeded and type(itemID) == "number" then Manager:InvalidateItem(itemID) end
+      end)
     end)
     itemDataFrame:RegisterEvent("ITEM_DATA_LOAD_RESULT")
   elseif itemDataFrame then

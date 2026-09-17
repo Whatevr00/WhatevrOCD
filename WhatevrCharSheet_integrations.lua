@@ -7,6 +7,7 @@ CharacterSheet.Integrations = Integrations
 local BAG_ICON_SIZE = 12
 local BAGANATOR_WIDGET_ID = "whatevr_char_sheet_upgrade_icons"
 local initialized = {}
+local SafeCall = assert(core.SafeCall, "WhatevrOCD safe call helper must load first")
 local function RunIntegration(id, callback)
     return core:RunProtected("characterSheet.integration." .. id, "Character Sheet integration '" .. id .. "'", callback)
 end
@@ -159,16 +160,17 @@ function Integrations:RefreshFlyout()
 end
 
 local function IsBaganatorLoaded()
-    return C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("Baganator")
+    local succeeded, loaded = SafeCall(C_AddOns and C_AddOns.IsAddOnLoaded, "Baganator")
+    return succeeded and loaded == true
 end
 
 function Integrations:RefreshBaganator()
     if not initialized.baganator then
         return
     end
-    if Baganator.API.IsCornerWidgetActive
-        and not Baganator.API.IsCornerWidgetActive(BAGANATOR_WIDGET_ID) then
-        return
+    if Baganator.API.IsCornerWidgetActive then
+        local succeeded, active = SafeCall(Baganator.API.IsCornerWidgetActive, BAGANATOR_WIDGET_ID)
+        if not succeeded or not active then return end
     end
     local reason = Baganator.Constants
         and Baganator.Constants.RefreshReason
@@ -185,25 +187,26 @@ function Integrations:InitializeBaganator()
     end
 
     local succeeded = pcall(Baganator.API.RegisterCornerWidget, "Whatevr Upgrade Icons", BAGANATOR_WIDGET_ID, function(text, details)
-        text:SetText("")
-        if not IsActive() then return false end
-        local snapshot = details and details.itemLink
-            and CharacterSheet.Model:GetSnapshot(details.itemLink)
-            or nil
-        if snapshot and snapshot.pending then
-            return nil
-        end
-        local icon = CharacterSheet:GetInlineIcon(snapshot, BAG_ICON_SIZE)
-        if icon then
-            text:SetText(icon)
-            return true
-        end
-        return false
+        local ran, visible = pcall(function()
+            text:SetText("")
+            if not IsActive() then return false end
+            local snapshot = details and details.itemLink
+                and CharacterSheet.Model:GetSnapshot(details.itemLink)
+                or nil
+            if snapshot and snapshot.pending then return nil end
+            local icon = CharacterSheet:GetInlineIcon(snapshot, BAG_ICON_SIZE)
+            if icon then text:SetText(icon); return true end
+            return false
+        end)
+        return ran and visible or false
     end, function(button)
-        local text = button:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
-        text:SetTextScale(1.35)
-        text.padding = -2
-        return text
+        local ran, text = pcall(function()
+            local value = button:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
+            value:SetTextScale(1.35)
+            value.padding = -2
+            return value
+        end)
+        return ran and text or nil
     end, { corner = "top_left", priority = 1 })
 
     if succeeded then
@@ -346,6 +349,7 @@ function Integrations:InitializeCharacterFrame()
             CharacterSheet.UI:HideBackground()
             CharacterSheet.UI:ShowEquipmentFlyoutButtons()
             if CharacterSheet.Controller then
+                CharacterSheet.Controller:InvalidateDisplayCache()
                 CharacterSheet.Controller:Request("character")
                 CharacterSheet.Controller:Request("background")
             end

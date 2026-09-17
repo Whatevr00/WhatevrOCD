@@ -25,12 +25,19 @@ local characterBankBags = createBankBags(
 local accountBankBags = createBankBags(
   "AccountBankTab_", tonumber(inventoryConstants.NumAccountBankSlots) or 5, 12
 )
+local TryCall = assert(core.SafeCall, "WhatevrOCD safe call helper must load first")
+local TryField = assert(core.SafeField, "WhatevrOCD safe field helper must load first")
+local TryMethod = assert(core.SafeMethod, "WhatevrOCD safe method helper must load first")
 local IsSecretValue = issecretvalue or function() return false end
 
+local function safeCall(func, ...)
+  local succeeded, first, second, third, fourth, fifth, sixth, seventh, eighth = TryCall(func, ...)
+  if not succeeded then return nil end
+  return first, second, third, fourth, fifth, sixth, seventh, eighth
+end
+
 local function safeBooleanCall(func, ...)
-  if type(func) ~= "function" then return false end
-  local succeeded, value = pcall(func, ...)
-  return succeeded and value == true
+  return safeCall(func, ...) == true
 end
 
 function restocking:GetBankType(bank)
@@ -47,7 +54,7 @@ function restocking:IsBankUsable(bank)
   if not C_Bank or bankType == nil then return false end
   if not safeBooleanCall(C_Bank.CanViewBank, bankType) or not safeBooleanCall(C_Bank.CanUseBank, bankType) then return false end
   if type(C_Bank.FetchBankLockedReason) ~= "function" then return false end
-  local succeeded, reason = pcall(C_Bank.FetchBankLockedReason, bankType)
+  local succeeded, reason = TryCall(C_Bank.FetchBankLockedReason, bankType)
   return succeeded and reason == nil
 end
 
@@ -55,10 +62,13 @@ function restocking:BuildCounts(bags, itemSet)
   local counts = {}
   if not C_Container or not C_Container.GetContainerNumSlots or not C_Container.GetContainerItemInfo then return counts end
   for _, bag in ipairs(bags) do
-    for slot = 1, C_Container.GetContainerNumSlots(bag) do
-      local info = C_Container.GetContainerItemInfo(bag, slot)
-      if info and info.itemID and (not itemSet or itemSet[info.itemID]) then
-        counts[info.itemID] = (counts[info.itemID] or 0) + (info.stackCount or 0)
+    local slotCount=tonumber(safeCall(C_Container.GetContainerNumSlots,bag)) or 0
+    for slot = 1, math.max(0,math.floor(slotCount)) do
+      local info=safeCall(C_Container.GetContainerItemInfo,bag,slot)
+      local fieldsRead,itemID,stackCount=pcall(function() return info and info.itemID,info and info.stackCount end)
+      if fieldsRead and not IsSecretValue(itemID) and not IsSecretValue(stackCount)
+        and type(itemID)=="number" and (not itemSet or itemSet[itemID]) then
+        counts[itemID] = (counts[itemID] or 0) + (tonumber(stackCount) or 0)
       end
     end
   end
@@ -72,11 +82,11 @@ function restocking:BuildInventorySnapshot(bags)
   for _, bag in ipairs(bags) do
     local bagSlots = {}
     snapshot.slots[bag] = bagSlots
-    local gotCount, slotCount = pcall(C_Container.GetContainerNumSlots, bag)
-    slotCount = gotCount and not IsSecretValue(slotCount) and type(slotCount) == "number" and slotCount or 0
+    local slotCount = safeCall(C_Container.GetContainerNumSlots, bag)
+    slotCount = type(slotCount) == "number" and slotCount or 0
     for slot = 1, slotCount do
-      local readable, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
-      if not readable then
+      local infoRead, info = TryCall(C_Container.GetContainerItemInfo, bag, slot)
+      if not infoRead then
         bagSlots[slot] = { unreadable=true }
       elseif info then
         local fieldsRead, itemID, count, locked = pcall(function()
@@ -132,20 +142,20 @@ end
 
 local function maxStackSize(itemID)
   if C_Item and C_Item.GetItemMaxStackSizeByID then
-    local succeeded, value = pcall(C_Item.GetItemMaxStackSizeByID, itemID)
-    if succeeded and type(value) == "number" and value > 0 then return value end
+    local value = safeCall(C_Item.GetItemMaxStackSizeByID, itemID)
+    if type(value) == "number" and value > 0 then return value end
   end
   if C_Item and C_Item.GetItemInfo then
-    local succeeded, _, _, _, _, _, _, _, value = pcall(C_Item.GetItemInfo, itemID)
-    if succeeded and type(value) == "number" and value > 0 then return value end
+    local _, _, _, _, _, _, _, value = safeCall(C_Item.GetItemInfo, itemID)
+    if type(value) == "number" and value > 0 then return value end
   end
   return 1
 end
 
 local function itemFamily(itemID)
   if C_Item and C_Item.GetItemFamily then
-    local succeeded, value = pcall(C_Item.GetItemFamily, itemID)
-    if succeeded and type(value) == "number" then return value end
+    local value = safeCall(C_Item.GetItemFamily, itemID)
+    if type(value) == "number" then return value end
   end
   return 0
 end
@@ -154,10 +164,11 @@ local function bagAcceptsItem(bag, itemID)
   if not C_Container.GetContainerNumFreeSlots then return true end
   if bag == reagentBagIndex then
     if not C_Item or not C_Item.GetItemInfo then return false end
-    local values = { C_Item.GetItemInfo(itemID) }
-    return values[17] == true
+    local values = { pcall(C_Item.GetItemInfo,itemID) }
+    return values[1] and values[18] == true
   end
-  local _, bagFamily = C_Container.GetContainerNumFreeSlots(bag)
+  local _,bagFamily=safeCall(C_Container.GetContainerNumFreeSlots,bag)
+  if bagFamily == nil then return false end
   bagFamily = tonumber(bagFamily) or 0
   if bagFamily == 0 then return true end
   local family = itemFamily(itemID)
@@ -217,12 +228,15 @@ function restocking:IsItemAllowedInBank(itemID, bag, slot, bank)
   local bankType = self:GetBankType(bank)
   if not ItemLocation or not ItemLocation.CreateFromBagAndSlot or not C_Bank
     or type(C_Bank.IsItemAllowedInBankType) ~= "function" then return false end
-  local location = ItemLocation:CreateFromBagAndSlot(bag, slot)
-  if not location or (location.IsValid and not location:IsValid()) then return false end
-  local succeeded, allowed = pcall(C_Bank.IsItemAllowedInBankType, bankType, location)
+  local created,location=TryCall(ItemLocation.CreateFromBagAndSlot,ItemLocation,bag,slot)
+  if not created or not location then return false end
+  local methodRead, isValid = TryField(location, "IsValid")
+  if not methodRead then return false end
+  if type(isValid)=="function" then local checked,valid=TryMethod(location,"IsValid"); if not checked or not valid then return false end end
+  local succeeded, allowed = TryCall(C_Bank.IsItemAllowedInBankType, bankType, location)
   if not succeeded or not allowed then return false end
   if bank == "warband" and C_Item and type(C_Item.CanBeRefunded) == "function" then
-    local ok, refundable = pcall(C_Item.CanBeRefunded, location)
+    local ok, refundable = TryCall(C_Item.CanBeRefunded, location)
     if not ok or refundable then return false end
   end
   return true

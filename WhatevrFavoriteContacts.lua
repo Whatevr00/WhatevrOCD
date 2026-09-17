@@ -1,23 +1,39 @@
 local _, core = ...
 
 local FavoriteContacts = core.FavoriteContacts
-local created = false
+local stages = { store=false, ui=false, settings=false, integrations=false }
 local enabled = false
 local loginFrame
 local rosterFrame
 local slashRegistered = false
 
 local function Initialize()
-  if not created then
-    FavoriteContacts.Store:Initialize()
-    FavoriteContacts.Store:RecordPlayer()
-    FavoriteContacts.UI:Initialize()
-    if FavoriteContacts.Options then
-      core:TryOptionalRegistration("settings.favoriteContacts", function() return FavoriteContacts.Options:RegisterSettings() end, 20)
-    end
-    created = true
+  if not stages.store then
+    if not core:RunProtected("favoriteContacts.initialize.store", "Favorite Contacts store initialization", function()
+      FavoriteContacts.Store:Initialize()
+      stages.store = true
+    end) then return false end
   end
-  FavoriteContacts.Integrations:Initialize()
+  core:RunProtected("favoriteContacts.recordPlayer", "Favorite Contacts player recording", function()
+    FavoriteContacts.Store:RecordPlayer()
+  end)
+  if not stages.ui then
+    if not core:RunProtected("favoriteContacts.initialize.ui", "Favorite Contacts UI initialization", function()
+      FavoriteContacts.UI:Initialize()
+      stages.ui = true
+    end) then return false end
+  end
+  if FavoriteContacts.Options and not stages.settings then
+    stages.settings = core:TryOptionalRegistration("settings.favoriteContacts",
+      function() return FavoriteContacts.Options:RegisterSettings() end, 20) == true
+  end
+  if not stages.integrations then
+    if not core:RunProtected("favoriteContacts.initialize.integrations", "Favorite Contacts integration initialization", function()
+      FavoriteContacts.Integrations:Initialize()
+      stages.integrations = true
+    end) then return false end
+  end
+  return true
 end
 
 local function OpenContacts()
@@ -33,8 +49,11 @@ local function CreateRosterListener()
   rosterFrame = CreateFrame("Frame")
   rosterFrame:SetScript("OnEvent", function(_, event, unit)
     if event == "PLAYER_SPECIALIZATION_CHANGED" and unit ~= "player" then return end
-    FavoriteContacts.Store:RecordPlayer()
-    FavoriteContacts.UI:RefreshAll()
+    core:RunProtected("favoriteContacts.roster." .. tostring(event), "Favorite Contacts roster refresh", function()
+      if not stages.store then return end
+      FavoriteContacts.Store:RecordPlayer()
+      if stages.ui then FavoriteContacts.UI:RefreshAll() end
+    end)
   end)
 end
 
@@ -62,7 +81,9 @@ function module:OnEnable()
   loginFrame:RegisterEvent("PLAYER_LOGIN")
   loginFrame:SetScript("OnEvent", function(self)
     self:UnregisterEvent("PLAYER_LOGIN")
-    if enabled then Initialize() end
+    core:RunProtected("favoriteContacts.login", "Favorite Contacts login initialization", function()
+      if enabled then Initialize() end
+    end)
   end)
 end
 
@@ -74,9 +95,8 @@ function module:OnDisable()
   if slashRegistered and core.UnregisterSlashSubcommand then
     slashRegistered = not core:UnregisterSlashSubcommand("contacts", OpenContacts)
   end
-  if not created then return end
-  FavoriteContacts.Integrations:Shutdown()
-  FavoriteContacts.UI:Shutdown()
+  if stages.integrations then FavoriteContacts.Integrations:Shutdown(); stages.integrations = false end
+  if stages.ui then FavoriteContacts.UI:Shutdown() end
 end
 
 core:RegisterModule(module.id, module)

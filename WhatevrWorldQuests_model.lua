@@ -21,22 +21,18 @@ local candidateMaps = {}
 local preloadRequested = {}
 local itemLevels = {}
 local pendingItems = {}
-local IsSecretValue = issecretvalue or function() return false end
+local TryCall = assert(core.SafeCall, "WhatevrOCD safe call helper must load first")
+local TryField = assert(core.SafeField, "WhatevrOCD safe field helper must load first")
 
 local function SafeCall(func, ...)
-  if type(func) ~= "function" then return nil end
-  local succeeded, first, second, third, fourth, fifth, sixth, seventh, eighth = pcall(func, ...)
-  if not succeeded
-    or IsSecretValue(first) or IsSecretValue(second) or IsSecretValue(third) or IsSecretValue(fourth)
-    or IsSecretValue(fifth) or IsSecretValue(sixth) or IsSecretValue(seventh) or IsSecretValue(eighth) then
-    return nil
-  end
+  local succeeded, first, second, third, fourth, fifth, sixth, seventh, eighth = TryCall(func, ...)
+  if not succeeded then return nil end
   return first, second, third, fourth, fifth, sixth, seventh, eighth
 end
 
 local function SafeField(value, key)
-  if (type(value) ~= "table" and type(value) ~= "userdata") or IsSecretValue(value) then return nil end
-  return SafeCall(function() return value[key] end)
+  local succeeded, field = TryField(value, key)
+  return succeeded and field or nil
 end
 
 local function IsBroadWorldMap(mapInfo)

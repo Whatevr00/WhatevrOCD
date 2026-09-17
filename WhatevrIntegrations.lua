@@ -17,6 +17,7 @@ local barHookFlags = {}
 local widgets = setmetatable({}, { __mode="k" })
 local receiver = {}
 local lastPreferZygor
+local SafeCall=assert(core.SafeCall,"WhatevrOCD safe call helper must load first")
 local function RunIntegration(id, callback)
   return core:RunProtected("integration." .. id, "integration '" .. id .. "'", callback)
 end
@@ -139,28 +140,37 @@ end
 
 local function BigWigsEnabled()
   if not C_AddOns or not C_AddOns.GetAddOnEnableState then return true end
-  local state=C_AddOns.GetAddOnEnableState("BigWigs",UnitGUID("player"))
-  return state and state>Enum.AddOnEnableState.None
+  local _,guid=SafeCall(UnitGUID,"player")
+  local succeeded,state=SafeCall(C_AddOns.GetAddOnEnableState,"BigWigs",guid)
+  return succeeded and type(state)=="number" and state>(Enum and Enum.AddOnEnableState and Enum.AddOnEnableState.None or 0)
 end
 
 local function ApplyAll()
-  if BigWigsEnabled() then
-    if Enabled("bigWigsEnhancedBarColors") and C_AddOns.IsAddOnLoaded("BigWigs") then InstallBarHooks() end
-    if Enabled("bigWigsAbilityNameColors") and C_AddOns.IsAddOnLoaded("BigWigs_Options") then InstallOptionHooks() end
-  end
-  RefreshWidgets()
-  local preferZygor = domains:Get("integrations", "preferZygorWaypoints") == true
-  if lastPreferZygor ~= preferZygor then
-    lastPreferZygor = preferZygor
-    domains:Apply("map")
-  end
+  RunIntegration("bigWigsApply",function()
+    if BigWigsEnabled() then
+      local _,barsLoaded=SafeCall(C_AddOns and C_AddOns.IsAddOnLoaded,"BigWigs")
+      local _,optionsLoaded=SafeCall(C_AddOns and C_AddOns.IsAddOnLoaded,"BigWigs_Options")
+      if Enabled("bigWigsEnhancedBarColors") and barsLoaded then InstallBarHooks() end
+      if Enabled("bigWigsAbilityNameColors") and optionsLoaded then InstallOptionHooks() end
+    end
+    RefreshWidgets()
+  end)
+  RunIntegration("waypointApply",function()
+    local preferZygor = domains:Get("integrations", "preferZygorWaypoints") == true
+    if lastPreferZygor ~= preferZygor then
+      lastPreferZygor = preferZygor
+      domains:Apply("map")
+    end
+  end)
 end
 
-eventFrame:SetScript("OnEvent",function(_,_,addonName)
-  if not domains.active then return end
-  if addonName=="BigWigs" and Enabled("bigWigsEnhancedBarColors") then InstallBarHooks()
-  elseif addonName=="BigWigs_Options" and Enabled("bigWigsAbilityNameColors") then InstallOptionHooks()
-  elseif addonName=="ZygorGuidesViewer" or addonName=="TomTom" then domains:Apply("map") end
+eventFrame:SetScript("OnEvent",function(_,event,addonName)
+  RunIntegration("event." .. tostring(event) .. "." .. tostring(addonName),function()
+    if not domains.active then return end
+    if addonName=="BigWigs" and Enabled("bigWigsEnhancedBarColors") then InstallBarHooks()
+    elseif addonName=="BigWigs_Options" and Enabled("bigWigsAbilityNameColors") then InstallOptionHooks()
+    elseif addonName=="ZygorGuidesViewer" or addonName=="TomTom" then domains:Apply("map") end
+  end)
 end)
 
 local function RefreshEvents()

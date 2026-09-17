@@ -46,8 +46,31 @@ function core:RunProtected(key, label, callback)
   end
   return false, result
 end
+function core.SafeCall(callback, ...)
+  if type(callback) ~= "function" then return false end
+  local results = { pcall(callback, ...) }
+  if not results[1] then return false, results[2] end
+  for index = 2, #results do if issecretvalue(results[index]) then return false, "secret value" end end
+  return unpack(results)
+end
+function core.SafeField(value, key)
+  if type(value) ~= "table" or issecretvalue(value) then return false end
+  local succeeded, field = pcall(function() return value[key] end)
+  if not succeeded or issecretvalue(field) then return false end
+  return true, field
+end
 assert(loadfile("WhatevrWorldQuests_ui.lua"))("WhatevrOCD", core)
 local adapter = core.worldQuests.Adapter
+
+local nativeTooltipRow
+GameTooltip = {}
+TaskPOI_OnEnter = function(row) nativeTooltipRow = row end
+securecallfunction = function(callback, ...) return callback(...) end
+local tooltipRow = { whatevrEntry={ questID=101, title="A Scorched Mirror" } }
+adapter:ShowTooltip(tooltipRow)
+Check(nativeTooltipRow == tooltipRow,
+  "World Quest rows must use Blizzard's complete native world-quest tooltip builder")
+
 Check(not adapter:Attach({}), "World Quest attachment must remain incomplete when one hook fails")
 failHide = false
 Check(adapter:Attach({}) == true, "World Quest attachment must retry its missing hook")

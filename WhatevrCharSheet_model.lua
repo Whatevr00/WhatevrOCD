@@ -16,19 +16,18 @@ local buildingSnapshots = {}
 local cacheCount = 0
 local accessSerial = 0
 local IsSecretValue = issecretvalue or function() return false end
+local TryCall = assert(core.SafeCall, "WhatevrOCD safe call helper must load first")
+local TryField = assert(core.SafeField, "WhatevrOCD safe field helper must load first")
 
 local function SafeValueCall(func, ...)
-    if type(func) ~= "function" then return false end
-    local succeeded, value = pcall(func, ...)
-    if not succeeded or IsSecretValue(value) then return false end
+    local succeeded, value = TryCall(func, ...)
+    if not succeeded then return false end
     return true, value
 end
 
 local function SafeField(object, field)
-    if type(object) ~= "table" or IsSecretValue(object) then return nil end
-    local succeeded, value = pcall(function() return object[field] end)
-    if not succeeded or IsSecretValue(value) then return nil end
-    return value
+    local succeeded,value=TryField(object,field)
+    return succeeded and value or nil
 end
 
 local function SafeObjectMethod(object, methodName, ...)
@@ -172,16 +171,27 @@ local function BuildSnapshot(itemLink)
         itemID = itemID,
         itemLevel = itemLevel,
         pending = false,
-        hasVisibleUpgrade = upgradeInfo ~= nil,
+        hasVisibleUpgrade = false,
     }
 
+    local currentLevel, maxLevel, trackString, trackKey
+    if upgradeInfo then
+        currentLevel = SafeField(upgradeInfo, "currentLevel")
+        maxLevel = SafeField(upgradeInfo, "maxLevel")
+        trackString = SafeField(upgradeInfo, "trackString")
+        trackKey = NormalizeTrackName(trackString)
+        snapshot.hasVisibleUpgrade = type(currentLevel) == "number" and currentLevel > 0
+            and type(maxLevel) == "number" and maxLevel > 0 and currentLevel <= maxLevel
+            and trackKey ~= nil
+    end
+
     if snapshot.hasVisibleUpgrade then
-        snapshot.currentLevel = SafeField(upgradeInfo, "currentLevel")
-        snapshot.maxLevel = SafeField(upgradeInfo, "maxLevel")
+        snapshot.currentLevel = currentLevel
+        snapshot.maxLevel = maxLevel
         snapshot.maxItemLevel = SafeField(upgradeInfo, "maxItemLevel")
-        snapshot.trackString = SafeField(upgradeInfo, "trackString")
+        snapshot.trackString = trackString
         snapshot.trackStringID = SafeField(upgradeInfo, "trackStringID")
-        snapshot.trackKey = NormalizeTrackName(snapshot.trackString)
+        snapshot.trackKey = trackKey
         snapshot.isMaxUpgrade = snapshot.currentLevel ~= nil and snapshot.currentLevel == snapshot.maxLevel
 
         local initial = FirstCharacter(snapshot.trackString)

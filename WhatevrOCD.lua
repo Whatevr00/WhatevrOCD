@@ -41,7 +41,25 @@ function core.SafeMethod(object, methodName, ...)
   if not core.IsUsableObject(object) then return false end
   local succeeded, method = pcall(function() return object[methodName] end)
   if not succeeded or type(method) ~= "function" then return false end
-  return pcall(method, object, ...)
+  return core.SafeCall(method, object, ...)
+end
+
+function core.SafeCall(callback, ...)
+  if type(callback) ~= "function" then return false end
+  local succeeded, first, second, third, fourth, fifth, sixth, seventh, eighth = pcall(callback, ...)
+  if not succeeded then return false, first end
+  if IsSecretValue(first) or IsSecretValue(second) or IsSecretValue(third) or IsSecretValue(fourth)
+    or IsSecretValue(fifth) or IsSecretValue(sixth) or IsSecretValue(seventh) or IsSecretValue(eighth) then
+    return false, "secret value"
+  end
+  return true, first, second, third, fourth, fifth, sixth, seventh, eighth
+end
+
+function core.SafeField(object, field)
+  if not core.IsUsableObject(object) then return false end
+  local succeeded, value = pcall(function() return object[field] end)
+  if not succeeded or IsSecretValue(value) then return false end
+  return true, value
 end
 
 function core:RunProtected(key, label, callback)
@@ -117,10 +135,7 @@ function core:Defer(key, delay, callback, owner)
   C_Timer.After(delay, function()
     if deferredCallbacks[key] ~= pending then return end
     RemoveDeferred(key)
-    local succeeded, message = xpcall(pending.callback, function(reason)
-      return ("WhatevrOCD deferred callback '%s' failed: %s"):format(key, tostring(reason))
-    end)
-    if not succeeded then reportError(message) end
+    core:RunProtected("deferred." .. key, "deferred callback '" .. key .. "'", pending.callback)
   end)
   return true
 end
@@ -162,17 +177,14 @@ local function AttemptOptionalRegistration(id, entry)
   return false
 end
 
-local function HasRetryableOptionalRegistrations()
-  for _, entry in pairs(optionalRegistrations) do
-    if not entry.blocked then return true end
-  end
-  return false
+local function HasPendingOptionalRegistrations()
+  return next(optionalRegistrations) ~= nil
 end
 
 local function RefreshOptionalRegistrationEvents()
   if not optionalRegistrationFrame then return end
   optionalRegistrationFrame:UnregisterAllEvents()
-  if HasRetryableOptionalRegistrations() then
+  if HasPendingOptionalRegistrations() then
     optionalRegistrationFrame:RegisterEvent("ADDON_LOADED")
     optionalRegistrationFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
   end
@@ -215,7 +227,8 @@ function core:TryOptionalRegistration(id, callback, priority)
       optionalRegistrationFrame = CreateFrame("Frame")
       optionalRegistrationFrame:SetScript("OnEvent", function(_, event, loadedAddon)
         if event == "ADDON_LOADED" and loadedAddon ~= "Blizzard_Settings" then return end
-        core:Defer("core.optionalRegistrations", 0, function() core:RetryOptionalRegistrations() end, "core")
+        core:Defer("core.optionalRegistrations", 0,
+          function() core:RetryOptionalRegistrations(true) end, "core")
       end)
     end
     RefreshOptionalRegistrationEvents()
@@ -271,12 +284,7 @@ local function notifyInventoryBatchListeners(active)
   end
   for _, listener in ipairs(orderedInventoryBatchListeners) do
     local id, handler = listener.id, listener.handler
-    local succeeded, message = xpcall(function()
-      handler(active)
-    end, function(errorMessage)
-      return ("WhatevrOCD inventory listener '%s' failed: %s"):format(id, tostring(errorMessage))
-    end)
-    if not succeeded then reportError(message) end
+    core:RunProtected("inventoryListener." .. id, "inventory listener '" .. id .. "'", function() handler(active) end)
   end
 end
 
@@ -301,18 +309,29 @@ function core:RequestBaganatorRefresh(reason)
   end
   self:Defer("core.baganatorRefresh", 0.05, function()
     local fullRefresh = baganatorFullRefresh
-    baganatorFullRefresh = false
     local reasons = {}
     for refreshReason in pairs(baganatorRefreshReasons) do reasons[#reasons + 1] = refreshReason end
-    wipe(baganatorRefreshReasons)
-    local api = Baganator and Baganator.API
-    if not api or type(api.RequestItemButtonsRefresh) ~= "function" then return end
-    if fullRefresh or #reasons == 0 then
-      api.RequestItemButtonsRefresh()
-    else
-      api.RequestItemButtonsRefresh(reasons)
+    table.sort(reasons, function(left, right)
+      local leftText, rightText = tostring(left), tostring(right)
+      if leftText == rightText then return type(left) < type(right) end
+      return leftText < rightText
+    end)
+    baganatorFullRefresh = false
+    for _, refreshReason in ipairs(reasons) do baganatorRefreshReasons[refreshReason] = nil end
+    local function RestoreRequest()
+      baganatorFullRefresh = baganatorFullRefresh or fullRefresh
+      for _, refreshReason in ipairs(reasons) do baganatorRefreshReasons[refreshReason] = true end
     end
-  end)
+    local api = Baganator and Baganator.API
+    if not api or type(api.RequestItemButtonsRefresh) ~= "function" then RestoreRequest(); return end
+    local succeeded
+    if fullRefresh or #reasons == 0 then
+      succeeded = pcall(api.RequestItemButtonsRefresh)
+    else
+      succeeded = pcall(api.RequestItemButtonsRefresh, reasons)
+    end
+    if not succeeded then RestoreRequest() end
+  end, "core")
 end
 
 function core:RegisterSlashSubcommand(command, handler)
@@ -790,10 +809,12 @@ startup:SetScript("OnEvent", function(self, _, loadedAddon)
   end
 
   self:UnregisterEvent("ADDON_LOADED")
-  ensureDatabaseContainers()
-  if not runDatabaseMigrations() then return end
-  pruneDatabases()
-  normalizeModuleSettings()
-  core:TryOptionalRegistration("core.settings", function() return createCoreSettingsPage() ~= nil end, 0)
-  enableModules()
+  core:RunProtected("core.startup", "startup", function()
+    ensureDatabaseContainers()
+    if not runDatabaseMigrations() then return end
+    pruneDatabases()
+    normalizeModuleSettings()
+    core:TryOptionalRegistration("core.settings", function() return createCoreSettingsPage() ~= nil end, 0)
+    enableModules()
+  end)
 end)

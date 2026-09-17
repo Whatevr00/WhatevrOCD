@@ -47,22 +47,18 @@ function Options:Register()
 
     SettingsHelpers:AddHeader(category, "Frames")
     Checkbox(category, "unitFrames", "Unit Frames", "Darkens player, target, focus, pet, party, boss, and alternate-power frame artwork.")
-    Checkbox(category, "eliteFrames", "Elite Portrait Artwork", "Darkens target and focus elite portrait artwork.")
     Checkbox(category, "raidFrames", "Party and Raid Borders", "Darkens Blizzard compact party and raid frame borders and dividers.")
     Checkbox(category, "damageMeter", "Damage Meter Headers", "Darkens Blizzard's original Damage Meter window headers.")
-    Checkbox(category, "objectiveTracker", "Objective Tracker Headers", "Darkens Blizzard Objective Tracker section headers.")
+    Checkbox(category, "objectiveTracker", "Objective Tracker Headers", "Darkens Blizzard Objective Tracker section headers without reactive texture hooks.")
 
     SettingsHelpers:AddHeader(category, "HUD")
     Checkbox(category, "auras", "Aura Borders", "Uses cropped icons with dark borders for player and compact-party auras.")
     Checkbox(category, "classResources", "Class Resources", "Darkens supported class-resource backgrounds and borders.")
     Checkbox(category, "cooldownManager", "Cooldown Manager Buff Bars", "Darkens the background artwork of Blizzard Cooldown Manager buff bars.")
-    Checkbox(category, "castBars", "Cast Bars", "Darkens player, target, focus, party, pet, and boss cast-bar artwork.")
-    Checkbox(category, "vigor", "Vigor", "Darkens supported skyriding Vigor frame artwork.")
 
     SettingsHelpers:AddHeader(category, "Interface")
-    Checkbox(category, "tooltips", "Tooltips", "Darkens Blizzard tooltip borders and backgrounds.")
+    Checkbox(category, "tooltips", "Tooltips", "Darkens Blizzard tooltip artwork without running addon callbacks during tooltip layout.")
     Checkbox(category, "minimap", "Minimap", "Darkens the minimap border, compass, zoom buttons, and expansion button artwork.")
-    Checkbox(category, "actionBars", "Action Bars", "Darkens Blizzard action-button borders and action-bar artwork.")
 
     Settings.RegisterAddOnCategory(category)
     self.registered = true

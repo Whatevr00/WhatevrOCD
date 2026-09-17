@@ -5,8 +5,11 @@ core:RegisterDatabaseRootKey("account", "friendNotes")
 local db
 local eventFrame
 local hooked = false
+local hookFlags = {}
 local refreshScheduled = false
 local refreshPending = false
+local runtimeEnabled = false
+local SafeMethod = assert(core.SafeMethod, "WhatevrOCD safe object helpers must load first")
 local WOW, BNET = _G.FRIENDS_BUTTON_TYPE_WOW, _G.FRIENDS_BUTTON_TYPE_BNET
 local FRIEND_EVENTS = {
   "FRIENDLIST_UPDATE",
@@ -25,9 +28,9 @@ end
 local function GetDatabase() if not db then EnsureDatabase() end; return db end
 
 local function GetCurrentRowData(button,elementData)
-  if button and button.GetData then
-    local data=button:GetData()
-    if data then return data end
+  if button then
+    local succeeded,data=SafeMethod(button,"GetData")
+    if succeeded and data then return data end
   end
   return elementData or (button and button.elementData)
 end
@@ -64,11 +67,13 @@ local function FindFavoriteTexture(button)
   if button.__WhatevrFavoriteTextureResolved then return button.__WhatevrFavoriteTexture end
   local texture=button.Favorite or button.FavoriteIcon or button.FavoriteStar or button.FavoriteIconTexture
   if not (texture and texture.GetObjectType and texture:GetObjectType()=="Texture") then
-    for index=1,select("#",button:GetRegions()) do
-      local region=select(index,button:GetRegions())
-      if region and region.GetObjectType and region:GetObjectType()=="Texture" then
-        local atlas=region.GetAtlas and region:GetAtlas()
-        local name=region.GetName and region:GetName()
+    local regions={ SafeMethod(button,"GetRegions") }
+    if regions[1] then table.remove(regions,1) else wipe(regions) end
+    for _,region in ipairs(regions) do
+      local gotType,objectType=SafeMethod(region,"GetObjectType")
+      if gotType and objectType=="Texture" then
+        local _,atlas=SafeMethod(region,"GetAtlas")
+        local _,name=SafeMethod(region,"GetName")
         if (atlas and atlas:lower():find("favorite")) or (name and name:lower():find("favorite")) then texture=region; break end
       end
     end
@@ -81,16 +86,18 @@ end
 local function PositionFavorite(button,nameText,isFavorite)
   local texture=FindFavoriteTexture(button)
   if not texture then return end
-  texture:SetShown(isFavorite==true)
+  SafeMethod(texture,"SetShown",isFavorite==true)
   if not isFavorite then return end
-  texture:ClearAllPoints()
-  if nameText then texture:SetPoint("RIGHT",nameText,"LEFT",0,-14)
-  else texture:SetPoint("LEFT",button,"LEFT",6,-14) end
-  texture:SetDrawLayer("ARTWORK")
+  SafeMethod(texture,"ClearAllPoints")
+  if nameText then SafeMethod(texture,"SetPoint","RIGHT",nameText,"LEFT",0,-14)
+  else SafeMethod(texture,"SetPoint","LEFT",button,"LEFT",6,-14) end
+  SafeMethod(texture,"SetDrawLayer","ARTWORK")
 end
 
-local function UpdateRow(button,elementData)
-  if not db.enabled or not button or not button:IsShown() then return end
+local function UpdateRowUnsafe(button,elementData)
+  if not runtimeEnabled or not db.enabled or not button then return end
+  local gotShown,shown=SafeMethod(button,"IsShown")
+  if not gotShown or not shown then return end
   local data=GetCurrentRowData(button,elementData)
   if (data and data.gameAccountInfo) or button.gameAccountInfo then PositionFavorite(button,button.Name or button.name,false); return end
   local nameText=button.Name or button.name
@@ -98,8 +105,14 @@ local function UpdateRow(button,elementData)
   local rowType,index=GetRowIdentity(button,data)
   if not index or (rowType~=WOW and rowType~=BNET) then PositionFavorite(button,nameText,false); return end
   local preferred,defaultName,isFavorite=GetDisplayName(rowType,index)
-  nameText:SetText((preferred and preferred~="" and preferred) or defaultName or "")
+  SafeMethod(nameText,"SetText",(preferred and preferred~="" and preferred) or defaultName or "")
   PositionFavorite(button,nameText,isFavorite)
+end
+
+local function UpdateRow(button,elementData)
+  core:RunProtected("friendNotes.row." .. tostring(button), "Friend Notes row", function()
+    UpdateRowUnsafe(button,elementData)
+  end)
 end
 
 local function ApplyVisibleRows()
@@ -111,40 +124,48 @@ end
 
 local function IsFriendsListVisible()
   local container=_G.FriendsListFrame or _G.FriendsFrame
-  return container and container:IsShown()
+  local succeeded,shown=SafeMethod(container,"IsShown")
+  return succeeded and shown==true
 end
 
 local function RefreshVisibleRows()
-  if not db.enabled then return end
+  if not runtimeEnabled or not db.enabled then return end
   refreshPending=true
   if refreshScheduled or not IsFriendsListVisible() then return end
   refreshScheduled=true
-  C_Timer.After(0,function()
+  core:Defer("friendNotes.refresh",0,function()
     refreshScheduled=false
-    if not db.enabled or not refreshPending or not IsFriendsListVisible() then return end
+    if not runtimeEnabled or not db.enabled or not refreshPending or not IsFriendsListVisible() then return end
     refreshPending=false
     ApplyVisibleRows()
-  end)
+  end,"friendNotes")
 end
 
 local function HookFriendsUI()
   if hooked then return true end
   local container=_G.FriendsListFrame or _G.FriendsFrame
   if not container then return false end
-  hooked=true
-  if type(_G.FriendsFrame_UpdateFriends)=="function" then hooksecurefunc("FriendsFrame_UpdateFriends",RefreshVisibleRows) end
-  local scrollBox=_G.FriendsListFrame and _G.FriendsListFrame.ScrollBox
-  if scrollBox and scrollBox.RegisterCallback and _G.ScrollBoxListMixin then
-    scrollBox:RegisterCallback(_G.ScrollBoxListMixin.Event.OnDataRangeChanged,RefreshVisibleRows,addonName)
+  if type(_G.FriendsFrame_UpdateFriends)~="function" then
+    hookFlags.update=true
+  elseif not hookFlags.update then
+    hookFlags.update=pcall(hooksecurefunc,"FriendsFrame_UpdateFriends",RefreshVisibleRows)
   end
-  container:HookScript("OnShow",RefreshVisibleRows)
-  return true
+  local scrollBox=_G.FriendsListFrame and _G.FriendsListFrame.ScrollBox
+  if not _G.FriendsListFrame then
+    hookFlags.scroll=true
+  elseif scrollBox and scrollBox.RegisterCallback and _G.ScrollBoxListMixin and not hookFlags.scroll then
+    hookFlags.scroll=pcall(scrollBox.RegisterCallback,scrollBox,
+      _G.ScrollBoxListMixin.Event.OnDataRangeChanged,RefreshVisibleRows,addonName)
+  end
+  if not hookFlags.show then hookFlags.show=SafeMethod(container,"HookScript","OnShow",RefreshVisibleRows) end
+  hooked=hookFlags.update and hookFlags.scroll and hookFlags.show or false
+  return hooked
 end
 
 local function UpdateEventRegistrations()
   if not eventFrame then return end
   eventFrame:UnregisterAllEvents()
-  if not db.enabled then return end
+  if not runtimeEnabled or not db.enabled then return end
   for _,event in ipairs(FRIEND_EVENTS) do eventFrame:RegisterEvent(event) end
   if C_BattleNet and C_BattleNet.GetCustomTitleFriendName then
     pcall(eventFrame.RegisterEvent,eventFrame,"BATTLE_NET_TITLE_FRIEND_CUSTOM_NAME_ENABLED_STATUS_UPDATED")
@@ -164,7 +185,7 @@ local function SetEnabled(enabled)
   else
     refreshPending=false
     UpdateEventRegistrations()
-    if type(_G.FriendsFrame_UpdateFriends)=="function" then _G.FriendsFrame_UpdateFriends() end
+    if type(_G.FriendsFrame_UpdateFriends)=="function" then pcall(_G.FriendsFrame_UpdateFriends) end
   end
 end
 
@@ -183,7 +204,8 @@ core:RegisterGeneralSetting({
 local module={id="friendNotes",name="Friend Notes as Names",defaultEnabled=true,showInModules=false}
 function module:OnEnable()
   EnsureDatabase()
-  eventFrame=CreateFrame("Frame")
+  runtimeEnabled=true
+  eventFrame=eventFrame or CreateFrame("Frame")
   eventFrame:SetScript("OnEvent",function()
     local wasHooked=hooked
     HookFriendsUI()
@@ -193,5 +215,12 @@ function module:OnEnable()
   if db.enabled then HookFriendsUI() end
   UpdateEventRegistrations()
   RefreshVisibleRows()
+end
+function module:OnDisable()
+  runtimeEnabled=false
+  refreshPending=false
+  refreshScheduled=false
+  core:CancelDeferredOwner("friendNotes")
+  if eventFrame then eventFrame:UnregisterAllEvents() end
 end
 core:RegisterModule(module.id,module)

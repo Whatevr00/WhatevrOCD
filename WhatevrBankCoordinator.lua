@@ -16,9 +16,13 @@ local DEFER_OWNER = "bankCoordinator"
 local TIMEOUT_KEY = "bankCoordinator.transferTimeout"
 local UNLOCK_KEY = "bankCoordinator.unlock"
 local START_KEY = "bankCoordinator.start"
+local SafeCall = assert(core.SafeCall, "WhatevrOCD safe call helper must load first")
+local IsSecretValue = issecretvalue or function() return false end
 
 local function cursorIsEmpty()
-  return not GetCursorInfo or GetCursorInfo() == nil
+  if not GetCursorInfo then return true end
+  local succeeded, cursorType = SafeCall(GetCursorInfo)
+  return succeeded and cursorType == nil
 end
 
 local function isInteger(value)
@@ -45,11 +49,10 @@ local function reportError(message)
   if type(handler) == "function" then handler(message) end
 end
 
-local IsSecretValue = issecretvalue or function() return false end
 local function readContainerSlot(bag, slot)
   if not C_Container or type(C_Container.GetContainerItemInfo) ~= "function" then return false end
-  local succeeded, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
-  if not succeeded or IsSecretValue(info) then return false end
+  local succeeded, info = SafeCall(C_Container.GetContainerItemInfo, bag, slot)
+  if not succeeded then return false end
   if info == nil then return true, nil end
   local fieldsRead, itemID, stackCount, isLocked = pcall(function()
     return info.itemID, info.stackCount, info.isLocked
@@ -407,6 +410,7 @@ function coordinator:SetPhaseEnabled(id, enabled)
 end
 
 eventFrame:SetScript("OnEvent", function(_, event)
+  core:RunProtected("bankCoordinator.event." .. tostring(event), "Bank Coordinator event '" .. tostring(event) .. "'", function()
   if event == "BANKFRAME_OPENED" then
     bankOpen = true
     retryAfterCombat = false
@@ -435,4 +439,5 @@ eventFrame:SetScript("OnEvent", function(_, event)
   else
     coordinator:CheckPending()
   end
+  end)
 end)

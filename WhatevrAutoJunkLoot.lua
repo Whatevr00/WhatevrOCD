@@ -5,7 +5,7 @@ if not junk or not junk.Rules or not junk.Seller then return end
 local eventFrame = CreateFrame("Frame")
 local runtimeEnabled = false
 
-local function onEvent(self, event, ...)
+local function onEventUnsafe(self, event, ...)
   if event == "ADDON_LOADED" then
     local loadedAddon = ...
     if loadedAddon == "Baganator" and junk:RegisterBaganatorPlugin() then
@@ -37,6 +37,13 @@ local function onEvent(self, event, ...)
     relevant = junk.Seller:OnItemData(itemID) or relevant
     if relevant then junk:RequestBaganatorRefresh() end
   end
+end
+
+local function onEvent(frame,event,...)
+  local arguments={ n=select("#",...), ... }
+  core:RunProtected("autoJunk.event." .. tostring(event),"Auto Junk event '" .. tostring(event) .. "'",function()
+    onEventUnsafe(frame,event,(unpack or table.unpack)(arguments,1,arguments.n))
+  end)
 end
 
 local function enableRuntime()

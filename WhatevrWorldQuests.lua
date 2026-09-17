@@ -1,4 +1,5 @@
 local _, core = ...
+local Unpack = unpack or table.unpack
 core:RegisterDatabaseRootKey("account", "worldQuests")
 
 local worldQuests = core.worldQuests
@@ -119,7 +120,9 @@ function Controller:StartTicker()
   self:StopTicker()
   if not self.enabled or not Adapter:IsVisible() or not C_Timer.NewTicker then return end
   ticker = C_Timer.NewTicker(60, function()
-    if self.enabled and Adapter:IsVisible() then self:MarkDirty("time") end
+    core:RunProtected("worldQuests.ticker","World Quest timer",function()
+      if self.enabled and Adapter:IsVisible() then self:MarkDirty("time") end
+    end)
   end)
 end
 
@@ -262,16 +265,13 @@ function Controller:StartLoader()
   loader:RegisterEvent("PLAYER_LOGIN")
   loader:RegisterEvent("ADDON_LOADED")
   loader:SetScript("OnEvent", function(_, event, loadedAddon)
-    if event == "ADDON_LOADED"
-      and loadedAddon ~= "Blizzard_WorldMap"
-      and loadedAddon ~= "Blizzard_QuestMap"
-      and loadedAddon ~= "Blizzard_UIPanels_Game" then return end
-    if self.enabled and self:TryInitialize() then
-      loader:UnregisterAllEvents()
-      self:RegisterEvents()
-      self:StartTicker()
-      self:MarkDirty("structure")
-    end
+    core:RunProtected("worldQuests.loader." .. tostring(event),"World Quest loader event '" .. tostring(event) .. "'",function()
+      if event == "ADDON_LOADED" and loadedAddon ~= "Blizzard_WorldMap"
+        and loadedAddon ~= "Blizzard_QuestMap" and loadedAddon ~= "Blizzard_UIPanels_Game" then return end
+      if self.enabled and self:TryInitialize() then
+        loader:UnregisterAllEvents(); self:RegisterEvents(); self:StartTicker(); self:MarkDirty("structure")
+      end
+    end)
   end)
 end
 
@@ -332,7 +332,7 @@ function Controller:Stop()
   Model:ClearVolatileCaches()
 end
 
-eventFrame:SetScript("OnEvent", function(_, event, ...)
+local function DispatchEvent(_, event, ...)
   if event == "PLAYER_REGEN_ENABLED" then
     Controller:FlushPendingTrackingActions()
   end
@@ -356,6 +356,13 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
     Model:ClearVolatileCaches()
   end
   Controller:MarkDirty("data")
+end
+
+eventFrame:SetScript("OnEvent",function(frame,event,...)
+  local arguments={ n=select("#",...), ... }
+  core:RunProtected("worldQuests.event." .. tostring(event),"World Quest event '" .. tostring(event) .. "'",function()
+    DispatchEvent(frame,event,Unpack(arguments,1,arguments.n))
+  end)
 end)
 
 core:RegisterGeneralSetting({

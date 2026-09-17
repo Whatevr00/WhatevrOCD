@@ -46,7 +46,12 @@ end
 local function EnsureHook()
   if hookInstalled then return true end
   if not WorldFrame or type(WorldFrame.HookScript) ~= "function" then return false end
-  hookInstalled = pcall(WorldFrame.HookScript, WorldFrame, "OnMouseUp", HandleWorldMouseUp)
+  hookInstalled = pcall(WorldFrame.HookScript, WorldFrame, "OnMouseUp", function(...)
+    local arguments = { n=select("#", ...), ... }
+    core:RunProtected("rightClickModifier.mouseUp", "Right Click Modifier mouse callback", function()
+      HandleWorldMouseUp(unpack(arguments, 1, arguments.n))
+    end)
+  end)
   return hookInstalled
 end
 

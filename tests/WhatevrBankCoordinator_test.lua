@@ -29,6 +29,9 @@ local core = {
   EndInventoryBatch=function(_, owner) batches[#batches + 1] = "end:" .. owner end,
   Print=function() end,
 }
+function core:RunProtected(_, _, callback) return pcall(callback) end
+function core.SafeCall(callback, ...) if type(callback)~="function" then return false end return pcall(callback, ...) end
+function core.SafeField(value,key) if type(value)~="table" then return false end return pcall(function() return value[key] end) end
 local deferred = {}
 function core:Defer(key, delay, callback, owner)
   local current = deferred[key]

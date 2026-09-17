@@ -13,6 +13,8 @@ local coreCommandsRegistered = false
 local mapNameCache
 local Resolver = {}
 core.MapResolver = Resolver
+local SafeCall=assert(core.SafeCall,"WhatevrOCD safe call helper must load first")
+local SafeField=assert(core.SafeField,"WhatevrOCD safe field helper must load first")
 
 local function Enabled(key)
   return domains:IsEnabled("map", key)
@@ -21,17 +23,21 @@ end
 function Resolver:BuildMapNameCache()
   if mapNameCache then return mapNameCache end
   mapNameCache = {}
-  local candidates = C_Map.GetMapChildrenInfo and C_Map.GetMapChildrenInfo(946, nil, true) or {}
-  candidates[#candidates + 1] = C_Map.GetMapInfo(946)
+  local gotChildren,candidates=SafeCall(C_Map and C_Map.GetMapChildrenInfo,946,nil,true)
+  candidates=gotChildren and type(candidates)=="table" and candidates or {}
+  local gotRoot,root=SafeCall(C_Map and C_Map.GetMapInfo,946)
+  if gotRoot and root then candidates[#candidates + 1]=root end
   for _, info in ipairs(candidates) do
-    if info and type(info.name) == "string" and type(info.mapID) == "number" then
-      local name = info.name:lower()
+    local gotName,name=SafeField(info,"name")
+    local gotMapID,mapID=SafeField(info,"mapID")
+    if gotName and gotMapID and type(name) == "string" and type(mapID) == "number" then
+      name = name:lower()
       local matches = mapNameCache[name]
       if not matches then matches = {}; mapNameCache[name] = matches end
       local duplicate = false
-      for _, mapID in ipairs(matches) do if mapID == info.mapID then duplicate = true; break end end
+      for _, existingMapID in ipairs(matches) do if existingMapID == mapID then duplicate = true; break end end
       if not duplicate then
-        matches[#matches + 1] = info.mapID
+        matches[#matches + 1] = mapID
         table.sort(matches)
       end
     end
@@ -40,14 +46,19 @@ function Resolver:BuildMapNameCache()
 end
 
 local function CurrentMapID()
-  return C_Map.GetBestMapForUnit("player") or (_G.WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID())
+  local _,mapID=SafeCall(C_Map and C_Map.GetBestMapForUnit,"player")
+  if mapID then return mapID end
+  local gotFrameMap,frameMap=core.SafeMethod(_G.WorldMapFrame,"GetMapID")
+  return gotFrameMap and frameMap or nil
 end
 
 function Resolver:ResolveMapID(zone)
   if not zone or zone == "" then return CurrentMapID() end
   zone = zone:gsub("^#", "")
   local numeric = tonumber(zone)
-  if numeric and C_Map.GetMapInfo(numeric) then return numeric end
+  local gotInfo,info=false,nil
+  if numeric then gotInfo,info=SafeCall(C_Map and C_Map.GetMapInfo,numeric) end
+  if numeric and gotInfo and info then return numeric end
   local _, subzone = strsplit(":", zone)
   local query = strtrim(subzone or zone):lower()
   local matches = self:BuildMapNameCache()[query]
@@ -84,19 +95,22 @@ local function SetWaypoint(message)
   end
   x, y = math.max(0, math.min(100, x)), math.max(0, math.min(100, y))
   if UseZygor() and ZGV.Pointer.SetWaypoint then
-    ZGV.Pointer:SetWaypoint(mapID, x/100, y/100, { title=title })
+    pcall(ZGV.Pointer.SetWaypoint,ZGV.Pointer,mapID,x/100,y/100,{ title=title })
     return
   end
   if not Enabled("waypointCommands") then return end
-  if C_Map.CanSetUserWaypointOnMap and not C_Map.CanSetUserWaypointOnMap(mapID) then core:PrintWarning("Blizzard cannot place a waypoint on that map."); return end
-  C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(mapID, x/100, y/100))
-  C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+  local checked,allowed=SafeCall(C_Map and C_Map.CanSetUserWaypointOnMap,mapID)
+  if checked and allowed==false then core:PrintWarning("Blizzard cannot place a waypoint on that map."); return end
+  local created,point=SafeCall(UiMapPoint and UiMapPoint.CreateFromCoordinates,mapID,x/100,y/100)
+  if not created or not point then return end
+  SafeCall(C_Map and C_Map.SetUserWaypoint,point)
+  SafeCall(C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint,true)
 end
 
 local function ClearWaypoint()
-  if UseZygor() and ZGV.Pointer.ClearWaypoints then ZGV.Pointer:ClearWaypoints(); return end
-  if C_Map.ClearUserWaypoint then C_Map.ClearUserWaypoint() end
-  if C_SuperTrack.SetSuperTrackedUserWaypoint then C_SuperTrack.SetSuperTrackedUserWaypoint(false) end
+  if UseZygor() and ZGV.Pointer.ClearWaypoints then pcall(ZGV.Pointer.ClearWaypoints,ZGV.Pointer); return end
+  SafeCall(C_Map and C_Map.ClearUserWaypoint)
+  SafeCall(C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint,false)
 end
 
 local function SlashOwner(command)
@@ -165,9 +179,11 @@ local function ApplyAll()
 end
 
 eventFrame:SetScript("OnEvent",function(_,event,addonName)
-  if not domains.active then return end
-  if event=="ADDON_LOADED" and addonName~="ZygorGuidesViewer" then return end
-  core:Defer("map.apply", 0, function() if domains.active then ApplyAll() end end, "map")
+  core:RunProtected("map.event." .. tostring(event),"Map event '" .. tostring(event) .. "'",function()
+    if not domains.active then return end
+    if event=="ADDON_LOADED" and addonName~="ZygorGuidesViewer" then return end
+    core:Defer("map.apply", 0, function() if domains.active then ApplyAll() end end, "map")
+  end)
 end)
 
 local function RefreshEvents()

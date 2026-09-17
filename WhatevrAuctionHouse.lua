@@ -12,12 +12,11 @@ local UpdateTotals, SafeUpdateTotals
 local runtimeEnabled = false
 local events = CreateFrame("Frame")
 local IsSecretValue = issecretvalue or function() return false end
+local TryField = assert(core.SafeField, "WhatevrOCD safe field helper must load first")
 
 local function SafeField(value, key)
-  if type(value) ~= "table" or IsSecretValue(value) then return nil end
-  local succeeded, result = pcall(function() return value[key] end)
-  if not succeeded or IsSecretValue(result) then return nil end
-  return result
+  local succeeded,result=TryField(value,key)
+  return succeeded and result or nil
 end
 
 local function SafeNumber(value)
@@ -128,17 +127,19 @@ local function RefreshEvents()
 end
 
 events:SetScript("OnEvent", function(self, event, loadedAddon)
-  if not runtimeEnabled or not GetDatabase().showOwnedAuctionTotals then return end
-  if event == "ADDON_LOADED" then
-    if loadedAddon ~= "Blizzard_AuctionHouseUI" then return end
-    self:UnregisterEvent("ADDON_LOADED")
-    AttachAuctionHouseUI()
-  elseif event == "AUCTION_HOUSE_SHOW" then
-    AttachAuctionHouseUI()
-    SafeUpdateTotals()
-  elseif auctionsFrame and auctionsFrame:IsShown() then
-    SafeUpdateTotals()
-  end
+  core:RunProtected("auctionHouse.event." .. tostring(event),"Auction House event '" .. tostring(event) .. "'",function()
+    if not runtimeEnabled or not GetDatabase().showOwnedAuctionTotals then return end
+    if event == "ADDON_LOADED" then
+      if loadedAddon ~= "Blizzard_AuctionHouseUI" then return end
+      self:UnregisterEvent("ADDON_LOADED")
+      AttachAuctionHouseUI()
+    elseif event == "AUCTION_HOUSE_SHOW" then
+      AttachAuctionHouseUI()
+      SafeUpdateTotals()
+    elseif auctionsFrame and auctionsFrame:IsShown() then
+      SafeUpdateTotals()
+    end
+  end)
 end)
 
 core:RegisterGeneralSetting({

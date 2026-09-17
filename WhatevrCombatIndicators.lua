@@ -1,4 +1,5 @@
 local _, core = ...
+local Unpack = unpack or table.unpack
 local domains = assert(core.FeatureDomains, "WhatevrFeatureDomains.lua must load first")
 
 local DEFAULTS = {
@@ -507,7 +508,7 @@ local function ApplyAll()
   end
 end
 
-eventFrame:SetScript("OnEvent", function(_, event, ...)
+local function DispatchEvent(_, event, ...)
   if not domains.active then return end
   if event=="UNIT_SPELLCAST_FAILED" then local unit,_,spellID=...; if unit=="player" then ShowCooldown(spellID) end
   elseif event=="UNIT_SPELLCAST_SUCCEEDED" then local unit,_,spellID=...; HandleSuccessfulCast(unit,spellID)
@@ -516,6 +517,13 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
   elseif event=="UPDATE_ALL_UI_WIDGETS" then ScanPreyWidgets()
   elseif event=="ADDON_LOADED" then local addon=...; if addon=="Blizzard_EditMode" then RegisterEditModeCallbacks() end
   else RefreshMount() end
+end
+
+eventFrame:SetScript("OnEvent",function(frame,event,...)
+  local arguments={ n=select("#",...), ... }
+  core:RunProtected("combatIndicators.event." .. tostring(event), "Combat Indicators event '" .. tostring(event) .. "'",function()
+    DispatchEvent(frame,event,Unpack(arguments,1,arguments.n))
+  end)
 end)
 
 local castUnits={"player","pet","target","focus","mouseover","boss1","boss2","boss3","boss4","boss5","arena1","arena2","arena3","arena4","arena5"}

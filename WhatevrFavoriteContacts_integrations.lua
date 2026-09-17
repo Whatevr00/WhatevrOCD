@@ -22,7 +22,9 @@ local function InstallScriptHook(flags, id, target, event, callback)
 end
 
 local function IsAddOnLoaded(name)
-  return C_AddOns and type(C_AddOns.IsAddOnLoaded) == "function" and C_AddOns.IsAddOnLoaded(name)
+  if not C_AddOns or type(C_AddOns.IsAddOnLoaded)~="function" then return false end
+  local succeeded,loaded=pcall(C_AddOns.IsAddOnLoaded,name)
+  return succeeded and loaded==true
 end
 
 local function CapturePoints(frame)
@@ -271,13 +273,13 @@ local function CreateLoader()
   if loader then return end
   loader = CreateFrame("Frame")
   loader:SetScript("OnEvent", function(_, event, addon)
-    if event == "MAIL_SHOW" or addon == "Blizzard_MailUI" then AttachMail() end
-    if addon == "Blizzard_ProfessionsCustomerOrders" then AttachCraft() end
-    loader:UnregisterAllEvents()
-    if mail.enabled and not mail.attached then loader:RegisterEvent("MAIL_SHOW") end
-    if (mail.enabled and not mail.attached) or (craft.enabled and not craft.attached) then
-      loader:RegisterEvent("ADDON_LOADED")
-    end
+    RunIntegration("loader." .. tostring(event),function()
+      if event == "MAIL_SHOW" or addon == "Blizzard_MailUI" then AttachMail() end
+      if addon == "Blizzard_ProfessionsCustomerOrders" then AttachCraft() end
+      loader:UnregisterAllEvents()
+      if mail.enabled and not mail.attached then loader:RegisterEvent("MAIL_SHOW") end
+      if (mail.enabled and not mail.attached) or (craft.enabled and not craft.attached) then loader:RegisterEvent("ADDON_LOADED") end
+    end)
   end)
 end
 

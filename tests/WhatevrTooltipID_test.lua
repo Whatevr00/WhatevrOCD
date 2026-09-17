@@ -42,6 +42,7 @@ function core.SafeMethod(object, methodName, ...)
   if not succeeded or type(method) ~= "function" then return false end
   return pcall(method, object, ...)
 end
+function core.SafeField(object,field) if not core.IsUsableObject(object) then return false end return pcall(function() return object[field] end) end
 assert(loadfile("WhatevrTooltipID.lua"))("WhatevrOCD", core)
 module:OnEnable()
 

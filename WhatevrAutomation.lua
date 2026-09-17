@@ -1,4 +1,5 @@
 local _, core = ...
+local Unpack = unpack or table.unpack
 local domains = assert(core.FeatureDomains, "WhatevrFeatureDomains.lua must load first")
 
 local DEFAULTS = {
@@ -182,7 +183,7 @@ local function UpdateCombatLogging()
   end
 end
 
-eventFrame:SetScript("OnEvent", function(_, event, ...)
+local function DispatchEvent(_, event, ...)
   if not domains.active then return end
   if event == "PARTY_INVITE_REQUEST" or event == "GROUP_INVITE_CONFIRMATION" then AcceptInvite()
   elseif event == "LFG_ROLE_CHECK_SHOW" then core:Defer("automation.roleCheck", 0, ConfirmRoleCheck, "automation")
@@ -195,6 +196,13 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
     wipe(processedRolls)
     core:Defer("automation.combatLogging", 0.25, function() if domains.active then UpdateCombatLogging() end end, "automation")
   end
+end
+
+eventFrame:SetScript("OnEvent", function(frame, event, ...)
+  local arguments={ n=select("#",...), ... }
+  core:RunProtected("automation.event." .. tostring(event), "Automation event '" .. tostring(event) .. "'", function()
+    DispatchEvent(frame,event,Unpack(arguments,1,arguments.n))
+  end)
 end)
 
 local function RefreshEvents()

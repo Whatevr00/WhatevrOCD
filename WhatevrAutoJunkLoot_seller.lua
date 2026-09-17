@@ -9,11 +9,11 @@ local DEFER_OWNER = "autoJunkSeller"
 local sessionSerial = 0
 local activeRun
 local IsSecretValue = issecretvalue or function() return false end
+local TryField = assert(core.SafeField, "WhatevrOCD safe field helper must load first")
 
 local function safeField(value, key)
-  if type(value) ~= "table" or IsSecretValue(value) then return nil end
-  local succeeded, field = pcall(function() return value[key] end)
-  return succeeded and not IsSecretValue(field) and field or nil
+  local succeeded,field=TryField(value,key)
+  return succeeded and field or nil
 end
 local function safeNumber(value)
   return type(value) == "number" and value or nil

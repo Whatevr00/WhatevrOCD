@@ -55,6 +55,9 @@ local function BaseCore()
   function value:RegisterModule(_, module) value.module = module end
   function value:TryOptionalRegistration(_, callback) return callback() end
   function value:RunProtected(_, _, callback) return pcall(callback) end
+  function value.SafeCall(callback, ...) if type(callback)~="function" then return false end return pcall(callback, ...) end
+  function value.SafeField(object,field) if type(object)~="table" then return false end return pcall(function() return object[field] end) end
+  function value.SafeMethod(object,method,...) if type(object)~="table" or type(object[method])~="function" then return false end return pcall(object[method],object,...) end
   return value
 end
 

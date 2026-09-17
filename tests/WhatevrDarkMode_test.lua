@@ -5,9 +5,12 @@ end
 unpack = unpack or table.unpack
 wipe = function(value) for key in pairs(value) do value[key] = nil end end
 local errors, timers, deferred = {}, {}, {}
+local textureHooks = setmetatable({}, { __mode="k" })
 geterrorhandler = function() return function(message) errors[#errors + 1] = message end end
 issecretvalue = function(value) return type(value) == "table" and value.secret == true end
-hooksecurefunc = function() end
+hooksecurefunc = function(target, method)
+  if type(target) == "table" and method == "SetVertexColor" then textureHooks[target] = true end
+end
 C_AddOns = { IsAddOnLoaded=function() return false end }
 
 local eventFrame = { events={} }
@@ -80,9 +83,21 @@ end
 
 local healthy = Texture(0.8, 0.7, 0.6, 0.5)
 local broken = Texture(1, 1, 1, 1)
+local scenarioObjective = Texture(0.9, 0.8, 0.7, 1)
+local tooltipBackdrop = Texture(0.6, 0.5, 0.4, 1)
+local tooltipBorder = Texture(0.7, 0.6, 0.5, 1)
 broken.throwOnSet = true
 PlayerFrame = { PlayerFrameContainer={ FrameTexture=broken } }
 MinimapCompassTexture = healthy
+ScenarioObjectiveTracker = { Header={ Background=scenarioObjective } }
+local tooltipNineSlice = { Center=tooltipBackdrop, TopEdge=tooltipBorder }
+function tooltipNineSlice:IsForbidden() return false end
+function tooltipNineSlice:SetCenterColor(r, g, b, a)
+  self.centerColor={r,g,b,a}
+  self.Center:SetVertexColor(r,g,b,a)
+end
+GameTooltip = { NineSlice=tooltipNineSlice }
+function GameTooltip:IsForbidden() return false end
 CompactRaidGroup1BorderFrame = { GetRegions=function() error("simulated incomplete raid frame") end }
 Minimap = { GetChildren=function() return { secret=true } end }
 PersonalResourceDisplayFrame = { classFrame={} }
@@ -97,9 +112,15 @@ function auraFrame:CreateTexture()
 end
 BuffFrame = { AuraContainer={ GetChildren=function() return auraFrame end } }
 
-WhatevrOCDDB = {}
+WhatevrOCDDB = { darkMode={
+  objectiveTracker=true, tooltips=true,
+  eliteFrames=true, actionBars=true, castBars=true, vigor=true,
+} }
 assert(loadfile("WhatevrDarkMode.lua"))("WhatevrOCD", core)
 core.module:OnEnable()
+Check(WhatevrOCDDB.darkMode.eliteFrames == nil and WhatevrOCDDB.darkMode.actionBars == nil
+    and WhatevrOCDDB.darkMode.castBars == nil and WhatevrOCDDB.darkMode.vigor == nil,
+  "retired Dark Mode groups must be pruned from saved variables")
 Check(#timers == 1, "enabling Dark Mode must coalesce its initial refresh")
 table.remove(timers, 1)()
 
@@ -108,6 +129,16 @@ Check(healthy.red == 0.18 and healthy.green == 0.18 and healthy.desaturated,
 Check(broken.throwOnSet and #errors >= 3, "unsafe frame and texture failures must be contained and reported")
 Check(auraIcon.coords[1] == 0.08 and auraBorder and auraBorder.shown,
   "aura styling must still apply through guarded access")
+Check(scenarioObjective.red == 0.18 and scenarioObjective.desaturated,
+  "scenario objective headers must retain their Dark Mode treatment")
+Check(not textureHooks[scenarioObjective],
+  "objective textures must not receive reactive hooks")
+Check(tooltipBackdrop.red == 0 and tooltipBackdrop.green == 0 and tooltipBackdrop.blue == 0,
+  "tooltip centers must use the static NineSlice color treatment")
+Check(tooltipBorder.red == 0.18 and tooltipBorder.desaturated and not textureHooks[tooltipBorder],
+  "tooltip borders must darken without reactive texture hooks")
+Check(not textureHooks[tooltipBackdrop] and tooltipNineSlice.centerColor[1] == 0,
+  "tooltip centers must not receive reactive hooks")
 
 core.DarkMode.Controller:RequestApply("minimap")
 Check(#timers == 1, "a refresh request must use the shared scheduler")
@@ -117,6 +148,11 @@ Check(healthy.red == 0.8 and healthy.green == 0.7 and healthy.blue == 0.6 and he
   "disabling Dark Mode must restore the original texture state")
 Check(auraIcon.coords[1] == 0 and auraIcon.coords[2] == 1 and auraBorder.shown == false,
   "disabling Dark Mode must restore aura coordinates and hide its border")
+Check(scenarioObjective.red == 0.9 and not scenarioObjective.desaturated,
+  "disabling Dark Mode must restore objective header textures")
+Check(tooltipBackdrop.red == 0.6 and tooltipBorder.red == 0.7
+    and not tooltipBackdrop.desaturated and not tooltipBorder.desaturated,
+  "disabling Dark Mode must restore tooltip center and border textures")
 
 local errorsBeforeReenable = #errors
 core.module:OnEnable()

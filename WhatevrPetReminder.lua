@@ -42,7 +42,9 @@ function reminder:ScheduleEvaluation()
   if not moduleEnabled or not runtimeActive or not playerReady then return end
   core:Defer("petReminder.evaluation", 0, function()
     if moduleEnabled and runtimeActive then
-      reminder:RenderState(reminder:EvaluateState())
+      core:RunProtected("petReminder.evaluation", "Pet Reminder evaluation", function()
+        reminder:RenderState(reminder:EvaluateState())
+      end)
     end
   end, "petReminder")
 end
@@ -91,7 +93,7 @@ local function refreshRuntime()
   if reminder:IsSupportedSpecialization() then activateRuntime() else deactivateRuntime() end
 end
 
-local function onEvent(_, event, arg1)
+local function onEventUnsafe(_, event, arg1)
   if event == "PLAYER_ENTERING_WORLD" then
     playerReady = true
     cancelGrace()
@@ -147,6 +149,13 @@ local function onEvent(_, event, arg1)
   else
     reminder:ScheduleEvaluation()
   end
+end
+
+local function onEvent(frame, event, arg1)
+  core:RunProtected("petReminder.event." .. tostring(event),
+    "Pet Reminder event '" .. tostring(event) .. "'", function()
+      onEventUnsafe(frame, event, arg1)
+    end)
 end
 
 local function enableModuleRuntime()

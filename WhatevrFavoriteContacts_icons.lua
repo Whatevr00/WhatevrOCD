@@ -5,6 +5,19 @@ core.FavoriteContacts = FavoriteContacts
 
 local Icons = {}
 FavoriteContacts.Icons = Icons
+local TryCall = assert(core.SafeCall, "WhatevrOCD safe call helper must load first")
+local TryField = assert(core.SafeField, "WhatevrOCD safe field helper must load first")
+
+local function SafeCall(callback, ...)
+  local succeeded, first, second, third, fourth = TryCall(callback, ...)
+  if not succeeded then return nil end
+  return first, second, third, fourth
+end
+
+local function SafeField(value, key)
+  local succeeded, field = TryField(value, key)
+  return succeeded and field or nil
+end
 
 local CLASS_ICONS = {
   { 1, "ClassIcon_Warrior", "Warrior" },
@@ -91,12 +104,13 @@ end
 
 local function GetClassName(classID, fallback)
   if type(GetClassInfo) == "function" then
-    local name = GetClassInfo(classID)
+    local name = SafeCall(GetClassInfo, classID)
     if name and name ~= "" then return name end
   end
   if C_CreatureInfo and type(C_CreatureInfo.GetClassInfo) == "function" then
-    local info = C_CreatureInfo.GetClassInfo(classID)
-    if info and info.className then return info.className end
+    local info = SafeCall(C_CreatureInfo.GetClassInfo, classID)
+    local name = SafeField(info, "className")
+    if name and name ~= "" then return name end
   end
   return fallback
 end
@@ -107,11 +121,11 @@ local function BuildEntries()
 
   local getSpecCount = C_SpecializationInfo and C_SpecializationInfo.GetNumSpecializationsForClassID
   if type(getSpecCount) ~= "function" or type(GetSpecializationInfoForClassID) ~= "function" then return end
-  local sex = type(UnitSex) == "function" and UnitSex("player") or nil
+  local sex = SafeCall(UnitSex, "player")
   for _, class in ipairs(CLASS_ICONS) do
-    local count = getSpecCount(class[1]) or 0
+    local count = SafeCall(getSpecCount, class[1]) or 0
     for specIndex = 1, count do
-      local _, name, _, icon = GetSpecializationInfoForClassID(class[1], specIndex, sex)
+      local _, name, _, icon = SafeCall(GetSpecializationInfoForClassID, class[1], specIndex, sex)
       if icon and name then AddEntry(icon, name) end
     end
   end

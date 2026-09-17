@@ -14,18 +14,16 @@ local QUEST_EVENTS = {
   "QUEST_COMPLETE",
   "QUEST_ACCEPT_CONFIRM",
 }
-local IsSecretValue = issecretvalue or function() return false end
+local TryCall = assert(core.SafeCall, "WhatevrOCD safe call helper must load first")
+local TryField = assert(core.SafeField, "WhatevrOCD safe field helper must load first")
 local function SafeCall(func, ...)
-  if type(func) ~= "function" then return nil end
-  local succeeded, first, second, third, fourth = pcall(func, ...)
-  if not succeeded or IsSecretValue(first) or IsSecretValue(second)
-    or IsSecretValue(third) or IsSecretValue(fourth) then return nil end
+  local succeeded, first, second, third, fourth = TryCall(func, ...)
+  if not succeeded then return nil end
   return first, second, third, fourth
 end
 local function SafeField(value, key)
-  if type(value) ~= "table" or IsSecretValue(value) then return nil end
-  local succeeded, field = pcall(function() return value[key] end)
-  return succeeded and not IsSecretValue(field) and field or nil
+  local succeeded,field=TryField(value,key)
+  return succeeded and field or nil
 end
 
 local function EnsureDatabase()
@@ -184,7 +182,9 @@ local function CreateToggleFrame()
     editModeLoader = editModeLoader or CreateFrame("Frame")
     editModeLoader:RegisterEvent("ADDON_LOADED")
     editModeLoader:SetScript("OnEvent",function(self,_,addon)
-      if addon == "Blizzard_EditMode" and HookEditMode() then self:UnregisterAllEvents() end
+      core:RunProtected("autoQuest.editModeLoader", "Auto Quest Edit Mode loader", function()
+        if addon == "Blizzard_EditMode" and HookEditMode() then self:UnregisterAllEvents() end
+      end)
     end)
   end
   toggleFrame = newFrame

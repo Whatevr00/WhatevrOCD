@@ -10,7 +10,7 @@ core.DarkMode = DarkMode
 local DB_KEYS = {
     intensity=true, unitFrames=true, raidFrames=true, auras=true,
     tooltips=true, minimap=true, objectiveTracker=true, damageMeter=true,
-    classResources=true, cooldownManager=true, actionBars=true, castBars=true, vigor=true, eliteFrames=true,
+    classResources=true, cooldownManager=true,
 }
 
 DarkMode.DEFAULTS = {
@@ -24,10 +24,6 @@ DarkMode.DEFAULTS = {
     damageMeter = true,
     classResources = true,
     cooldownManager = true,
-    actionBars = false,
-    castBars = false,
-    vigor = false,
-    eliteFrames = false,
 }
 
 local function Clamp(value, minimum, maximum)
@@ -102,12 +98,6 @@ end
 local function IsObjectType(object, objectType)
     local succeeded, matches = SafeCall(object, "IsObjectType", objectType)
     return succeeded and not IsSecret(matches) and matches == true
-end
-
-local function GetAtlas(object)
-    local succeeded, atlas = SafeCall(object, "GetAtlas")
-    if not succeeded or IsSecret(atlas) then return nil end
-    return atlas
 end
 
 local function Resolve(path)
@@ -191,8 +181,8 @@ local function ApplyRule(region, group, offset, forceDesaturated, installReactiv
     end
 end
 
-local function ApplyPaths(paths, group, offset, desaturated)
-    for _, path in ipairs(paths) do ApplyRule(Resolve(path), group, offset, desaturated) end
+local function ApplyPaths(paths, group, offset, desaturated, installReactiveHook)
+    for _, path in ipairs(paths) do ApplyRule(Resolve(path), group, offset, desaturated, installReactiveHook) end
 end
 
 local UNIT_FRAME_PATHS = {
@@ -217,14 +207,6 @@ local OBJECTIVE_PATHS = {
     "MonthlyActivitiesObjectiveTracker.Header.Background", "AchievementObjectiveTracker.Header.Background",
     "AdventureObjectiveTracker.Header.Background", "UIWidgetObjectiveTracker.Header.Background",
     "ScenarioObjectiveTracker.Header.Background", "WorldQuestTrackerQuestsHeader.Background",
-}
-
-local CAST_BAR_PATHS = {
-    "TargetFrame.spellbar.Border", "FocusFrame.spellbar.Border", "PlayerCastingBarFrame.Border",
-}
-
-local CAST_BACKGROUND_PATHS = {
-    "TargetFrame.spellbar.Background", "FocusFrame.spellbar.Background", "PlayerCastingBarFrame.Background",
 }
 
 local function ApplyUnitFrames()
@@ -312,24 +294,42 @@ local function ApplyAuras()
 end
 
 local function ApplyTooltips()
-    local names = { "GameTooltip", "ShoppingTooltip1", "ShoppingTooltip2", "ItemRefTooltip", "ItemRefShoppingTooltip1", "ItemRefShoppingTooltip2", "EmbeddedItemTooltip", "AceConfigDialogTooltip" }
-    for _, name in ipairs(names) do
-        local tooltip = _G[name]
-        if tooltip and tooltip.NineSlice then
-            for key, region in pairs(tooltip.NineSlice) do
-                if type(region) == "table" and type(region.SetVertexColor) == "function" then
-                    -- A SetVertexColor post-hook here runs inside Blizzard's
-                    -- embedded UI-widget tooltip setup. In Midnight that taints
-                    -- the dimensions returned by the tooltip and causes secret
-                    -- number arithmetic errors in UIWidgetTemplateBase:Setup.
-                    ApplyRule(region, "tooltips", key == "Center" and -1 or 0, nil, false)
+    local tooltips = {
+        _G.GameTooltip, _G.ShoppingTooltip1, _G.ShoppingTooltip2, _G.ItemRefTooltip,
+        _G.ItemRefShoppingTooltip1, _G.ItemRefShoppingTooltip2, _G.EmbeddedItemTooltip,
+    }
+    local enabled = Controller.active and DarkMode.db and DarkMode.db.tooltips
+    for _, tooltip in ipairs(tooltips) do
+        local nineSlice = IsUsable(tooltip) and tooltip.NineSlice
+        if IsUsable(nineSlice) then
+            for key, region in pairs(nineSlice) do
+                if key ~= "Center" and type(region) == "table" and type(region.SetVertexColor) == "function" then
+                    ApplyRule(region, "tooltips", nil, nil, false)
+                end
+            end
+            local center = nineSlice.Center
+            if IsUsable(center) then
+                CaptureTexture(center)
+                if enabled and type(nineSlice.SetCenterColor) == "function" then
+                    SafeCall(nineSlice, "SetCenterColor", 0, 0, 0, 1)
+                elseif not enabled then
+                    RestoreTexture(center)
                 end
             end
         end
-        local compare = tooltip and tooltip.CompareHeader
+        local compare = IsUsable(tooltip) and tooltip.CompareHeader
         ForEachResult(compare, "GetRegions", function(region)
             if not IsObjectType(region, "FontString") then ApplyRule(region, "tooltips", nil, nil, false) end
         end)
+    end
+    local aceTooltip = _G.AceConfigDialogTooltip
+    local nineSlice = IsUsable(aceTooltip) and aceTooltip.NineSlice
+    if IsUsable(nineSlice) then
+        for key, region in pairs(nineSlice) do
+            if key ~= "Center" and type(region) == "table" and type(region.SetVertexColor) == "function" then
+                ApplyRule(region, "tooltips", nil, nil, false)
+            end
+        end
     end
 end
 
@@ -410,70 +410,8 @@ local function ApplyCooldownManager()
     end
 end
 
-local function ApplyActionBars()
-    local prefixes = { "ActionButton", "MultiBarBottomLeftButton", "MultiBarBottomRightButton", "MultiBarRightButton", "MultiBarLeftButton", "MultiBar5Button", "MultiBar6Button", "MultiBar7Button", "PetActionButton", "StanceButton" }
-    for _, prefix in ipairs(prefixes) do
-        for index = 1, 12 do ApplyRule(_G[prefix .. index .. "NormalTexture"], "actionBars", 0.15) end
-    end
-    local main = _G.MainMenuBar or _G.MainActionBar
-    if main then
-        ForEachResult(main, "GetChildren", function(child)
-            ApplyRule(child.TopEdge, "actionBars", 0.15)
-            ApplyRule(child.BottomEdge, "actionBars", 0.15)
-            ApplyRule(child.Center, "actionBars", 0.15)
-        end)
-    end
-    ApplyRule(main and main.BorderArt, "actionBars", 0.15)
-    ApplyRule(main and main.EndCaps and main.EndCaps.LeftEndCap, "actionBars", 0.25)
-    ApplyRule(main and main.EndCaps and main.EndCaps.RightEndCap, "actionBars", 0.25)
-    ApplyPaths({ "StatusTrackingBarManager.MainStatusTrackingBarContainer.BarFrameTexture", "StatusTrackingBarManager.SecondaryStatusTrackingBarContainer.BarFrameTexture" }, "actionBars", 0.15)
-    for index = 1, 180 do
-        local button = _G["BT4Button" .. index] or _G["DominosActionButton" .. index]
-        if button and button.GetNormalTexture then ApplyRule(button:GetNormalTexture(), "actionBars", 0.15) end
-    end
-    for index = 1, 10 do
-        local button = _G["BT4PetButton" .. index] or _G["DominosPetActionButton" .. index]
-        if button and button.GetNormalTexture then ApplyRule(button:GetNormalTexture(), "actionBars", 0.15) end
-    end
-    for index = 0, 3 do ApplyRule(_G["BlizzardArtTex" .. index], "actionBars", 0.15) end
-    ApplyRule(_G.BlizzardArtLeftCap, "actionBars", 0.25)
-    ApplyRule(_G.BlizzardArtRightCap, "actionBars", 0.25)
-end
-
-local function ApplyCastBars()
-    ApplyPaths(CAST_BAR_PATHS, "castBars", 0.1)
-    ApplyPaths(CAST_BACKGROUND_PATHS, "castBars", 0.3)
-    for index = 1, 5 do
-        ApplyRule(Resolve(("Boss%dTargetFrame.spellbar.Border"):format(index)), "castBars", 0.1)
-        ApplyRule(Resolve(("Boss%dTargetFrame.spellbar.Background"):format(index)), "castBars", 0.3)
-        ApplyRule(Resolve(("Party%dSpellBar.Border"):format(index)), "castBars", 0.1)
-        ApplyRule(Resolve(("Party%dSpellBar.Background"):format(index)), "castBars", 0.3)
-    end
-    ApplyRule(Resolve("PetSpellBar.Border"), "castBars", 0.1)
-    ApplyRule(Resolve("PetSpellBar.Background"), "castBars", 0.3)
-end
-
-local function ApplyVigor()
-    local container = _G.UIWidgetPowerBarContainerFrame
-    if not container then return end
-    ForEachResult(container, "GetChildren", function(child)
-        for _, region in pairs({ child.DecorLeft, child.DecorRight }) do
-            if GetAtlas(region) == "dragonriding_vigor_decor" then ApplyRule(region, "vigor", 0.1) end
-        end
-        ForEachResult(child, "GetChildren", function(grandchild)
-            local frame = grandchild.Frame
-            if GetAtlas(frame) == "dragonriding_vigor_frame" then ApplyRule(frame, "vigor", 0.1) end
-        end)
-    end)
-end
-
 local function ApplyDamageMeter()
     for index = 1, 3 do ApplyRule(_G["DamageMeterSessionWindow" .. index] and _G["DamageMeterSessionWindow" .. index].Header, "damageMeter") end
-end
-
-local function ApplyEliteFrames()
-    ApplyRule(Resolve("TargetFrame.TargetFrameContainer.BossPortraitFrameTexture"), "eliteFrames", 0.25)
-    ApplyRule(Resolve("FocusFrame.TargetFrameContainer.BossPortraitFrameTexture"), "eliteFrames", 0.25)
 end
 
 local function ApplyTotems()
@@ -488,14 +426,10 @@ local GROUP_APPLIERS = {
     auras = ApplyAuras,
     tooltips = ApplyTooltips,
     minimap = ApplyMinimap,
-    objectiveTracker = function() ApplyPaths(OBJECTIVE_PATHS, "objectiveTracker") end,
+    objectiveTracker = function() ApplyPaths(OBJECTIVE_PATHS, "objectiveTracker", nil, nil, false) end,
     damageMeter = ApplyDamageMeter,
-    eliteFrames = ApplyEliteFrames,
     classResources = ApplyClassResources,
     cooldownManager = ApplyCooldownManager,
-    actionBars = ApplyActionBars,
-    castBars = ApplyCastBars,
-    vigor = ApplyVigor,
 }
 
 local function ApplyGroup(group, apply)
@@ -536,18 +470,21 @@ end
 
 function Controller:InstallHooks()
     local flags = self.hookFlags
-    -- Do not hook SharedTooltip_SetBackdropStyle. The shared function is used
-    -- while protected UI widgets build embedded item tooltips; an addon
-    -- post-hook contaminates the remainder of that sizing path.
     local damageMeterController = core.DamageMeter and core.DamageMeter.Controller
-    if damageMeterController and type(damageMeterController.InstallHooks) == "function" then damageMeterController:InstallHooks() end
+    if damageMeterController and type(damageMeterController.InstallHooks) == "function" then
+        core:RunProtected("darkMode.hook.damageMeter", "Dark Mode Damage Meter hook", function()
+            damageMeterController:InstallHooks()
+        end)
+    end
     if not flags.totem and _G.TotemFrame and type(TotemFrame.Update) == "function" then
-        hooksecurefunc(TotemFrame, "Update", function() Controller:RequestApply("unitFrames") end)
-        flags.totem = true
+        flags.totem = pcall(hooksecurefunc, TotemFrame, "Update", function()
+            pcall(Controller.RequestApply, Controller, "unitFrames")
+        end)
     end
     if not flags.cooldownManager and _G.BuffBarCooldownViewer and type(BuffBarCooldownViewer.OnAcquireItemFrame) == "function" then
-        hooksecurefunc(BuffBarCooldownViewer, "OnAcquireItemFrame", function() Controller:RequestApply("cooldownManager") end)
-        flags.cooldownManager = true
+        flags.cooldownManager = pcall(hooksecurefunc, BuffBarCooldownViewer, "OnAcquireItemFrame", function()
+            pcall(Controller.RequestApply, Controller, "cooldownManager")
+        end)
     end
 end
 
@@ -561,34 +498,27 @@ local ADDON_GROUPS = {
 }
 
 eventFrame:SetScript("OnEvent", function(_, event, unitOrAddon)
-    if not Controller.active then return end
-    if event == "ADDON_LOADED" and not ADDON_GROUPS[unitOrAddon] then return end
-    Controller:InstallHooks()
-    if event == "PLAYER_ENTERING_WORLD" then
-        Controller:RequestApply()
-        core:Defer("darkMode.enteringWorld", 0.1, function()
-            if Controller.active then Controller:ApplyAll() end
-        end, "darkMode")
-    elseif event == "ADDON_LOADED" then
-        for _, group in ipairs(ADDON_GROUPS[unitOrAddon]) do Controller:RequestApply(group) end
-    elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
-        Controller:RequestApply("classResources")
-    elseif event == "UPDATE_SHAPESHIFT_FORM" then
-        Controller:RequestApply("classResources")
-        Controller:RequestApply("actionBars")
-    elseif event == "PLAYER_MOUNT_DISPLAY_CHANGED" then
-        Controller:RequestApply("vigor")
-    elseif event == "GROUP_ROSTER_UPDATE" then
-        Controller:RequestApply("raidFrames")
-        Controller:RequestApply("auras")
-    elseif event == "UNIT_AURA" and (unitOrAddon == "player" or type(unitOrAddon) == "string" and unitOrAddon:match("^party%d$")) then
-        Controller:RequestApply("auras")
-    end
+    core:RunProtected("darkMode.event." .. tostring(event),"Dark Mode event '" .. tostring(event) .. "'",function()
+      if not Controller.active then return end
+      if event == "ADDON_LOADED" and not ADDON_GROUPS[unitOrAddon] then return end
+      Controller:InstallHooks()
+      if event == "PLAYER_ENTERING_WORLD" then
+          Controller:RequestApply()
+          core:Defer("darkMode.enteringWorld", 0.1, function()
+              if Controller.active then Controller:ApplyAll() end
+          end, "darkMode")
+      elseif event == "ADDON_LOADED" then
+          for _, group in ipairs(ADDON_GROUPS[unitOrAddon]) do Controller:RequestApply(group) end
+      elseif event == "PLAYER_SPECIALIZATION_CHANGED" then Controller:RequestApply("classResources")
+      elseif event == "UPDATE_SHAPESHIFT_FORM" then Controller:RequestApply("classResources")
+      elseif event == "GROUP_ROSTER_UPDATE" then Controller:RequestApply("raidFrames"); Controller:RequestApply("auras")
+      elseif event == "UNIT_AURA" and (unitOrAddon == "player" or type(unitOrAddon) == "string" and unitOrAddon:match("^party%d$")) then Controller:RequestApply("auras") end
+    end)
 end)
 
 function Controller:RegisterEvents()
     if self.eventsRegistered then return end
-    for _, event in ipairs({ "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "PLAYER_SPECIALIZATION_CHANGED", "UPDATE_SHAPESHIFT_FORM", "PLAYER_MOUNT_DISPLAY_CHANGED", "GROUP_ROSTER_UPDATE" }) do
+    for _, event in ipairs({ "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "PLAYER_SPECIALIZATION_CHANGED", "UPDATE_SHAPESHIFT_FORM", "GROUP_ROSTER_UPDATE" }) do
         eventFrame:RegisterEvent(event)
     end
     eventFrame:RegisterUnitEvent("UNIT_AURA", "player", "party1", "party2", "party3", "party4")
