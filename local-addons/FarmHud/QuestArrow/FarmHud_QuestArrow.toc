@@ -1,0 +1,7 @@
+## Interface: 120100, 120005
+## Title: FarmHud [QuestArrow]
+## Version: 10.3.0-release
+## Notes: Experimental way to suppress the quest arrow while FarmHud is active.
+## Author: Hizuro
+## DefaultState: disabled
+

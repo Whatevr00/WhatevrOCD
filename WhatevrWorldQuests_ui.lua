@@ -130,16 +130,10 @@ function Adapter:ShowTooltip(row)
   local entry = row and row.whatevrEntry
   if not entry or not GameTooltip then return end
 
-  -- Use Blizzard's world-quest tooltip builder so live time, objectives,
-  -- widgets, faction details, and all reward types stay in sync with the
-  -- current client. Isolate it from addon execution because Midnight tooltip
-  -- layout can consume secret values.
-  if type(TaskPOI_OnEnter) == "function" and type(securecallfunction) == "function" then
-    local succeeded = pcall(securecallfunction, TaskPOI_OnEnter, row)
-    if succeeded then return end
-  end
-
-  -- Compatibility fallback for clients where the native builder is absent.
+  -- Keep addon rows out of Blizzard's quest/widget tooltip builder. Reading
+  -- our row fields can taint that path even through securecallfunction, and
+  -- GameTooltip's widget container is later reused by native map POIs.
+  -- Render the collected quest summary without creating shared UI widgets.
   GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
   GameTooltip:SetText(entry.title, entry.r, entry.g, entry.b)
   if entry.timeLeftMinutes and type(SecondsToTime) == "function" then

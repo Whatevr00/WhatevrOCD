@@ -81,11 +81,20 @@ jobs:
             cp -a "Textures/." "dist/${ADDON_NAME}/Textures/"
           fi
 
+          # Ship personal addon copies as separate, installable top-level addons.
+          for companion in TestFlight FarmHud; do
+            if [[ ! -f "local-addons/${companion}/${companion}.toc" ]]; then
+              echo "Missing companion addon: ${companion}" >&2
+              exit 1
+            fi
+            cp -a "local-addons/${companion}" "dist/${companion}"
+          done
+
           # Remove Finder cruft if it exists anywhere in the package.
           find "dist/${ADDON_NAME}" -name ".DS_Store" -type f -delete
 
-          # Produce a single-asset zip with one top-level folder: <AddonName>/
-          (cd dist && zip -r "../${ASSET_NAME}" "${ADDON_NAME}")
+          # Extract this archive into Interface/AddOns to install all three.
+          (cd dist && zip -r "../${ASSET_NAME}" "${ADDON_NAME}" TestFlight FarmHud)
 
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2

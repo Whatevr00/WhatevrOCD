@@ -1,0 +1,2 @@
+- Filter auras by skill line and expansion
+- Fix error on orders with invalid reagents

@@ -62,14 +62,40 @@ end
 assert(loadfile("WhatevrWorldQuests_ui.lua"))("WhatevrOCD", core)
 local adapter = core.worldQuests.Adapter
 
-local nativeTooltipRow
-GameTooltip = {}
-TaskPOI_OnEnter = function(row) nativeTooltipRow = row end
+local nativeTooltipCalls = 0
+local tooltipLines = {}
+GameTooltip = {
+  SetOwner=function(self, owner, anchor) self.owner, self.anchor = owner, anchor end,
+  GetOwner=function(self) return self.owner end,
+  SetText=function(self, text) self.title = text; tooltipLines = {} end,
+  AddLine=function(_, text) tooltipLines[#tooltipLines + 1] = text end,
+  Show=function(self) self.shown = true end,
+  Hide=function(self) self.shown = false end,
+}
+TaskPOI_OnEnter = function() nativeTooltipCalls = nativeTooltipCalls + 1 end
 securecallfunction = function(callback, ...) return callback(...) end
-local tooltipRow = { whatevrEntry={ questID=101, title="A Scorched Mirror" } }
+SecondsToTime = function(seconds) return tostring(seconds) .. " seconds" end
+TIME_REMAINING = "%s remaining"
+local tooltipRow = { whatevrEntry={
+  questID=101, title="A Scorched Mirror", timeLeftMinutes=5,
+  rewards={ { name="Reward item" }, { displayText="100 gold" } },
+} }
 adapter:ShowTooltip(tooltipRow)
-Check(nativeTooltipRow == tooltipRow,
-  "World Quest rows must use Blizzard's complete native world-quest tooltip builder")
+Check(nativeTooltipCalls == 0,
+  "addon rows must not enter Blizzard's shared quest/widget tooltip builder, even with securecallfunction")
+Check(GameTooltip.owner == tooltipRow and GameTooltip.anchor == "ANCHOR_RIGHT" and GameTooltip.shown,
+  "World Quest summaries must be anchored to the hovered row")
+Check(GameTooltip.title == "A Scorched Mirror" and #tooltipLines == 3
+  and tooltipLines[1] == "300 seconds remaining" and tooltipLines[2] == "Reward item"
+  and tooltipLines[3] == "100 gold", "World Quest summaries must retain title, time, and rewards")
+adapter:HideTooltip({})
+Check(GameTooltip.shown, "leaving another row must not hide the current tooltip")
+adapter:HideTooltip(tooltipRow)
+Check(not GameTooltip.shown, "leaving the owning row must hide its tooltip")
+tooltipRow.whatevrEntry = { title="No rewards yet" }
+adapter:ShowTooltip(tooltipRow)
+Check(GameTooltip.title == "No rewards yet" and #tooltipLines == 0,
+  "quests without time or rewards must still show their title")
 
 Check(not adapter:Attach({}), "World Quest attachment must remain incomplete when one hook fails")
 failHide = false

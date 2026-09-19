@@ -1,0 +1,90 @@
+## Interface: 120100
+## Title: TestFlight
+## Notes: Experiment with crafting recipes without reagent and spec limits.
+## Notes-deDE: Experimentiere mit Berufsrezepten ohne Reagenz- oder Spezialisierungslimits.
+## Category: Professions
+## Category-deDE: Berufe
+## IconTexture: Interface\Icons\Ability_racial_betterlivingthroughchemistry
+## Version: 5.13
+## SavedVariables: TestFlightDB
+## SavedVariablesPerCharacter: TestFlightCharDB
+## OptionalDeps: Auctionator, TradeSkillMaster, RECrystallize, OribosExchange, Auctioneer, WoWNotes
+
+# Core
+
+src/Init.lua
+src/Constants.lua
+src/Util.lua
+src/Addon.lua
+src/Options.lua
+
+# Core - Frames
+
+src/frames/SettingsEditBox.xml
+
+# Core - Mixins
+
+src/mixins/Promise.lua
+src/mixins/Allocations.lua
+src/mixins/Cache.lua
+src/mixins/Operation.lua
+
+# Modules
+
+src/modules/Recipes.lua
+src/modules/Reagents.lua
+src/modules/Orders.lua
+src/modules/Prices.lua
+src/modules/Optimization.lua
+src/modules/Restock.lua
+src/modules/Buffs.lua
+src/modules/GUI.lua
+
+# GUI
+
+src/gui/ItemFlyout.lua
+src/gui/OrdersPage.lua
+src/gui/Auctionator.lua
+
+# GUI - ObjectiveTracker
+
+src/gui/ObjectiveTracker/mixins/ProfessionsTrackerModule.lua
+
+src/gui/ObjectiveTracker/RecipeTracker.lua
+src/gui/ObjectiveTracker/ReagentsTracker.lua
+src/gui/ObjectiveTracker/WorldQuestTracker.lua
+
+# GUI - RecipeFormContainer
+
+src/gui/RecipeFormContainer/frames/RecipeListProgressBar.xml
+src/gui/RecipeFormContainer/frames/GearSlotDivider.xml
+src/gui/RecipeFormContainer/frames/ItemButtonPending.xml
+
+src/gui/RecipeFormContainer/mixins/RecipeFormContainer.lua
+src/gui/RecipeFormContainer/mixins/WithTools.lua
+src/gui/RecipeFormContainer/mixins/WithCrafting.lua
+src/gui/RecipeFormContainer/mixins/WithFilterViews.lua
+
+src/gui/RecipeFormContainer/CraftingPage.lua
+src/gui/RecipeFormContainer/OrdersView.lua
+
+# GUI - RecipeForm
+
+src/gui/RecipeForm/frames/OptimizationMethodDropdownButton.xml
+src/gui/RecipeForm/frames/AuraReagentSlot.xml
+
+src/gui/RecipeForm/mixins/RecipeForm.lua
+src/gui/RecipeForm/mixins/WithExperimentation.lua
+src/gui/RecipeForm/mixins/WithSkill.lua
+src/gui/RecipeForm/mixins/WithAmount.lua
+src/gui/RecipeForm/mixins/WithRestock.lua
+src/gui/RecipeForm/mixins/WithOptimization.lua
+src/gui/RecipeForm/mixins/WithOrder.lua
+src/gui/RecipeForm/mixins/WithDetails.lua
+src/gui/RecipeForm/mixins/WithAuras.lua
+src/gui/RecipeForm/mixins/WithCrafting.lua
+
+src/gui/RecipeForm/CraftingForm.lua
+src/gui/RecipeForm/OrdersForm.lua
+src/gui/RecipeForm/CustomerOrderForm.lua
+
