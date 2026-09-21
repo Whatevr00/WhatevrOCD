@@ -68,6 +68,21 @@ local function InitializeSettings()
         category, "WHATEVROCD_ACTION_BAR_SHOW_MACRO_NAMES", "Show Macro Text", "showMacroNames", true,
         "Toggles macro/name text on action buttons."
     )
+    for _, option in ipairs({
+        {key="macroFontSizeBar1", label="Macro Text Size — Bar 1", default=10},
+        {key="macroFontSizeOthers", label="Macro Text Size — Bars 2–8", default=10},
+    }) do
+        local key, default = option.key, option.default
+        SettingsHelpers:AddSlider(
+            category, "WHATEVROCD_ACTION_BAR_" .. key:upper(), option.label, default,
+            function() return DB[key] end,
+            function(value)
+                DB[key] = shared.NormalizeMacroFontSize(value, default)
+                Apply()
+            end,
+            8, 32, 1, "Adjusts macro text size on these bars. Changes apply immediately."
+        )
+    end
     AddBooleanSetting(
         category, "WHATEVROCD_ACTION_BAR_SHOW_KEYBINDS", "Show Keybind Text and Hide Unbound []", "showKeybinds", true,
         "When enabled, hides brackets on unbound keys by hiding unbound keybind text."

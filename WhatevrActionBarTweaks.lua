@@ -36,6 +36,8 @@ end
 
 local ACTION_BAR_DEFAULTS = {
     showMacroNames = true,
+    macroFontSizeBar1 = 10,
+    macroFontSizeOthers = 10,
     showKeybinds = true,
     showBackdrop = false,
     showCooldownDecimals = false,
@@ -43,6 +45,11 @@ local ACTION_BAR_DEFAULTS = {
     useClassColorCooldownText = true,
     extraActionArtClickThrough = false,
 }
+
+local function NormalizeMacroFontSize(value, default)
+    if type(value) ~= "number" or value ~= value then return default end
+    return math.max(8, math.min(32, math.floor(value + 0.5)))
+end
 
 local ACTION_BAR_KEYS = { barDimMode = true }
 for key in pairs(ACTION_BAR_DEFAULTS) do ACTION_BAR_KEYS[key] = true end
@@ -73,7 +80,9 @@ local function EnsureActionBarDatabase()
 
     local database = WhatevrOCDDB.actionBarTweaks
     for key, defaultValue in pairs(ACTION_BAR_DEFAULTS) do
-        if type(database[key]) ~= "boolean" then
+        if type(defaultValue) == "number" then
+            database[key] = NormalizeMacroFontSize(database[key], defaultValue)
+        elseif type(database[key]) ~= "boolean" then
             database[key] = defaultValue
         end
     end
@@ -98,6 +107,7 @@ core.ActionBarTweaksShared = {
     modeClear = MODE_CLEAR,
     NormalizeDimMode = NormalizeDimMode,
     EnsureDatabase = EnsureActionBarDatabase,
+    NormalizeMacroFontSize = NormalizeMacroFontSize,
 }
 
 local reportedButtonErrors = {}
@@ -131,13 +141,86 @@ local runtimeEnabled = false
 local runtimeGeneration = 0
 local pendingExtraActionMouseUpdate = false
 local originalExtraActionMouse = setmetatable({}, {__mode = "k"})
+local originalVisuals = setmetatable({}, {__mode = "k"})
+local pendingVisualRestore = false
+local capturedButtons = setmetatable({}, {__mode = "k"})
+local restoreAttempts = 0
+local eventFrame
+local Unpack = unpack or table.unpack
+
+-- Save only properties we modify, before their first modification.
+local function CaptureProperty(object, getter, setter)
+    if not object or type(object[getter]) ~= "function" then return true end
+    local state = originalVisuals[object]
+    if not state then state = {}; originalVisuals[object] = state end
+    if state[setter] then return true end
+    local values = { object[getter](object) }
+    for _, value in ipairs(values) do
+        if issecretvalue and issecretvalue(value) then return false end
+    end
+    if values[1] ~= nil then state[setter] = values end
+    return true
+end
+
+local function CaptureButtonVisuals(button)
+    if capturedButtons[button] then return end
+    local complete = true
+    local function Capture(object, getter, setter)
+        if not CaptureProperty(object, getter, setter) then complete = false end
+    end
+    Capture(button.icon, "GetAlpha", "SetAlpha")
+    Capture(button.icon, "GetDesaturation", "SetDesaturation")
+    Capture(button.HotKey, "IsShown", "SetShown")
+    Capture(button.HotKey, "GetText", "SetText")
+    Capture(button.Name, "IsShown", "SetShown")
+    Capture(button.Name, "GetFont", "SetFont")
+    Capture(button.Name, "GetTextColor", "SetTextColor")
+    if button.Name then
+        local state = originalVisuals[button.Name]
+        if not state.points then
+            state.points = {}
+            for index = 1, button.Name:GetNumPoints() do
+                state.points[index] = { button.Name:GetPoint(index) }
+            end
+        end
+    end
+    Capture(button.Count, "GetFont", "SetFont")
+    Capture(button.Count, "GetShadowColor", "SetShadowColor")
+    Capture(button.Count, "GetShadowOffset", "SetShadowOffset")
+    capturedButtons[button] = complete
+end
+
+local function RestoreVisuals()
+    if InCombatLockdown and InCombatLockdown() then
+        pendingVisualRestore = true
+        return
+    end
+    pendingVisualRestore = false
+    for object, state in pairs(originalVisuals) do
+        for setter, values in pairs(state) do
+            local succeeded = SafelyCallButton(function()
+                if setter == "points" then
+                    object:ClearAllPoints()
+                    for _, point in ipairs(values) do object:SetPoint(Unpack(point)) end
+                else
+                    local result = object[setter](object, Unpack(values))
+                    if setter == "SetFont" and result ~= true then
+                        error("WhatevrOCD could not restore an action-bar font", 0)
+                    end
+                end
+            end, object)
+            if succeeded then state[setter] = nil end
+        end
+        if not next(state) then originalVisuals[object] = nil end
+    end
+end
 
 local function GetExtraActionArtFrames()
-    return {
-        _G.ExtraActionBarFrame,
-        _G.ExtraAbilityContainer,
-        _G.ZoneAbilityFrame and _G.ZoneAbilityFrame.Style,
-    }
+    local frames = {}
+    if _G.ExtraActionBarFrame then frames[#frames + 1] = _G.ExtraActionBarFrame end
+    if _G.ExtraAbilityContainer then frames[#frames + 1] = _G.ExtraAbilityContainer end
+    if _G.ZoneAbilityFrame and _G.ZoneAbilityFrame.Style then frames[#frames + 1] = _G.ZoneAbilityFrame.Style end
+    return frames
 end
 
 local function ApplyExtraActionClickThrough()
@@ -168,8 +251,6 @@ local NAME_FLAGS        = "OUTLINE"
 local customNameFontUnavailable = false
 
 -- Macro/macro-name positions & sizes
-local NAME_FONT_SIZE_BAR1   = 12
-local NAME_FONT_SIZE_OTHERS = 14
 local NAME_Y_OFFSET         = 4
 
 -- Count text: Bar 1 bigger (22); others 20 (font size only, position is default)
@@ -224,13 +305,13 @@ local function SafeSetNameFont(fs, file, size, flags)
         return
     end
 
-    local succeeded = pcall(fs.SetFont, fs, file, size, flags or "")
-    if not succeeded and file == CUSTOM_NAME_FONT then
+    local succeeded, fontSet = pcall(fs.SetFont, fs, file, size, flags or "")
+    if (not succeeded or fontSet ~= true) and file == CUSTOM_NAME_FONT then
         customNameFontUnavailable = true
         file = FALLBACK_NAME_FONT
-        succeeded = pcall(fs.SetFont, fs, file, size, flags or "")
+        succeeded, fontSet = pcall(fs.SetFont, fs, file, size, flags or "")
     end
-    if not succeeded then
+    if not succeeded or fontSet ~= true then
         return
     end
 
@@ -309,11 +390,11 @@ local function EnsureRangeIndicatorHook()
         return
     end
 
-    rangeIndicatorHookInstalled = true
     hooksecurefunc("ActionButton_UpdateRangeIndicator", function(button, checksRange, inRange)
         if not runtimeEnabled then return end
         SetButtonOutOfRange(button, checksRange == true and inRange == false)
     end)
+    rangeIndicatorHookInstalled = true
 end
 
 -- Bar mapping for per-bar cooldown modes (Bar 1..8)
@@ -373,26 +454,23 @@ end
 local function ApplyCooldownFrameStyle(btn, cooldownInfo)
     local cooldown = btn and btn.cooldown
     if not cooldown or not cooldown.SetCountdownMillisecondsThreshold then return end
+    CaptureProperty(cooldown, "GetDrawSwipe", "SetDrawSwipe")
+    CaptureProperty(cooldown, "GetCountdownMillisecondsThreshold", "SetCountdownMillisecondsThreshold")
 
     local mode = GetDimModeForButton(btn)
     if not cooldownInfo and btn.action and C_ActionBar and C_ActionBar.GetActionCooldown then
         cooldownInfo = C_ActionBar.GetActionCooldown(btn.action)
     end
     local drawSwipe = mode == MODE_CLEAR or (cooldownInfo and cooldownInfo.isOnGCD == true) or false
-    if cooldown.__WAB_DrawSwipe ~= drawSwipe then
-        cooldown:SetDrawSwipe(drawSwipe)
-        cooldown.__WAB_DrawSwipe = drawSwipe
-    end
+    cooldown:SetDrawSwipe(drawSwipe)
 
     local threshold = SHOW_COOLDOWN_DECIMALS and 10 or 0
-    if cooldown.__WAB_MillisecondsThreshold ~= threshold then
-        cooldown:SetCountdownMillisecondsThreshold(threshold)
-        cooldown.__WAB_MillisecondsThreshold = threshold
-    end
+    cooldown:SetCountdownMillisecondsThreshold(threshold)
 
     if cooldown.GetCountdownFontString then
         local fontString = cooldown:GetCountdownFontString()
         if fontString and fontString.SetTextColor then
+            CaptureProperty(fontString, "GetTextColor", "SetTextColor")
             local r, g, b, a
             if USE_CLASS_COLOR_COOLDOWN_TEXT then
                 r, g, b, a = GetPlayerClassColor()
@@ -410,6 +488,7 @@ end
 local function InitializeButtonVisuals(btn)
     if not btn or not IsDefaultActionBarButton(btn) then return end
     if btn.__WAB_VisualsInitialized then return end
+    CaptureButtonVisuals(btn)
 
     EnsureIconBackdrop(btn)
     EnsureOutOfRangeTint(btn)
@@ -419,7 +498,7 @@ local function InitializeButtonVisuals(btn)
     local hotkey = btn.HotKey
 
     -- Hard block "[]": Blizzard may briefly set it on hover/update
-    if hotkey then
+    if hotkey and not hotkey.__WAB_TextHooked then
         hooksecurefunc(hotkey, "SetText", function(fs, txt)
             if not runtimeEnabled then return end
             if txt == "[]" or not SHOW_KEYBINDS then
@@ -427,14 +506,14 @@ local function InitializeButtonVisuals(btn)
                     fs:SetText("")
                 end
                 fs:Hide()
-                fs.__WAB_Visible = false
             end
         end)
+        hotkey.__WAB_TextHooked = true
     end
 
     -- Macro name (gold)
     if nameFS then
-        local size = IsBar1Button(btn) and NAME_FONT_SIZE_BAR1 or NAME_FONT_SIZE_OTHERS
+        local size = IsBar1Button(btn) and DB.macroFontSizeBar1 or DB.macroFontSizeOthers
         SafeSetNameFont(nameFS, CUSTOM_NAME_FONT, size, NAME_FLAGS)
         nameFS:SetTextColor(goldColor.r, goldColor.g, goldColor.b)
         nameFS:ClearAllPoints()
@@ -456,7 +535,7 @@ local function InitializeButtonVisuals(btn)
     btn.__WAB_VisualsInitialized = true
 end
 
-local function ApplyButtonSettings(btn)
+local function ApplyButtonSettings(btn, skipCooldownStyle)
     if not btn or not IsDefaultActionBarButton(btn) then return end
     InitializeButtonVisuals(btn)
 
@@ -465,16 +544,19 @@ local function ApplyButtonSettings(btn)
 
     local hotkey = btn.HotKey
     if hotkey then
-        local shouldShow = false
-        if SHOW_KEYBINDS then
-            local bindingID = btn.bindingAction or btn.commandName
-            if bindingID then
-                local k1, k2 = GetBindingKey(bindingID)
-                shouldShow = (k1 ~= nil or k2 ~= nil)
+        if SHOW_KEYBINDS and type(btn.UpdateHotkeys) == "function" then
+            -- Omitting buttonType makes Blizzard use ACTIONBUTTON even for
+            -- secondary bars and overwrites the button's bindingAction.
+            btn:UpdateHotkeys(btn.buttonType)
+        else
+            local shouldShow = false
+            if SHOW_KEYBINDS then
+                local bindingID = btn.bindingAction or btn.commandName
+                if bindingID then
+                    local k1, k2 = GetBindingKey(bindingID)
+                    shouldShow = (k1 ~= nil or k2 ~= nil)
+                end
             end
-        end
-        if hotkey.__WAB_Visible ~= shouldShow then
-            hotkey.__WAB_Visible = shouldShow
             if shouldShow then
                 hotkey:Show()
             else
@@ -486,14 +568,13 @@ local function ApplyButtonSettings(btn)
 
     local nameFS = btn.Name
     if nameFS then
+        local size = IsBar1Button(btn) and DB.macroFontSizeBar1 or DB.macroFontSizeOthers
+        SafeSetNameFont(nameFS, CUSTOM_NAME_FONT, size, NAME_FLAGS)
         local showMacroNames = GetShowMacroNamesForButton(btn)
-        if nameFS.__WAB_NameShown ~= showMacroNames then
-            nameFS:SetShown(showMacroNames)
-            nameFS.__WAB_NameShown = showMacroNames
-        end
+        nameFS:SetShown(showMacroNames)
     end
 
-    ApplyCooldownFrameStyle(btn)
+    if not skipCooldownStyle then ApplyCooldownFrameStyle(btn) end
 end
 
 ------------------------------------------------------------
@@ -525,6 +606,25 @@ local function IterateButtons(func)
     end
 end
 
+local function RestoreButtonPresentation()
+    RestoreVisuals()
+    if pendingVisualRestore then
+        eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+        return
+    end
+    restoreAttempts = restoreAttempts + 1
+    if next(originalVisuals) and restoreAttempts < 3 then
+        local generation = runtimeGeneration
+        C_Timer.After(0.2, function()
+            if runtimeEnabled or generation ~= runtimeGeneration then return end
+            RestoreButtonPresentation()
+        end)
+    end
+    IterateButtons(function(button)
+        if type(button.UpdateHotkeys) == "function" then button:UpdateHotkeys(button.buttonType) end
+    end)
+end
+
 ------------------------------------------------------------
 -- Cooldown curves
 ------------------------------------------------------------
@@ -542,26 +642,27 @@ end
 local function InitCurves()
     if desaturationCurve then return end
 
-    desaturationCurve = CreateStepCurve(0, 1)
-    darkIconAlphaCurve = CreateStepCurve(1, 0.10)
-    clearIconAlphaCurve = CreateStepCurve(1, 0.33)
+    local desaturation = CreateStepCurve(0, 1)
+    local darkAlpha = CreateStepCurve(1, 0.10)
+    local clearAlpha = CreateStepCurve(1, 0.33)
 
     -- A shared category cooldown is intentionally less prominent than the
     -- action that actually triggered it.
-    sharedDesaturationCurve = CreateStepCurve(0, 0.55)
-    sharedDarkIconAlphaCurve = CreateStepCurve(1, 0.40)
-    sharedClearIconAlphaCurve = CreateStepCurve(1, 0.60)
+    local sharedDesaturation = CreateStepCurve(0, 0.55)
+    local sharedDarkAlpha = CreateStepCurve(1, 0.40)
+    local sharedClearAlpha = CreateStepCurve(1, 0.60)
+    desaturationCurve, darkIconAlphaCurve, clearIconAlphaCurve = desaturation, darkAlpha, clearAlpha
+    sharedDesaturationCurve, sharedDarkIconAlphaCurve, sharedClearIconAlphaCurve = sharedDesaturation, sharedDarkAlpha, sharedClearAlpha
 end
 
 local function GetActionVisualCooldownDuration(actionSlot)
     local cooldownInfo = C_ActionBar.GetActionCooldown(actionSlot)
-    if not cooldownInfo or not cooldownInfo.isActive then
-        return nil, cooldownInfo
-    end
-
     local locInfo = C_ActionBar.GetActionLossOfControlCooldownInfo(actionSlot)
     if locInfo and locInfo.isActive and locInfo.shouldReplaceNormalCooldown then
         return C_ActionBar.GetActionLossOfControlCooldownDuration(actionSlot), cooldownInfo
+    end
+    if not cooldownInfo or not cooldownInfo.isActive then
+        return nil, cooldownInfo
     end
 
     return C_ActionBar.GetActionCooldownDuration(actionSlot, true), cooldownInfo
@@ -659,6 +760,7 @@ end
 ------------------------------------------------------------
 local function RefreshButtonCooldownVisual(button)
     InitCurves()
+    CaptureButtonVisuals(button)
 
     local duration, cooldownInfo
 
@@ -679,12 +781,10 @@ local function RefreshButtonCooldownVisual(button)
             iconAlpha = mode == MODE_CLEAR and clearIconAlphaCurve or darkIconAlphaCurve
         end
 
-        button:SetAlpha(1)
         button.icon:SetDesaturation(duration:EvaluateRemainingDuration(desaturation))
         button.icon:SetAlpha(duration:EvaluateRemainingDuration(iconAlpha))
     else
         button.icon:SetDesaturation(0)
-        button:SetAlpha(1)
         button.icon:SetAlpha(1)
     end
 end
@@ -731,7 +831,7 @@ local function QueueButtonRefresh(includeCooldowns)
         buttonRefreshIncludesCooldowns = false
         if not runtimeEnabled then return end
 
-        IterateButtons(ApplyButtonSettings)
+        IterateButtons(function(button) ApplyButtonSettings(button, refreshCooldowns) end)
         if refreshCooldowns then
             RefreshAllCooldownVisuals()
         end
@@ -781,7 +881,8 @@ local function QueueCooldownVisualRefresh(button)
     end)
 end
 
-local function QueueSourceCooldownVisualRefreshes(spellID, baseSpellID, itemID, refreshAllItemActions)
+local function ScanSourceCooldownVisualRefreshes(spellID, baseSpellID, itemID, refreshAllItemActions)
+    if refreshAllCooldownButtons then return end
     if IsSecretValue(spellID) or IsSecretValue(baseSpellID) or IsSecretValue(itemID) then
         QueueCooldownVisualRefresh()
         return
@@ -795,20 +896,23 @@ local function QueueSourceCooldownVisualRefreshes(spellID, baseSpellID, itemID, 
     local findSpellActionButtons = C_ActionBar and C_ActionBar.FindSpellActionButtons
     if findSpellActionButtons then
         local function AddSpellSlots(searchSpellID)
-            if not searchSpellID then return end
+            if not searchSpellID then return true end
             local succeeded, slots = pcall(findSpellActionButtons, searchSpellID)
+            if not succeeded or IsSecretValue(slots) then return false end
             if succeeded and slots then
                 for _, slot in ipairs(slots) do
                     if IsSecretValue(slot) then
-                        QueueCooldownVisualRefresh()
-                        return
+                        return false
                     end
                     matchingSpellSlots[slot] = true
                 end
             end
+            return true
         end
-        AddSpellSlots(spellID)
-        AddSpellSlots(baseSpellID)
+        if not AddSpellSlots(spellID) or not AddSpellSlots(baseSpellID) then
+            QueueCooldownVisualRefresh()
+            return
+        end
     end
 
     local needsSourceResolution = refreshAllItemActions
@@ -844,17 +948,24 @@ local function QueueSourceCooldownVisualRefreshes(spellID, baseSpellID, itemID, 
     end
 end
 
+local function QueueSourceCooldownVisualRefreshes(spellID, baseSpellID, itemID, refreshAllItemActions)
+    if refreshAllCooldownButtons then return end
+    local succeeded = SafelyCallButton(function()
+        ScanSourceCooldownVisualRefreshes(spellID, baseSpellID, itemID, refreshAllItemActions)
+    end)
+    if not succeeded then QueueCooldownVisualRefresh() end
+end
+
 local function HookButton(btn)
     if not btn or not IsDefaultActionBarButton(btn) then return end
-    if btn.__WAB_ButtonHooked then return end
-    btn.__WAB_ButtonHooked = true
-    if type(btn.UpdateCooldown) == "function" then
+    if not btn.__WAB_CooldownHooked and type(btn.UpdateCooldown) == "function" then
         hooksecurefunc(btn, "UpdateCooldown", function(updatedButton)
             if not runtimeEnabled then return end
             QueueCooldownVisualRefresh(updatedButton)
         end)
+        btn.__WAB_CooldownHooked = true
     end
-    if type(btn.UpdateAction) == "function" then
+    if not btn.__WAB_ActionHooked and type(btn.UpdateAction) == "function" then
         hooksecurefunc(btn, "UpdateAction", function(updatedButton)
             if not runtimeEnabled then return end
             QueueCooldownVisualRefresh(updatedButton)
@@ -864,8 +975,9 @@ local function HookButton(btn)
             end
             SafelyApplyButtonSettings(updatedButton)
         end)
+        btn.__WAB_ActionHooked = true
     end
-    if btn.cooldown then
+    if btn.cooldown and not btn.cooldown.__WAB_DoneHooked then
         btn.cooldown:HookScript("OnCooldownDone", function(cooldown)
             if not runtimeEnabled then return end
             local owner = cooldown:GetParent()
@@ -873,6 +985,7 @@ local function HookButton(btn)
                 HandleButtonCooldownDone(owner)
             end
         end)
+        btn.cooldown.__WAB_DoneHooked = true
     end
 end
 
@@ -915,14 +1028,20 @@ local events = {
     "ACTIONBAR_PAGE_CHANGED","UPDATE_VEHICLE_ACTIONBAR","UPDATE_MACROS","BAG_UPDATE_COOLDOWN",
     "PLAYER_REGEN_ENABLED",
 }
-local eventFrame = CreateFrame("Frame")
+eventFrame = CreateFrame("Frame")
 local function HandleEvent(_, evt, ...)
+    if evt == "PLAYER_REGEN_ENABLED" and pendingVisualRestore then
+        RestoreButtonPresentation()
+    end
     if evt == "PLAYER_REGEN_ENABLED" and pendingExtraActionMouseUpdate then
         ApplyExtraActionClickThrough()
         if not runtimeEnabled and not pendingExtraActionMouseUpdate then eventFrame:UnregisterAllEvents() end
         return
     end
-    if not runtimeEnabled then return end
+    if not runtimeEnabled then
+        if not pendingVisualRestore and not pendingExtraActionMouseUpdate then eventFrame:UnregisterAllEvents() end
+        return
+    end
     if evt == "PLAYER_ENTERING_WORLD" then
         InitCurves()
         cachedButtons = nil
@@ -963,6 +1082,7 @@ local module = {
 function module:OnEnable()
     if runtimeEnabled then return end
     DB = EnsureActionBarDatabase()
+    pendingVisualRestore = false
     runtimeEnabled = true
     runtimeGeneration = runtimeGeneration + 1
 
@@ -979,6 +1099,10 @@ function module:OnEnable()
     end
     InitCurves()
     cachedButtons = nil
+    IterateButtons(function(button)
+        button.__WAB_IsOutOfRange = false
+        button.__WAB_RangeAction = button.action
+    end)
     InitialSetup()
     QueueFullButtonRefresh()
     ApplyExtraActionClickThrough()
@@ -997,6 +1121,8 @@ function module:OnDisable()
     cooldownRefreshQueued = false
     refreshAllCooldownButtons = false
     wipe(queuedCooldownButtons)
+    wipe(capturedButtons)
+    restoreAttempts = 0
 
     SHOW_BACKDROP = false
     SHOW_OUT_OF_RANGE_TINT = false
@@ -1004,14 +1130,16 @@ function module:OnDisable()
     IterateButtons(function(button)
         UpdateIconBackdrop(button)
         UpdateOutOfRangeTint(button)
-        if button.icon then
-            button.icon:SetDesaturation(0)
-            button.icon:SetAlpha(1)
+        button.__WAB_VisualsInitialized = nil
+        if button.Name then
+            button.Name.__WAB_NameFontFile = nil
+            button.Name.__WAB_NameFontSize = nil
+            button.Name.__WAB_NameFontFlags = nil
         end
-        button:SetAlpha(1)
     end)
+    RestoreButtonPresentation()
     ApplyExtraActionClickThrough()
-    if pendingExtraActionMouseUpdate then eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED") end
+    if pendingExtraActionMouseUpdate or pendingVisualRestore then eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED") end
 end
 
 core:RegisterModule(module.id, module)
