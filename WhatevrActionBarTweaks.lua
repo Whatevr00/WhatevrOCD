@@ -36,8 +36,7 @@ end
 
 local ACTION_BAR_DEFAULTS = {
     showMacroNames = true,
-    macroFontSizeBar1 = 10,
-    macroFontSizeOthers = 10,
+    macroFontSize = 10,
     showKeybinds = true,
     showBackdrop = false,
     showCooldownDecimals = false,
@@ -112,13 +111,13 @@ core.ActionBarTweaksShared = {
 
 local reportedButtonErrors = {}
 
-local function SafelyCallButton(callback, button)
-    local succeeded, errorMessage = pcall(callback, button)
+local function SafelyCallButton(callback, ...)
+    local succeeded, result = pcall(callback, ...)
     if succeeded then
-        return true
+        return true, result
     end
 
-    errorMessage = tostring(errorMessage)
+    local errorMessage = tostring(result)
     if not reportedButtonErrors[errorMessage] then
         reportedButtonErrors[errorMessage] = true
         local errorHandler = geterrorhandler and geterrorhandler()
@@ -178,10 +177,22 @@ local function CaptureButtonVisuals(button)
     if button.Name then
         local state = originalVisuals[button.Name]
         if not state.points then
-            state.points = {}
-            for index = 1, button.Name:GetNumPoints() do
-                state.points[index] = { button.Name:GetPoint(index) }
+            -- Publish anchors only after every point has been read. A failed
+            -- read must not leave a partial snapshot that looks complete.
+            local points, pointsComplete = {}, true
+            local count = button.Name:GetNumPoints()
+            if issecretvalue and issecretvalue(count) then
+                pointsComplete = false
+            else
+                for index = 1, count do
+                    local point = { button.Name:GetPoint(index) }
+                    for _, value in pairs(point) do
+                        if issecretvalue and issecretvalue(value) then pointsComplete = false end
+                    end
+                    points[index] = point
+                end
             end
+            if pointsComplete then state.points = points else complete = false end
         end
     end
     Capture(button.Count, "GetFont", "SetFont")
@@ -489,6 +500,7 @@ local function InitializeButtonVisuals(btn)
     if not btn or not IsDefaultActionBarButton(btn) then return end
     if btn.__WAB_VisualsInitialized then return end
     CaptureButtonVisuals(btn)
+    if not capturedButtons[btn] then return end
 
     EnsureIconBackdrop(btn)
     EnsureOutOfRangeTint(btn)
@@ -513,8 +525,7 @@ local function InitializeButtonVisuals(btn)
 
     -- Macro name (gold)
     if nameFS then
-        local size = IsBar1Button(btn) and DB.macroFontSizeBar1 or DB.macroFontSizeOthers
-        SafeSetNameFont(nameFS, CUSTOM_NAME_FONT, size, NAME_FLAGS)
+        SafeSetNameFont(nameFS, CUSTOM_NAME_FONT, DB.macroFontSize, NAME_FLAGS)
         nameFS:SetTextColor(goldColor.r, goldColor.g, goldColor.b)
         nameFS:ClearAllPoints()
         nameFS:SetPoint("BOTTOM", btn, "BOTTOM", 0, NAME_Y_OFFSET)
@@ -538,6 +549,7 @@ end
 local function ApplyButtonSettings(btn, skipCooldownStyle)
     if not btn or not IsDefaultActionBarButton(btn) then return end
     InitializeButtonVisuals(btn)
+    if not btn.__WAB_VisualsInitialized then return end
 
     UpdateIconBackdrop(btn)
     UpdateOutOfRangeTint(btn)
@@ -568,8 +580,7 @@ local function ApplyButtonSettings(btn, skipCooldownStyle)
 
     local nameFS = btn.Name
     if nameFS then
-        local size = IsBar1Button(btn) and DB.macroFontSizeBar1 or DB.macroFontSizeOthers
-        SafeSetNameFont(nameFS, CUSTOM_NAME_FONT, size, NAME_FLAGS)
+        SafeSetNameFont(nameFS, CUSTOM_NAME_FONT, DB.macroFontSize, NAME_FLAGS)
         local showMacroNames = GetShowMacroNamesForButton(btn)
         nameFS:SetShown(showMacroNames)
     end
@@ -760,7 +771,9 @@ end
 ------------------------------------------------------------
 local function RefreshButtonCooldownVisual(button)
     InitCurves()
-    CaptureButtonVisuals(button)
+    if not capturedButtons[button] then
+        SafelyCallButton(CaptureButtonVisuals, button)
+    end
 
     local duration, cooldownInfo
 
@@ -768,10 +781,12 @@ local function RefreshButtonCooldownVisual(button)
     if actionType then
         duration, cooldownInfo = GetActionVisualCooldownDuration(button.action)
     end
-    ApplyCooldownFrameStyle(button, cooldownInfo)
 
     if duration then
-        local isSharedCooldown = IsSharedCategoryCooldown(actionType, actionID, cooldownInfo)
+        -- Shared-category emphasis is optional; lookup failures must never
+        -- leave an active cooldown looking ready.
+        local classified, isSharedCooldown = SafelyCallButton(IsSharedCategoryCooldown, actionType, actionID, cooldownInfo)
+        isSharedCooldown = classified and isSharedCooldown == true
         local mode = GetDimModeForButton(button)
         local desaturation = isSharedCooldown and sharedDesaturationCurve or desaturationCurve
         local iconAlpha
@@ -787,6 +802,9 @@ local function RefreshButtonCooldownVisual(button)
         button.icon:SetDesaturation(0)
         button.icon:SetAlpha(1)
     end
+    -- Cosmetic reads and countdown formatting must not prevent the essential
+    -- icon cooldown update above from taking effect.
+    ApplyCooldownFrameStyle(button, cooldownInfo)
 end
 
 local function SafelyRefreshButtonCooldownVisual(button)
@@ -909,7 +927,7 @@ local function ScanSourceCooldownVisualRefreshes(spellID, baseSpellID, itemID, r
             end
             return true
         end
-        if not AddSpellSlots(spellID) or not AddSpellSlots(baseSpellID) then
+        if not AddSpellSlots(spellID) or (baseSpellID ~= spellID and not AddSpellSlots(baseSpellID)) then
             QueueCooldownVisualRefresh()
             return
         end
@@ -1027,6 +1045,7 @@ local events = {
     "SPELL_UPDATE_COOLDOWN","UPDATE_SHAPESHIFT_FORM","ACTIONBAR_SLOT_CHANGED","UPDATE_BINDINGS",
     "ACTIONBAR_PAGE_CHANGED","UPDATE_VEHICLE_ACTIONBAR","UPDATE_MACROS","BAG_UPDATE_COOLDOWN",
     "PLAYER_REGEN_ENABLED",
+    "LOSS_OF_CONTROL_ADDED","LOSS_OF_CONTROL_UPDATE",
 }
 eventFrame = CreateFrame("Frame")
 local function HandleEvent(_, evt, ...)
@@ -1051,7 +1070,7 @@ local function HandleEvent(_, evt, ...)
         return
     end
 
-    if evt == "ACTIONBAR_UPDATE_COOLDOWN" then
+    if evt == "ACTIONBAR_UPDATE_COOLDOWN" or evt == "LOSS_OF_CONTROL_ADDED" or evt == "LOSS_OF_CONTROL_UPDATE" then
         -- Blizzard updates default buttons through the global
         -- ActionButton_UpdateCooldown path, which bypasses the per-button
         -- UpdateCooldown hook. Refresh every cached button after that update.

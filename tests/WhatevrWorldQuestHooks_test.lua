@@ -38,8 +38,9 @@ local errors = {}
 geterrorhandler = function() return function(message) errors[#errors + 1] = message end end
 local protectedErrors = {}
 function core:RunProtected(key, label, callback)
-  local succeeded, result = pcall(callback)
-  if succeeded then protectedErrors[key] = nil; return true, result end
+  local results = { pcall(callback) }
+  local succeeded, result = results[1], results[2]
+  if succeeded then protectedErrors[key] = nil; return unpack(results) end
   if not protectedErrors[key] then
     protectedErrors[key] = true
     geterrorhandler()(("WhatevrOCD %s failed: %s"):format(label, tostring(result)))
@@ -107,6 +108,54 @@ adapter:Attach({ onShow=function() error("simulated callback failure") end })
 Check(pcall(mapCallbacks.OnShow), "World Quest hook callback failures must be contained")
 Check(#errors == 1, "a World Quest hook callback failure must be reported")
 Check(pcall(mapCallbacks.OnShow) and #errors == 1, "repeated World Quest callback failures must be suppressed")
+
+-- Completing the last world quest clears our rows. It must not rebuild
+-- Blizzard's pooled quest frames merely to restore an empty-list message.
+local nativeRefreshes = 0
+QuestLogQuests_Update = function() nativeRefreshes = nativeRefreshes + 1 end
+local function Message(shown)
+  return {
+    shown=shown,
+    IsShown=function(self) return self.shown end,
+    Hide=function(self) self.shown = false end,
+    Show=function(self) self.shown = true end,
+  }
+end
+local empty, noResults = Message(true), Message(false)
+QuestScrollFrame.EmptyText, QuestScrollFrame.NoSearchResultsText = empty, noResults
+adapter:HideEmptyMessages()
+adapter:HideEmptyMessages()
+Check(not empty.shown and not noResults.shown, "addon rows must hide native empty messages")
+local header = Message(false)
+header.SetPoint = function() end
+header.SetText = function() end
+header.SetScript = function() end
+CreateFrame = function() return header end
+local releases, layouts = 0, 0
+CreateFramePool = function() return { ReleaseAll=function() releases = releases + 1 end } end
+QuestScrollFrame.Contents.Layout = function() layouts = layouts + 1 end
+local ui = core.worldQuests.UI
+Check(ui:Initialize({}), "completion fixture must initialize the world-quest UI")
+header:Show()
+ui.rowsByQuestID[101] = {}
+ui.order[1] = 101
+ui:Render({}, false)
+Check(releases == 1 and layouts == 1 and not header.shown and next(ui.rowsByQuestID) == nil,
+  "completing the last quest must release rows, hide the header, and update layout")
+Check(empty.shown and not noResults.shown and nativeRefreshes == 0,
+  "completion must restore only hidden messages without calling the native quest rebuild")
+ui:Clear()
+Check(layouts == 1 and nativeRefreshes == 0, "repeated cleanup must not rebuild native quests")
+adapter:HideEmptyMessages()
+-- Simulate a native refresh replacing empty text with a search result message.
+empty:Hide()
+noResults:Show()
+secureCallback()
+adapter:HideEmptyMessages()
+adapter:RestoreEmptyMessages()
+Check(not empty.shown and noResults.shown, "native refreshes must invalidate stale visibility snapshots")
+adapter:RestoreEmptyMessages()
+Check(nativeRefreshes == 0, "restoring messages must never trigger a native quest rebuild")
 
 C_Map = { GetMapInfo=function() return { mapType=Enum.UIMapType.Zone } end }
 C_TaskQuest = { GetQuestsOnMap=function() return { secret=true } end }

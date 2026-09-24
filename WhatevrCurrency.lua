@@ -322,10 +322,16 @@ local function FlushUpdates()
   local shouldShow=ShouldShowTracker()
   if dirty.metadata then RefreshAllMetadata() end
   if dirty.full or dirty.professions then RefreshProfessions() end
-  if dirty.full or dirty.currencies then RefreshCurrencies((dirty.full or refreshAllCurrencies) and nil or queuedCurrencyID) end
+  if dirty.full or dirty.currencies then
+    local currencyID = queuedCurrencyID
+    if dirty.full or refreshAllCurrencies then currencyID = nil end
+    RefreshCurrencies(currencyID)
+  end
   if dirty.full or dirty.items then
     if shouldShow then
-      RefreshItems((dirty.full or refreshAllItems) and nil or queuedItemID)
+      local itemID = queuedItemID
+      if dirty.full or refreshAllItems then itemID = nil end
+      RefreshItems(itemID)
       itemsStale=false
     else
       itemsStale=true

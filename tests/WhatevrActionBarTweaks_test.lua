@@ -3,7 +3,17 @@ local function Check(value, message)
 end
 local unpack = unpack or table.unpack
 wipe = function(t) for key in pairs(t) do t[key] = nil end end
-issecretvalue = function() return false end
+local restrictedValues = setmetatable({}, {__mode="k"})
+issecretvalue = function(value) return type(value) == "table" and restrictedValues[value] == true end
+local function Restricted()
+    local value = setmetatable({}, {
+        __index=function() error("restricted value inspected", 0) end,
+        __tostring=function() error("restricted value formatted", 0) end,
+        __add=function() error("restricted value used in arithmetic", 0) end,
+    })
+    restrictedValues[value] = true
+    return value
+end
 local timers, frames, errors = {}, {}, {}
 local combat = false
 InCombatLockdown = function() return combat end
@@ -448,19 +458,219 @@ Check(secondary.bindingAction == "MULTIACTIONBAR1BUTTON1" and secondary.HotKey.t
     "disable restoration must also pass the secondary bar type")
 Flush()
 -- Font size changes apply to already initialized buttons without reloading,
--- with independent primary/secondary bar settings and normal disable recovery.
+-- with one shared size for all bars and normal disable recovery.
 core.module:OnEnable()
 Flush()
 Check(b.Name.font[2] == 10 and secondary.Name.font[2] == 10, "all bars must default to macro font size 10")
-WhatevrOCDDB.actionBarTweaks.macroFontSizeBar1 = 18
-WhatevrOCDDB.actionBarTweaks.macroFontSizeOthers = 22
+WhatevrOCDDB.actionBarTweaks.macroFontSize = 18
 core.ActionBarTweaksShared.ApplySettings()
 Flush()
-Check(b.Name.font[2] == 18 and secondary.Name.font[2] == 22, "font sliders must update already initialized buttons independently")
+Check(b.Name.font[2] == 18 and secondary.Name.font[2] == 18, "the shared font slider must update all initialized bars")
 core.module:OnDisable()
 Flush()
 Check(b.Name.font[2] == 11 and secondary.Name.font[2] == 11, "custom sizes must restore on disable")
 local sizes = core.ActionBarTweaksShared
 Check(sizes.NormalizeMacroFontSize(100, 12) == 32 and sizes.NormalizeMacroFontSize(-2, 12) == 8, "font sizes must respect slider bounds")
 Check(sizes.NormalizeMacroFontSize(0/0, 12) == 12 and sizes.NormalizeMacroFontSize("bad", 14) == 14, "invalid saved sizes must use defaults")
+-- Loss of control must update through its own registered events, without any
+-- accompanying normal cooldown event. Bursts should use one refresh batch.
+core.module:OnEnable()
+Flush()
+Check(eventFrame.events.LOSS_OF_CONTROL_ADDED and eventFrame.events.LOSS_OF_CONTROL_UPDATE,
+    "loss-of-control events must be registered")
+cooldownState = {isActive=false, isOnGCD=false}
+locState = {isActive=true, shouldReplaceNormalCooldown=true}
+remaining = 10
+local function RegisteredEvent(event, ...)
+    if eventFrame.events[event] then Event(event, ...) end
+end
+RegisteredEvent("LOSS_OF_CONTROL_ADDED")
+RegisteredEvent("LOSS_OF_CONTROL_UPDATE")
+Check(#timers == 1, "loss-of-control bursts must coalesce into one batch")
+Flush()
+Check(b.icon.alpha == 0.10 and b.icon.desaturation == 1, "loss-of-control event alone must dim the icon")
+locState = nil
+RegisteredEvent("LOSS_OF_CONTROL_UPDATE")
+Flush()
+Check(b.icon.alpha == 1 and b.icon.desaturation == 0, "loss-of-control removal alone must clear the dim")
+core.module:OnDisable()
+Check(not eventFrame.events.LOSS_OF_CONTROL_UPDATE, "disable must unregister loss-of-control events")
+Flush()
+
+-- Optional anchor capture failures must not block icon cooldowns or publish a
+-- partial snapshot. Recovering the getter must preserve both original anchors.
+local originalGetPoint = b.Name.GetPoint
+b.Name.points = {{"TOPLEFT", false, "TOPLEFT", 2, 3}, {"BOTTOMRIGHT", false, "BOTTOMRIGHT", -2, -3}}
+b.Name.GetPoint = function(self, index)
+    if index == 2 then error("injected anchor read failure", 0) end
+    return originalGetPoint(self, index)
+end
+cooldownState = {isActive=true, isOnGCD=false}
+b.icon:SetAlpha(1)
+b.icon:SetDesaturation(0)
+core.module:OnEnable()
+Flush()
+Check(b.icon.alpha == 0.10 and b.icon.desaturation == 1, "failed anchor capture must not block icon cooldown feedback")
+Check(#b.Name.points == 2, "unreadable original anchors must not be replaced")
+b.Name.GetPoint = originalGetPoint
+core.ActionBarTweaksShared.ApplySettings()
+Flush()
+Check(#b.Name.points == 1, "text styling should resume when anchors become readable")
+core.module:OnDisable()
+Flush()
+Check(#b.Name.points == 2 and b.Name.points[2][4] == -2, "restoration must use the complete recovered anchor snapshot")
+
+-- Restricted anchors are deferred without formatting or overwriting them.
+local restrictedOffset = Restricted()
+b.Name.GetPoint = function(self, index)
+    if index == 2 then return "BOTTOMRIGHT", false, "BOTTOMRIGHT", restrictedOffset, -3 end
+    return originalGetPoint(self, index)
+end
+b.icon:SetAlpha(1)
+core.module:OnEnable()
+Flush()
+Check(b.icon.alpha == 0.10 and #b.Name.points == 2, "restricted anchors must not block icons or get overwritten")
+b.Name.GetPoint = originalGetPoint
+core.ActionBarTweaksShared.ApplySettings()
+Flush()
+core.module:OnDisable()
+Flush()
+Check(#b.Name.points == 2, "restricted anchor capture must recover without losing original points")
+
+-- A cosmetic font getter failure also cannot prevent essential cooldown work.
+local originalGetFont = b.Name.GetFont
+b.Name.GetFont = function() error("injected font read failure", 0) end
+b.icon:SetAlpha(1)
+core.module:OnEnable()
+Flush()
+Check(b.icon.alpha == 0.10, "failed font capture must not block icon cooldown feedback")
+b.Name.GetFont = originalGetFont
+core.ActionBarTweaksShared.ApplySettings()
+Flush()
+
+-- Restricted event values and lookup results must take the full-refresh path.
+local expectedErrors = #errors
+secondary.action = 3
+local restrictedID = Restricted()
+local originalFindSlots = C_ActionBar.FindSpellActionButtons
+local restrictedLookups = 0
+C_ActionBar.FindSpellActionButtons = function(id)
+    restrictedLookups = restrictedLookups + 1
+    Check(not issecretvalue(id), "restricted spell IDs must never reach targeted lookup")
+    return originalFindSlots(id)
+end
+cooldownReads = 0
+Event("SPELL_UPDATE_COOLDOWN", restrictedID)
+Flush()
+Check(restrictedLookups == 0 and cooldownReads == 3, "restricted event IDs must refresh all buttons without lookup")
+C_ActionBar.FindSpellActionButtons = function() return {restrictedID} end
+cooldownReads = 0
+Event("SPELL_UPDATE_CHARGES", 100)
+Flush()
+Check(cooldownReads == 3, "restricted action-slot results must trigger a full refresh")
+C_ActionBar.FindSpellActionButtons = originalFindSlots
+cooldownState = {isActive=true, isOnGCD=false, activeCategory=5}
+C_Spell.GetLastCategoryCooldownSource = function() return restrictedID, nil end
+Event("ACTIONBAR_UPDATE_COOLDOWN")
+Flush()
+Check(b.icon.alpha == 0.10 and b.icon.desaturation == 1, "restricted category sources must use full dim without comparing IDs")
+
+-- Successful item/macro source resolution and shared cooldown classification.
+GetActionInfo = function(slot)
+    if slot == 1 then return "item", 500 end
+    if slot == 2 then return "macro", 7 end
+    return "spell", 300
+end
+GetMacroSpell = function() return nil end
+GetMacroItem = function(id) Check(id == 7, "correct macro must be resolved"); return "Item", "item:500" end
+C_Item = {GetItemInfoInstant=function(link) Check(link == "item:500", "macro item link must be resolved"); return 500 end}
+C_Spell.GetLastCategoryCooldownSource = function() return nil, 500 end
+cooldownReads = 0
+Event("SPELL_UPDATE_COOLDOWN", nil, nil, nil, nil, 500)
+Flush()
+Check(cooldownReads == 2, "item-source event must target both the direct item and its macro")
+Check(b.icon.alpha == 0.10 and ActionButton2.icon.alpha == 0.10, "direct and macro source actions must get full dim")
+C_Spell.GetLastCategoryCooldownSource = function() return nil, 600 end
+Event("BAG_UPDATE_COOLDOWN")
+Flush()
+Check(b.icon.alpha == 0.40 and ActionButton2.icon.alpha == 0.40, "shared item cooldowns must dim direct and macro actions consistently")
+GetMacroSpell = function() return 200 end
+GetMacroItem = function() return nil end
+C_Spell.GetLastCategoryCooldownSource = function() return 200, nil end
+C_ActionBar.FindSpellActionButtons = function(id) return id == 200 and {2} or {} end
+cooldownReads = 0
+Event("SPELL_UPDATE_COOLDOWN", 200)
+Flush()
+Check(cooldownReads == 1 and ActionButton2.icon.alpha == 0.10, "spell macro must refresh as the source of its cooldown")
+
+-- An action replacement before a queued refresh must use the new slot state,
+-- and changing away from an out-of-range action must clear its old tint.
+local getCooldown = C_ActionBar.GetActionCooldown
+C_ActionBar.GetActionCooldown = function(slot)
+    if slot == 4 then return {isActive=false, isOnGCD=false} end
+    return getCooldown(slot)
+end
+ActionButton_UpdateRangeIndicator(b, true, false)
+b:UpdateCooldown()
+b.action = 4
+b:UpdateAction()
+Flush()
+Check(b.icon.alpha == 1 and b.icon.desaturation == 0 and not b.__WAB_OutOfRangeTint.shown,
+    "queued cooldown updates must reflect the replacement action and clear stale range tint")
+b.action = 1
+b:UpdateAction()
+Flush()
+Check(b.icon.alpha == 0.40, "returning to an active shared cooldown must restore its current dim")
+core.module:OnDisable()
+Flush()
+Check(#errors == expectedErrors, "restricted fallbacks and successful source transitions must not produce errors")
+
+-- Optional classification failures must fall back to ordinary dimming in both
+-- modes, report once, and resume shared emphasis after the API recovers.
+core.module:OnEnable()
+Flush()
+local classificationErrors = #errors
+GetMacroSpell = function() error("injected category classification failure", 0) end
+for _, mode in ipairs({"dark", "clear"}) do
+    WhatevrOCDDB.actionBarTweaks.barDimMode.bar1 = mode
+    ActionButton2.icon:SetAlpha(1)
+    ActionButton2.icon:SetDesaturation(0)
+    Event("ACTIONBAR_UPDATE_COOLDOWN")
+    Flush()
+    Check(ActionButton2.icon.alpha == (mode == "dark" and 0.10 or 0.33)
+        and ActionButton2.icon.desaturation == 1,
+        "classification failure must use full dim rather than leave an active macro bright")
+end
+Check(#errors == classificationErrors + 1, "identical classification failures must be reported once")
+GetMacroSpell = function() return 200 end
+C_Spell.GetLastCategoryCooldownSource = function() return 999, nil end
+Event("ACTIONBAR_UPDATE_COOLDOWN")
+Flush()
+Check(ActionButton2.icon.alpha == 0.60 and ActionButton2.icon.desaturation == 0.55,
+    "shared classification must recover after a transient lookup failure")
+
+-- Identical IDs need only one lookup; distinct IDs must still contribute both
+-- sets of slots, and base-only events must not be dropped.
+local searchedIDs = {}
+C_ActionBar.FindSpellActionButtons = function(id)
+    searchedIDs[#searchedIDs + 1] = id
+    return id == 200 and {2} or {3}
+end
+cooldownReads = 0
+Event("SPELL_UPDATE_COOLDOWN", 200, 200)
+Flush()
+Check(#searchedIDs == 1 and searchedIDs[1] == 200 and cooldownReads == 1,
+    "identical spell and base-spell IDs must use one targeted lookup")
+searchedIDs = {}
+cooldownReads = 0
+Event("SPELL_UPDATE_COOLDOWN", 200, 300)
+Flush()
+Check(#searchedIDs == 2 and searchedIDs[1] == 200 and searchedIDs[2] == 300 and cooldownReads == 2,
+    "distinct spell and base-spell IDs must refresh the union of their slots")
+searchedIDs = {}
+Event("SPELL_UPDATE_COOLDOWN", nil, 300)
+Flush()
+Check(#searchedIDs == 1 and searchedIDs[1] == 300, "base-only events must still perform their lookup")
+core.module:OnDisable()
+Flush()
 print("Action-bar regression tests passed")

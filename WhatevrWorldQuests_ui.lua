@@ -14,6 +14,7 @@ local QUEST_ROW_WIDTH = 300
 local attached = false
 local callbacks
 local hookFlags = {}
+local hiddenEmptyMessages = {}
 
 local function DispatchCallback(id, field)
   local callback = callbacks and callbacks[field]
@@ -22,6 +23,9 @@ local function DispatchCallback(id, field)
 end
 
 local function OnQuestLogUpdate()
+  -- Blizzard has just recomputed message visibility. Discard our old snapshot
+  -- so clearing addon rows cannot restore an obsolete empty/search state.
+  wipe(hiddenEmptyMessages)
   DispatchCallback("questLogUpdate", "onQuestLogUpdate")
 end
 
@@ -122,8 +126,13 @@ function Adapter:RequestLayout()
 end
 
 function Adapter:HideEmptyMessages()
-  if QuestScrollFrame.EmptyText then QuestScrollFrame.EmptyText:Hide() end
-  if QuestScrollFrame.NoSearchResultsText then QuestScrollFrame.NoSearchResultsText:Hide() end
+  for _, key in ipairs({ "EmptyText", "NoSearchResultsText" }) do
+    local message = QuestScrollFrame[key]
+    if message and message:IsShown() then
+      hiddenEmptyMessages[message] = true
+      message:Hide()
+    end
+  end
 end
 
 function Adapter:ShowTooltip(row)
@@ -218,7 +227,11 @@ function Adapter:Detach()
 end
 
 function Adapter:RestoreEmptyMessages()
-  if type(QuestLogQuests_Update) == "function" then QuestLogQuests_Update() end
+  -- Completing the last listed quest reaches this path. A full native quest
+  -- rebuild here writes Blizzard's pooled frame state from addon execution.
+  -- Only undo our own visibility changes; let Blizzard drive its own refresh.
+  for message in pairs(hiddenEmptyMessages) do message:Show() end
+  wipe(hiddenEmptyMessages)
 end
 
 local UI = { rowsByQuestID = {}, order = {} }
