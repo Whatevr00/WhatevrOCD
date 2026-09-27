@@ -138,6 +138,7 @@ local function AddItemRewards(rewards, questID)
         sourceIndex = index,
         texture = texture,
         textureCoords = ITEM_TEXTURE_COORDS,
+        quantity = quantity or 1,
         text = itemLevel or ((quantity or 0) > 1 and quantity or nil),
         r = r, g = g, b = b,
         name = name,
@@ -165,6 +166,7 @@ local function AddCurrencyRewards(rewards, questID)
         sourceIndex = index,
         texture = texture,
         textureCoords = ITEM_TEXTURE_COORDS,
+        quantity = amount,
         text = amount,
         r = 1, g = 1, b = 1,
         name = SafeField(currency, "name"),
@@ -202,20 +204,7 @@ local function BuildReward(questID)
     return (left.name or left.kind) < (right.name or right.kind)
   end)
 
-  local primary = rewards[1]
-  if primary then
-    primary.additionalCount = #rewards - 1
-    local primaryText = primary.text and tostring(primary.text) or ""
-    if primary.additionalCount > 0 then
-      primary.displayText = primaryText ~= ""
-        and string.format("%s +%d", primaryText, primary.additionalCount)
-        or string.format("+%d", primary.additionalCount)
-    else
-      primary.displayText = primaryText
-    end
-  end
-
-  return primary, rewards, pending or #rewards == 0
+  return rewards[1], rewards, pending or #rewards == 0
 end
 
 local function GetQuestColor(questID, tagInfo, hovered)

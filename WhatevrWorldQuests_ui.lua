@@ -142,17 +142,40 @@ function Adapter:ShowTooltip(row)
   -- Keep addon rows out of Blizzard's quest/widget tooltip builder. Reading
   -- our row fields can taint that path even through securecallfunction, and
   -- GameTooltip's widget container is later reused by native map POIs.
-  -- Render the collected quest summary without creating shared UI widgets.
+  -- Build the rewards presentation from collected data without shared widgets.
   GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-  GameTooltip:SetText(entry.title, entry.r, entry.g, entry.b)
-  if entry.timeLeftMinutes and type(SecondsToTime) == "function" then
-    local timeFormat = type(TIME_REMAINING) == "string" and TIME_REMAINING or "%s remaining"
-    GameTooltip:AddLine(string.format(timeFormat, SecondsToTime(entry.timeLeftMinutes * 60)), 1, 1, 1)
+  GameTooltip:SetText("Rewards", 1, 0.82, 0)
+  GameTooltip:AddLine("Completing this world quest will reward you with:", 1, 1, 1, true)
+  GameTooltip:AddLine(" ")
+  local shown = false
+  -- Currency/reputation first, then items, matching the rewards tooltip.
+  for _, kind in ipairs({"currency", "item", "money"}) do
+    for _, reward in ipairs(entry.rewards or {}) do
+      if reward.kind == kind then
+        local label = reward.name
+        if kind == "money" then
+          label = type(GetCoinTextureString) == "function" and GetCoinTextureString(reward.money or 0)
+            or ((reward.text or "0") .. " gold")
+        elseif label then
+          local quantity = reward.quantity or 1
+          local amount = type(BreakUpLargeNumbers) == "function" and BreakUpLargeNumbers(quantity) or tostring(quantity)
+          if kind == "item" then
+            label = string.format("|cff%02x%02x%02x%s|r",
+              math.floor((reward.r or 1) * 255 + 0.5),
+              math.floor((reward.g or 1) * 255 + 0.5),
+              math.floor((reward.b or 1) * 255 + 0.5), label)
+          end
+          label = amount .. " " .. label
+          if reward.texture then label = string.format("|T%s:20:20:0:0|t %s", tostring(reward.texture), label) end
+        end
+        if label then
+          GameTooltip:AddLine(label, 1, 1, 1, true)
+          shown = true
+        end
+      end
+    end
   end
-  for _, reward in ipairs(entry.rewards or {}) do
-    local label = reward.name or reward.displayText
-    if label then GameTooltip:AddLine(label, reward.r or 1, reward.g or 1, reward.b or 1) end
-  end
+  if not shown then GameTooltip:AddLine("Reward information is loading.", 1, 1, 1, true) end
   GameTooltip:Show()
 end
 
@@ -257,11 +280,41 @@ local function MeasureText(fontString, maximum)
 end
 
 local function LayoutRow(row)
-  local available = QUEST_ROW_WIDTH
-  local rewardWidth = MeasureText(row.WhatevrRewardText, 72)
-  local maxAccessoryWidth = math.max(0, available - 150)
-  rewardWidth = math.min(rewardWidth, maxAccessoryWidth)
-  row.WhatevrRewardText:SetWidth(rewardWidth)
+  -- Reserve room for the title, quest marker, and tracking checkbox without
+  -- reading protected map dimensions. Measure only our own font string.
+  local maximum = QUEST_ROW_WIDTH - 190
+  local text = row.WhatevrRewardText
+  local parts = {}
+  for _, reward in ipairs(row.whatevrEntry and row.whatevrEntry.rewards or {}) do
+    local amount = reward.text or reward.quantity or ""
+    if type(amount) == "number" then amount = BreakUpLargeNumbers(amount) end
+    local label = string.format("|cff%02x%02x%02x%s|r",
+      math.floor((reward.r or 1) * 255 + 0.5),
+      math.floor((reward.g or 1) * 255 + 0.5),
+      math.floor((reward.b or 1) * 255 + 0.5), tostring(amount))
+    if reward.texture then
+      local coords = reward.textureCoords or {0, 1, 0, 1}
+      label = label .. string.format(" |T%s:16:16:0:0:64:64:%d:%d:%d:%d|t",
+        tostring(reward.texture), coords[1] * 64, coords[2] * 64, coords[3] * 64, coords[4] * 64)
+    end
+    parts[#parts + 1] = label
+  end
+  local count = #parts
+  text:Show()
+  text:SetTextColor(1, 1, 1)
+  for visible = count, 0, -1 do
+    local label = table.concat(parts, "  ", 1, visible)
+    if visible < count then
+      label = label .. (visible > 0 and "  " or "") .. "|cff999999+" .. (count - visible) .. "|r"
+    end
+    text:SetText(label)
+    local width = MeasureText(text, math.huge)
+    if width <= maximum or visible == 0 then
+      text:SetWidth(math.min(width, maximum))
+      text:SetShown(label ~= "")
+      break
+    end
+  end
 end
 
 local function ToggleTracking(questID)
@@ -308,7 +361,7 @@ local function InitializeRow(row)
   row.StorylineTexture:Hide()
   row.WhatevrRewardText = row:CreateFontString(nil, nil, "GameFontNormalSmall")
   row.WhatevrRewardText:SetJustifyH("RIGHT")
-  row.WhatevrRewardText:SetPoint("RIGHT", row.TagTexture, "LEFT", -2, 0)
+  row.WhatevrRewardText:SetPoint("RIGHT", row.Checkbox, "LEFT", -4, 0)
 
   row.Text:ClearPoint("RIGHT")
   row.Text:SetPoint("RIGHT", row.WhatevrRewardText, "LEFT", -4, 0)
@@ -341,26 +394,11 @@ local function SetQuestIcon(row, entry)
   return shown
 end
 
-local function SetReward(row, reward)
-  local shown = reward ~= nil and reward.texture ~= nil
-  row.TagTexture:SetShown(shown)
-  if shown then
-    row.TagTexture:SetTexture(reward.texture)
-    row.TagTexture:SetTexCoord(unpack(reward.textureCoords))
-  end
-  local text = reward and reward.displayText or ""
-  row.WhatevrRewardText:SetText(text)
-  row.WhatevrRewardText:SetShown(text ~= "")
-  if reward then row.WhatevrRewardText:SetTextColor(reward.r, reward.g, reward.b) end
-end
-
-local function ContentSignature(entry)
-  local reward = entry.reward
+local function ContentSignature(entry, row)
   return table.concat({
     entry.title or "",
     entry.inProgress and "1" or "0",
-    reward and reward.texture or "",
-    reward and reward.displayText or "",
+    row.WhatevrRewardText:GetText() or "",
   }, ":")
 end
 
@@ -380,11 +418,14 @@ local function ApplyEntry(row, entry)
   row.HighlightTexture:Hide()
   row.Checkbox.CheckMark:SetShown(entry.tracked)
   SetQuestIcon(row, entry)
-  SetReward(row, entry.reward)
+  row.TagTexture:Hide()
   LayoutRow(row)
   row:SetHeight(math.max(20, 8 + row.Text:GetStringHeight()))
-  row.whatevrContentSignature = ContentSignature(entry)
+  row.whatevrContentSignature = ContentSignature(entry, row)
   row:Show()
+  if GameTooltip and GameTooltip:GetOwner() == row and GameTooltip:IsShown() then
+    Adapter:ShowTooltip(row)
+  end
   return oldSignature ~= row.whatevrContentSignature
 end
 

@@ -71,32 +71,42 @@ GameTooltip = {
   SetText=function(self, text) self.title = text; tooltipLines = {} end,
   AddLine=function(_, text) tooltipLines[#tooltipLines + 1] = text end,
   Show=function(self) self.shown = true end,
+  IsShown=function(self) return self.shown end,
   Hide=function(self) self.shown = false end,
 }
 TaskPOI_OnEnter = function() nativeTooltipCalls = nativeTooltipCalls + 1 end
 securecallfunction = function(callback, ...) return callback(...) end
 SecondsToTime = function(seconds) return tostring(seconds) .. " seconds" end
-TIME_REMAINING = "%s remaining"
+TIME_REMAINING = "Time Remaining:"
 local tooltipRow = { whatevrEntry={
   questID=101, title="A Scorched Mirror", timeLeftMinutes=5,
-  rewards={ { name="Reward item" }, { displayText="100 gold" } },
+  rewards={
+    {kind="item", name="Ossified Relic", quantity=10, texture=123, r=0.64,g=0.21,b=0.93},
+    {kind="currency", name="Zul'jarra's Forces", quantity=150, texture=456},
+  },
 } }
 adapter:ShowTooltip(tooltipRow)
 Check(nativeTooltipCalls == 0,
   "addon rows must not enter Blizzard's shared quest/widget tooltip builder, even with securecallfunction")
 Check(GameTooltip.owner == tooltipRow and GameTooltip.anchor == "ANCHOR_RIGHT" and GameTooltip.shown,
   "World Quest summaries must be anchored to the hovered row")
-Check(GameTooltip.title == "A Scorched Mirror" and #tooltipLines == 3
-  and tooltipLines[1] == "300 seconds remaining" and tooltipLines[2] == "Reward item"
-  and tooltipLines[3] == "100 gold", "World Quest summaries must retain title, time, and rewards")
+Check(GameTooltip.title == "Rewards" and #tooltipLines == 4
+  and tooltipLines[1] == "Completing this world quest will reward you with:"
+  and tooltipLines[3] == "|T456:20:20:0:0|t 150 Zul'jarra's Forces"
+  and tooltipLines[4] == "|T123:20:20:0:0|t 10 |cffa336edOssified Relic|r",
+  "reward tooltip must include description, currency-first icons and counts, and quality-colored item names")
+tooltipRow.whatevrEntry.rewards = {{kind="item", name="Equipment", quantity=1, text=246, texture=789}}
+adapter:ShowTooltip(tooltipRow)
+Check(tooltipLines[3] == "|T789:20:20:0:0|t 1 |cffffffffEquipment|r",
+  "equipment quantity must not be confused with its item level")
 adapter:HideTooltip({})
 Check(GameTooltip.shown, "leaving another row must not hide the current tooltip")
 adapter:HideTooltip(tooltipRow)
 Check(not GameTooltip.shown, "leaving the owning row must hide its tooltip")
 tooltipRow.whatevrEntry = { title="No rewards yet" }
 adapter:ShowTooltip(tooltipRow)
-Check(GameTooltip.title == "No rewards yet" and #tooltipLines == 0,
-  "quests without time or rewards must still show their title")
+Check(GameTooltip.title == "Rewards" and tooltipLines[3] == "Reward information is loading.",
+  "uncached rewards must show a loading message instead of a misleading empty summary")
 
 Check(not adapter:Attach({}), "World Quest attachment must remain incomplete when one hook fails")
 failHide = false
@@ -162,5 +172,48 @@ C_TaskQuest = { GetQuestsOnMap=function() return { secret=true } end }
 assert(loadfile("WhatevrWorldQuests_model.lua"))("WhatevrOCD", core)
 local entries = core.worldQuests.Model:Collect(1, "", adapter)
 Check(type(entries) == "table" and #entries == 0, "secret World Quest query data must be skipped without aborting collection")
+
+-- Exercise reward layout on addon-owned text, without native frame geometry.
+local layoutRow
+for index = 1, 20 do
+  local name, value = debug.getupvalue(ui.Relayout, index)
+  if not name then break end
+  if name == "LayoutRow" then layoutRow = value; break end
+end
+Check(type(layoutRow) == "function", "reward layout must be available")
+BreakUpLargeNumbers = tostring
+local rewardText = {
+  Show=function(self) self.shown=true end,
+  SetShown=function(self, value) self.shown=value end,
+  IsShown=function(self) return self.shown end,
+  SetTextColor=function() end,
+  SetText=function(self, value) self.text=value end,
+  GetText=function(self) return self.text end,
+  SetWidth=function(self, value) self.width=value end,
+  GetUnboundedStringWidth=function(self)
+    local plain = self.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "####")
+    return #plain * 5
+  end,
+}
+local rewards = {
+  {kind="item", text=10, quantity=10, texture=123},
+  {kind="currency", text=150, quantity=150, texture=456},
+}
+local rewardRow = {WhatevrRewardText=rewardText, whatevrEntry={rewards=rewards}}
+layoutRow(rewardRow)
+Check(rewardText.text:find("10|r", 1, true) and rewardText.text:find("150|r", 1, true)
+  and rewardText.text:find("|T123:", 1, true) and rewardText.text:find("|T456:", 1, true)
+  and not rewardText.text:find("+", 1, true), "two rewards must each show their own amount and icon")
+rewards[3] = {kind="money", text="123456789", texture=789}
+layoutRow(rewardRow)
+Check(rewardText.width <= 110 and rewardText.text:find("|cff999999+", 1, true),
+  "overflow must be separately muted and remain inside the reward budget")
+rewardRow.whatevrEntry.rewards = {{kind="item", text=246, quantity=1, texture=123}}
+layoutRow(rewardRow)
+Check(rewardText.text:find("246|r", 1, true), "equipment must retain item level in the list")
+rewardRow.whatevrEntry.rewards = {}
+layoutRow(rewardRow)
+Check(rewardText.text == "" and not rewardText.shown and rewardText.width == 0,
+  "pooled rows must clear stale rewards")
 
 print("WhatevrWorldQuest hook tests passed")
