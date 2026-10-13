@@ -447,7 +447,8 @@ function Controller:RequestApply(group)
     if not self.active then return end
     if group and GROUP_APPLIERS[group] then self.dirty[group] = true
     else self.dirty.all = true end
-    core:Defer("darkMode.apply", 0, function()
+    -- Combat aura bursts need cosmetic styling only once per short batch.
+    core:Defer("darkMode.apply", group == "auras" and 0.1 or 0, function()
         if not self.active then wipe(self.dirty); return end
         local dirty = self.dirty
         self.dirty = {}

@@ -313,15 +313,25 @@ local function SafeSetNameFont(fs, file, size, flags)
     if fs.__WAB_NameFontFile == file
         and fs.__WAB_NameFontSize == size
         and fs.__WAB_NameFontFlags == flags then
-        return
+        -- Login/layout updates can reset the font after our first application.
+        -- The cache describes our last write, not necessarily the live font.
+        local currentFile, currentSize, currentFlags = fs:GetFont()
+        if not (issecretvalue and (issecretvalue(currentFile)
+            or issecretvalue(currentSize) or issecretvalue(currentFlags)))
+            and currentFile == file and currentSize == size
+            and (currentFlags or "") == (flags or "") then
+            return
+        end
     end
 
+    fs.__WAB_ApplyingNameFont = true
     local succeeded, fontSet = pcall(fs.SetFont, fs, file, size, flags or "")
     if (not succeeded or fontSet ~= true) and file == CUSTOM_NAME_FONT then
         customNameFontUnavailable = true
         file = FALLBACK_NAME_FONT
         succeeded, fontSet = pcall(fs.SetFont, fs, file, size, flags or "")
     end
+    fs.__WAB_ApplyingNameFont = nil
     if not succeeded or fontSet ~= true then
         return
     end
@@ -864,6 +874,26 @@ local function QueueButtonSettingsRefresh()
     QueueButtonRefresh(false)
 end
 
+local pendingNameFonts = {}
+local nameFontRefreshQueued = false
+local function QueueNameFontRefresh(fontString)
+    if not runtimeEnabled then return end
+    pendingNameFonts[fontString] = true
+    if nameFontRefreshQueued then return end
+    nameFontRefreshQueued = true
+    local generation = runtimeGeneration
+    C_Timer.After(0.15, function()
+        if generation ~= runtimeGeneration then return end
+        nameFontRefreshQueued = false
+        local pending = pendingNameFonts
+        pendingNameFonts = {}
+        if not runtimeEnabled or generation ~= runtimeGeneration then return end
+        for name in pairs(pending) do
+            SafelyCallButton(SafeSetNameFont, name, CUSTOM_NAME_FONT, DB.macroFontSize, NAME_FLAGS)
+        end
+    end)
+end
+
 local function QueueCooldownVisualRefresh(button)
     if not runtimeEnabled then return end
     if button then
@@ -976,6 +1006,21 @@ end
 
 local function HookButton(btn)
     if not btn or not IsDefaultActionBarButton(btn) then return end
+    if btn.Name then
+        -- Font resets can happen after the login refresh, without an action
+        -- event. Defer our correction until the caller finishes its layout.
+        for _, method in ipairs({"SetFont", "SetFontObject", "SetTextHeight"}) do
+            local hookKey = "__WAB_Name" .. method .. "Hooked"
+            if not btn.Name[hookKey] and type(btn.Name[method]) == "function" then
+                hooksecurefunc(btn.Name, method, function(fontString)
+                    if runtimeEnabled and not fontString.__WAB_ApplyingNameFont then
+                        QueueNameFontRefresh(fontString)
+                    end
+                end)
+                btn.Name[hookKey] = true
+            end
+        end
+    end
     if not btn.__WAB_CooldownHooked and type(btn.UpdateCooldown) == "function" then
         hooksecurefunc(btn, "UpdateCooldown", function(updatedButton)
             if not runtimeEnabled then return end
@@ -1138,6 +1183,8 @@ function module:OnDisable()
     buttonRefreshQueued = false
     buttonRefreshIncludesCooldowns = false
     cooldownRefreshQueued = false
+    nameFontRefreshQueued = false
+    wipe(pendingNameFonts)
     refreshAllCooldownButtons = false
     wipe(queuedCooldownButtons)
     wipe(capturedButtons)

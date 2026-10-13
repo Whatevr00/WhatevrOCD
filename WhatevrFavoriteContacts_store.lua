@@ -40,7 +40,7 @@ local function CopyContact(contact, kind)
   local contactKind = (kind or contact.kind) == "character" and "character" or "manual"
   return {
     recipient = Trim(contact.recipient), icon = contact.icon, note = Trim(contact.note),
-    kind = contactKind,
+    kind = contactKind, customIcon = contact.customIcon == true,
   }
 end
 
@@ -182,23 +182,20 @@ function Store:RecordPlayer()
   local id, existing = "character:" .. recipient:lower()
   existing = accountStore.contacts[id]
   local _, _, classID = UnitClass("player")
-  local specIndex = type(GetSpecialization) == "function" and GetSpecialization() or nil
-  local specIcon
-  if specIndex and type(GetSpecializationInfo) == "function" then
-    _, _, _, specIcon = GetSpecializationInfo(specIndex)
-  end
-  local icon = specIcon
-  if not icon and FavoriteContacts.Icons and type(FavoriteContacts.Icons.GetClassIcon) == "function" then
-    icon = FavoriteContacts.Icons:GetClassIcon(classID)
-  end
+  local classIcon = FavoriteContacts.Icons and type(FavoriteContacts.Icons.GetClassIcon) == "function"
+    and FavoriteContacts.Icons:GetClassIcon(classID) or nil
+  local customIcon = existing ~= nil and existing.customIcon == true
+  local icon = customIcon and existing.icon or classIcon
   accountStore.contacts[id] = {
     recipient = recipient, icon = icon or "INV_Misc_GroupLooking", note = existing and Trim(existing.note) or "",
-    kind = "character",
+    kind = "character", customIcon = customIcon,
   }
   local manualID = FindContactIDByRecipient(recipient, "manual")
   if not manualID then manualID = FindContactIDByRecipient(recipient:match("^([^-]+)") or recipient, "manual") end
   if manualID and manualID ~= id then
     local manual = accountStore.contacts[manualID]
+    accountStore.contacts[id].icon = manual.icon
+    accountStore.contacts[id].customIcon = true
     if accountStore.contacts[id].note == "" then accountStore.contacts[id].note = Trim(manual.note) end
     ReplaceContactID(manualID, id)
     accountStore.contacts[manualID] = nil
@@ -227,14 +224,25 @@ function Store:GetContacts()
   return result
 end
 
-function Store:SaveManual(id, recipient, icon, note)
+function Store:SaveContact(id, recipient, icon, note)
   if not accountStore then return nil end
   recipient, note = Trim(recipient), Trim(note)
   if recipient == "" or (type(icon) ~= "string" and type(icon) ~= "number") then return nil end
-  if id and (not accountStore.contacts[id] or accountStore.contacts[id].kind ~= "manual") then return nil end
+  local existing = id and accountStore.contacts[id] or nil
+  if id and not existing then return nil end
+  if existing and existing.kind == "character" then
+    existing.icon = icon
+    existing.note = note
+    existing.customIcon = true
+    return id
+  end
   id = id or NewManualID(accountStore)
   accountStore.contacts[id] = { recipient = recipient, icon = icon, note = note, kind = "manual" }
   return id
+end
+
+function Store:SaveManual(id, recipient, icon, note)
+  return self:SaveContact(id, recipient, icon, note)
 end
 
 function Store:DeleteContact(id)

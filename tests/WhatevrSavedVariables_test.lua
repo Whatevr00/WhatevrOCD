@@ -52,4 +52,22 @@ core.FavoriteContacts.Store:Initialize()
 store = WhatevrOCDDB.favoriteContacts.store
 Check(store.mailSlots[3] and store.contacts[store.mailSlots[3]].recipient == "Carol", "partially versioned direct stores must migrate without losing contacts")
 
+WhatevrOCDDB.favoriteContacts = {
+  version=3,
+  store={ contacts={}, mailSlots={}, craftingOrderSlots={} },
+}
+UnitFullName = function() return "Daria", "ExampleRealm" end
+UnitClass = function() return "Warrior", "WARRIOR", 1 end
+core.FavoriteContacts.Icons = { GetClassIcon=function(_, classID) return classID == 1 and "ClassIcon_Warrior" end }
+core.FavoriteContacts.Store:Initialize()
+local characterID = core.FavoriteContacts.Store:RecordPlayer()
+local character = core.FavoriteContacts.Store:GetContactByID(characterID)
+Check(character.icon == "ClassIcon_Warrior" and character.customIcon == false,
+  "recorded characters must use a stable class icon by default")
+core.FavoriteContacts.Store:SaveContact(characterID, character.recipient, 987654, "Tank")
+core.FavoriteContacts.Store:RecordPlayer()
+character = core.FavoriteContacts.Store:GetContactByID(characterID)
+Check(character.icon == 987654 and character.note == "Tank" and character.customIcon == true,
+  "edited character icons and notes must survive automatic roster refreshes")
+
 print("WhatevrSavedVariables tests passed")

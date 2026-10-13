@@ -49,4 +49,39 @@ Check(statuses.Broken and statuses.Broken.state == "error", "a protected macro r
 Check(statuses.Working and statuses.Working.state == "ready" and created[1] == "Working",
   "a failed macro must not prevent later potion macros from reconciling")
 
+-- A second character can update the shared macro while this character's
+-- saved ownership record still contains the previous selection.
+local currentBody = "#showtooltip item:203\n/use item:203"
+local ownedBody = "#showtooltip item:204\n/use item:204"
+local edits = 0
+potion.Catalog = { { name="Working", items={
+  { id=202, name="Preferred Potion" },
+  { id=203, name="Other Character's Potion" },
+  { id=204, name="Previously Selected Potion" },
+} } }
+GetMacroIndexByName = function() return 2 end
+GetMacroInfo = function() return "Working", 1, currentBody end
+potion.GetMacroOwnership = function() return { body=ownedBody } end
+potion.SetOwnedMacroBody = function(_, _, body) ownedBody = body end
+EditMacro = function(_, _, _, body)
+  edits = edits + 1
+  currentBody = body
+  return 2
+end
+potion:ReconcileMacros()
+Check(statuses.Working.state == "ready" and edits == 1,
+  "generated macros must be recognized despite another character's stale ownership record")
+currentBody = "#showtooltip"
+potion:ReconcileMacros()
+Check(statuses.Working.state == "ready" and edits == 2,
+  "an owned macro with all items disabled on another character must recover")
+currentBody = "#showtooltip item:203\n/use item:203\n/say custom"
+potion:ReconcileMacros()
+Check(statuses.Working.state == "conflict" and edits == 2,
+  "custom additions must remain untouched even with an ownership record")
+currentBody = "#showtooltip item:999\n/use item:999"
+potion:ReconcileMacros()
+Check(statuses.Working.state == "conflict" and edits == 2,
+  "items outside the catalogue must not be adopted")
+
 print("WhatevrAutoPotionSafety tests passed")

@@ -98,16 +98,6 @@ for _, entry in ipairs(checkboxes) do if entry.label == "Automatically Discovere
 Check(found, "settings metadata must automatically place registered settings in the declared section")
 
 local attempts = 0
-Settings.RegisterAddOnCategory = function() attempts = attempts + 1; if attempts == 1 then error("simulated settings failure") end end
-core.FavoriteContacts = { UI={ OpenManager=function() end } }
-core.RegisterSlashSubcommand = function() return true end
-assert(loadfile("WhatevrFavoriteContacts_options.lua"))("WhatevrOCD", core)
-Check(not pcall(function() core.FavoriteContacts.Options:RegisterSettings() end), "the simulated first settings registration must fail")
-Settings.RegisterAddOnCategory = function() attempts = attempts + 1 end
-core.FavoriteContacts.Options:RegisterSettings()
-Check(attempts == 2 and core.FavoriteContacts.settingsCategory ~= nil, "settings registration must remain retryable until completion")
-
-attempts = 0
 Settings.RegisterAddOnCategory = function() attempts = attempts + 1; if attempts == 1 then error("simulated currency settings failure") end end
 core.CurrencyShared = {
   sections={},

@@ -142,11 +142,36 @@ function Adapter:ShowTooltip(row)
   -- Keep addon rows out of Blizzard's quest/widget tooltip builder. Reading
   -- our row fields can taint that path even through securecallfunction, and
   -- GameTooltip's widget container is later reused by native map POIs.
-  -- Build the rewards presentation from collected data without shared widgets.
+  -- Build the quest and rewards presentation without shared widgets.
   GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-  GameTooltip:SetText("Rewards", 1, 0.82, 0)
-  GameTooltip:AddLine("Completing this world quest will reward you with:", 1, 1, 1, true)
+  GameTooltip:SetText(entry.title or "World Quest", 1, 1, 1)
+  local succeeded, _, factionID = core.SafeCall(C_TaskQuest and C_TaskQuest.GetQuestInfoByQuestID, entry.questID)
+  if succeeded and factionID then
+    local readable, faction = core.SafeCall(C_Reputation and C_Reputation.GetFactionDataByID, factionID)
+    local nameReadable, name = core.SafeField(readable and faction, "name")
+    if nameReadable and type(name) == "string" and name ~= "" then
+      GameTooltip:AddLine(name, 1, 0.82, 0, true)
+    end
+  end
+  if entry.timeLeftMinutes and entry.timeLeftMinutes > 0 then
+    local readable, timeText = core.SafeCall(SecondsToTime, entry.timeLeftMinutes * 60)
+    if readable and type(timeText) == "string" then
+      GameTooltip:AddLine("|cffffff00" .. (TIME_LEFT or "Time Left:") .. "|r " .. timeText, 1, 1, 1, true)
+    end
+  end
+  local readable, objectives = core.SafeCall(C_QuestLog and C_QuestLog.GetQuestObjectives, entry.questID)
+  if readable and type(objectives) == "table" then
+    for _, objective in ipairs(objectives) do
+      local textReadable, text = core.SafeField(objective, "text")
+      local finishedReadable, finished = core.SafeField(objective, "finished")
+      if textReadable and type(text) == "string" and text ~= "" then
+        local color = finishedReadable and finished and 0.5 or 1
+        GameTooltip:AddLine("- " .. text, color, color, color, true)
+      end
+    end
+  end
   GameTooltip:AddLine(" ")
+  GameTooltip:AddLine(REWARDS or "Rewards", 1, 0.82, 0)
   local shown = false
   -- Currency/reputation first, then items, matching the rewards tooltip.
   for _, kind in ipairs({"currency", "item", "money"}) do

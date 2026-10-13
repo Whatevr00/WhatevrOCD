@@ -90,14 +90,14 @@ Check(nativeTooltipCalls == 0,
   "addon rows must not enter Blizzard's shared quest/widget tooltip builder, even with securecallfunction")
 Check(GameTooltip.owner == tooltipRow and GameTooltip.anchor == "ANCHOR_RIGHT" and GameTooltip.shown,
   "World Quest summaries must be anchored to the hovered row")
-Check(GameTooltip.title == "Rewards" and #tooltipLines == 4
-  and tooltipLines[1] == "Completing this world quest will reward you with:"
-  and tooltipLines[3] == "|T456:20:20:0:0|t 150 Zul'jarra's Forces"
-  and tooltipLines[4] == "|T123:20:20:0:0|t 10 |cffa336edOssified Relic|r",
+Check(GameTooltip.title == "A Scorched Mirror" and #tooltipLines == 5
+  and tooltipLines[1] == "|cffffff00Time Left:|r 300 seconds"
+  and tooltipLines[4] == "|T456:20:20:0:0|t 150 Zul'jarra's Forces"
+  and tooltipLines[5] == "|T123:20:20:0:0|t 10 |cffa336edOssified Relic|r",
   "reward tooltip must include description, currency-first icons and counts, and quality-colored item names")
 tooltipRow.whatevrEntry.rewards = {{kind="item", name="Equipment", quantity=1, text=246, texture=789}}
 adapter:ShowTooltip(tooltipRow)
-Check(tooltipLines[3] == "|T789:20:20:0:0|t 1 |cffffffffEquipment|r",
+Check(tooltipLines[4] == "|T789:20:20:0:0|t 1 |cffffffffEquipment|r",
   "equipment quantity must not be confused with its item level")
 adapter:HideTooltip({})
 Check(GameTooltip.shown, "leaving another row must not hide the current tooltip")
@@ -105,8 +105,21 @@ adapter:HideTooltip(tooltipRow)
 Check(not GameTooltip.shown, "leaving the owning row must hide its tooltip")
 tooltipRow.whatevrEntry = { title="No rewards yet" }
 adapter:ShowTooltip(tooltipRow)
-Check(GameTooltip.title == "Rewards" and tooltipLines[3] == "Reward information is loading.",
+Check(GameTooltip.title == "No rewards yet" and tooltipLines[3] == "Reward information is loading.",
   "uncached rewards must show a loading message instead of a misleading empty summary")
+C_TaskQuest = {GetQuestInfoByQuestID=function() return "Predators and Prey", 42 end}
+C_Reputation = {GetFactionDataByID=function() return {name="Zul'jarra's Forces"} end}
+C_QuestLog = {GetQuestObjectives=function() return {
+  {text="0/10 Ravenous Predators slain", finished=false},
+  {text="0/6 Wildlife Resuscitated", finished=false},
+  {text={secret=true}},
+} end}
+tooltipRow.whatevrEntry = {questID=101, title="Predators and Prey", timeLeftMinutes=3600}
+adapter:ShowTooltip(tooltipRow)
+Check(GameTooltip.title == "Predators and Prey" and tooltipLines[1] == "Zul'jarra's Forces"
+  and tooltipLines[3] == "- 0/10 Ravenous Predators slain"
+  and tooltipLines[4] == "- 0/6 Wildlife Resuscitated" and tooltipLines[6] == "Rewards",
+  "quest faction, time, and readable objective progress must precede rewards")
 
 Check(not adapter:Attach({}), "World Quest attachment must remain incomplete when one hook fails")
 failHide = false

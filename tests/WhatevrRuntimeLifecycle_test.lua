@@ -143,7 +143,6 @@ local contactsSlash, contactsOpened
 contactsCore.FavoriteContacts = {
   Store={ Initialize=function() end, RecordPlayer=function() end },
   UI={ Initialize=function() end, RefreshAll=function() end, Shutdown=function() end, OpenManager=function() contactsOpened = true end },
-  Options={ RegisterSettings=function() end },
   Integrations={ Initialize=function() end, Shutdown=function() end },
 }
 function contactsCore:RegisterSlashSubcommand(command, handler) contactsSlash = { command=command, handler=handler }; return true end

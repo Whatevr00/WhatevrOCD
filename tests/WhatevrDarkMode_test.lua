@@ -41,10 +41,10 @@ function core.SafeMethod(object, methodName, ...)
   return pcall(method, object, ...)
 end
 function core:RegisterModule(_, module) self.module = module end
-function core:Defer(key, _, callback, owner)
+function core:Defer(key, delay, callback, owner)
   local current = deferred[key]
   if current then current.callback, current.owner = callback, owner; return true end
-  current = { callback=callback, owner=owner }
+  current = { callback=callback, owner=owner, delay=delay }
   deferred[key] = current
   timers[#timers + 1] = function()
     if deferred[key] ~= current then return end
@@ -159,4 +159,10 @@ core.module:OnEnable()
 table.remove(timers, 1)()
 Check(#errors > errorsBeforeReenable, "a fresh Dark Mode enable must reset its suppressed-error registry")
 
+for index = 1, 20 do core.DarkMode.Controller:RequestApply("auras") end
+Check(#timers == 1 and deferred["darkMode.apply"].delay == 0.1,
+  "combat aura bursts must share one delayed cosmetic scan")
+table.remove(timers, 1)()
+core.module:OnDisable()
+Check(not next(deferred), "disable must cancel any pending aura batch")
 print("WhatevrDarkMode tests passed")

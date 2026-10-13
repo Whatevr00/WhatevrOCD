@@ -31,8 +31,9 @@ hooksecurefunc = function(object, method, callback)
     hookCounts[method] = (hookCounts[method] or 0) + 1
     local original = object[method]
     object[method] = function(...)
-        original(...)
+        local results = {original(...)}
         callback(...)
+        return unpack(results)
     end
 end
 local function Region()
@@ -54,6 +55,8 @@ local function Region()
     function r:SetText(value) self.text = value end
     function r:GetFont() return unpack(self.font) end
     function r:SetFont(...) self.font = {...}; return true end
+    function r:SetFontObject(object) self.font = {unpack(object.font)} end
+    function r:SetTextHeight(height) self.font[2] = height end
     function r:GetTextColor() return unpack(self.color) end
     function r:SetTextColor(...) self.color = {...} end
     function r:GetShadowColor() return unpack(self.shadow) end
@@ -466,6 +469,28 @@ WhatevrOCDDB.actionBarTweaks.macroFontSize = 18
 core.ActionBarTweaksShared.ApplySettings()
 Flush()
 Check(b.Name.font[2] == 18 and secondary.Name.font[2] == 18, "the shared font slider must update all initialized bars")
+b.Name:SetFont("original.ttf", 8, "")
+secondary.Name:SetFont("original.ttf", 8, "")
+Event("PLAYER_ENTERING_WORLD")
+Flush()
+Check(b.Name.font[2] == 18 and secondary.Name.font[2] == 18,
+    "login font resets must recover the saved size despite a matching font cache")
+cooldownReads = 0
+secondary.Name:SetFont("original.ttf", 8, "")
+Flush()
+Check(secondary.Name.font[2] == 18,
+    "a late direct font reset must recover without any action or login event")
+Check(cooldownReads == 0, "font correction must not refresh action-bar cooldowns")
+secondary.Name:SetFontObject({font={"original.ttf", 9, ""}})
+Flush()
+Check(secondary.Name.font[2] == 18,
+    "a late font-object reset must also recover the saved size")
+secondary.Name:SetTextHeight(8)
+Flush()
+Check(secondary.Name.font[2] == 18,
+    "a late text-height reset must recover the saved macro size")
+Check(cooldownReads == 0, "text-height correction must not refresh cooldowns")
+Check(#timers == 0, "our font correction must not queue itself repeatedly")
 core.module:OnDisable()
 Flush()
 Check(b.Name.font[2] == 11 and secondary.Name.font[2] == 11, "custom sizes must restore on disable")

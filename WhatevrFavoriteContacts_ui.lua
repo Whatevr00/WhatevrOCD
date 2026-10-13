@@ -324,7 +324,7 @@ local function CreateEditor()
     picker.IconSearch:SetFocus()
   end)
   window.SaveButton:SetScript("OnClick", function()
-    local id = Store:SaveManual(window.contactID, window.Recipient:GetText(), window.selectedIcon, window.Note:GetText())
+    local id = Store:SaveContact(window.contactID, window.Recipient:GetText(), window.selectedIcon, window.Note:GetText())
     if not id then
       window.Hint:SetText("Enter a contact name before saving.")
       window.Hint:SetTextColor(1, 0.2, 0.2)
@@ -344,26 +344,29 @@ local function CreateEditor()
   return window
 end
 
-function UI:ShowManualEditor(id)
+function UI:ShowContactEditor(id)
   editor = editor or ConstructWindow("WhatevrOCDFavoriteContactsEditor", CreateEditor)
   if not editor then return false end
   local contact = id and Store:GetContactByID(id) or nil
-  if contact and contact.kind ~= "manual" then return end
   editor.contactID = id
   editor.returnToManager = manager and manager:IsShown()
   if editor.returnToManager then manager:Hide() end
-  editor:SetTitle(contact and "Edit Manual Contact" or "Add Manual Contact")
+  local isCharacter = contact and contact.kind == "character"
+  editor:SetTitle(isCharacter and "Edit Account Character" or (contact and "Edit Manual Contact" or "Add Manual Contact"))
   editor.Recipient:SetText(contact and contact.recipient or "")
+  editor.Recipient:SetEnabled(not isCharacter)
   editor.Note:SetText(contact and contact.note or "")
   editor.selectedIcon = contact and contact.icon or DEFAULT_ICON
-  editor.Hint:SetText("Include -Realm for characters on another realm.")
+  editor.Hint:SetText(isCharacter
+    and "Name-Realm is recorded automatically. Your icon choice will be preserved."
+    or "Include -Realm for characters on another realm.")
   editor.Hint:SetTextColor(0.5, 0.5, 0.5)
   Icons:Apply(editor.IconButton.Icon, editor.selectedIcon)
   editor:ClearAllPoints()
   editor:SetPoint("CENTER", UIParent, "CENTER")
   editor:Show()
-  editor.Recipient:SetFocus()
-  editor.Recipient:HighlightText()
+  if isCharacter then editor.Note:SetFocus()
+  else editor.Recipient:SetFocus(); editor.Recipient:HighlightText() end
   return true
 end
 
@@ -452,8 +455,8 @@ local function RefreshManagerRow(row, entry)
   row.MailDown:SetScript("OnClick", function() Store:MoveContact("mail", id, 1); UI:RefreshAll() end)
   row.CraftUp:SetScript("OnClick", function() Store:MoveContact("craftOrder", id, -1); UI:RefreshAll() end)
   row.CraftDown:SetScript("OnClick", function() Store:MoveContact("craftOrder", id, 1); UI:RefreshAll() end)
-  row.Edit:SetShown(contact.kind == "manual")
-  row.Edit:SetScript("OnClick", function() UI:ShowManualEditor(id) end)
+  row.Edit:Show()
+  row.Edit:SetScript("OnClick", function() UI:ShowContactEditor(id) end)
   row.Delete:SetText(contact.kind == "character" and "Forget" or "Delete")
   row.Delete:SetScript("OnClick", function()
     local popup = StaticPopup_Show(DELETE_DIALOG, contact.recipient, nil, id)
@@ -500,7 +503,7 @@ local function CreateManager()
   window.Add:SetSize(150, 24)
   window.Add:SetPoint("BOTTOMLEFT", 24, 15)
   window.Add:SetText("Add Manual Contact")
-  window.Add:SetScript("OnClick", function() UI:ShowManualEditor() end)
+  window.Add:SetScript("OnClick", function() UI:ShowContactEditor() end)
   window.Close = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
   window.Close:SetSize(90, 24)
   window.Close:SetPoint("BOTTOMRIGHT", -24, 15)

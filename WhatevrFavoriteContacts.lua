@@ -1,7 +1,7 @@
 local _, core = ...
 
 local FavoriteContacts = core.FavoriteContacts
-local stages = { store=false, ui=false, settings=false, integrations=false }
+local stages = { store=false, ui=false, integrations=false }
 local enabled = false
 local loginFrame
 local rosterFrame
@@ -23,10 +23,6 @@ local function Initialize()
       stages.ui = true
     end) then return false end
   end
-  if FavoriteContacts.Options and not stages.settings then
-    stages.settings = core:TryOptionalRegistration("settings.favoriteContacts",
-      function() return FavoriteContacts.Options:RegisterSettings() end, 20) == true
-  end
   if not stages.integrations then
     if not core:RunProtected("favoriteContacts.initialize.integrations", "Favorite Contacts integration initialization", function()
       FavoriteContacts.Integrations:Initialize()
@@ -39,8 +35,6 @@ end
 local function OpenContacts()
   if not enabled then return end
   Initialize()
-  local category = FavoriteContacts.settingsCategory
-  if category and Settings and Settings.OpenToCategory then Settings.OpenToCategory(category:GetID()) end
   FavoriteContacts.UI:OpenManager()
 end
 

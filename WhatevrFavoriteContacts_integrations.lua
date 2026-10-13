@@ -87,6 +87,24 @@ end
 local mail = { enabled = false, attached = false, hooks = {} }
 local SafeShowMail, SafeHideMail
 
+local function CreateMailManageButton()
+  if mail.manageButton then return true end
+  if not IsUsableObject(InboxFrame) then return false end
+  local succeeded, button = pcall(CreateFrame, "Button", nil, InboxFrame, "UIPanelButtonTemplate")
+  if not succeeded or not IsUsableObject(button) then return false end
+  local gotLevel, level = SafeMethod(InboxFrame, "GetFrameLevel")
+  local configured = SafeMethod(button, "SetSize", 180, 24)
+    and SafeMethod(button, "SetPoint", "TOP", InboxFrame, "TOP", 0, -28)
+    and SafeMethod(button, "SetText", "Manage Contacts")
+    and SafeMethod(button, "SetScript", "OnClick", function()
+      RunIntegration("mailManageContacts", function() UI:OpenManager() end)
+    end)
+  if gotLevel and type(level) == "number" then SafeMethod(button, "SetFrameLevel", level + 10) end
+  if not configured then SafeMethod(button, "Hide"); return false end
+  mail.manageButton = button
+  return true
+end
+
 local function SelectMailRecipient(contact)
   if type(MailFrameTab_OnClick) == "function" then MailFrameTab_OnClick(nil, 2) end
   if SendMailNameEditBox then SendMailNameEditBox:SetText(contact.recipient) end
@@ -102,6 +120,7 @@ end
 local function ShowMail()
   if not mail.enabled or not mail.attached then return end
   if not ApplyPanelLayout(mail) then return end
+  if mail.manageButton then SafeMethod(mail.manageButton, "Show") end
   if OpenMailFrame and InboxFrame then
     if not mail.openMailPoints then mail.openMailPoints = CapturePoints(OpenMailFrame) end
     local gotWidth, width = SafeMethod(mail.container, "GetWidth")
@@ -141,6 +160,7 @@ local function AttachMail()
     mail.container = container
   end
   if not mail.container then return false end
+  if not CreateMailManageButton() then return false end
   SafeMethod(mail.container, "Hide")
   InstallScriptHook(mail.hooks, "show", MailFrame, "OnShow", SafeShowMail)
   InstallScriptHook(mail.hooks, "hide", MailFrame, "OnHide", SafeHideMail)
@@ -303,6 +323,7 @@ function Integrations:Shutdown()
   mail.enabled, craft.enabled = false, false
   SafeHideMail()
   SafeHideCraft()
+  if mail.manageButton then SafeMethod(mail.manageButton, "Hide") end
   UnregisterCraftCallbacks()
   if loader then loader:UnregisterAllEvents() end
 end

@@ -31,7 +31,6 @@ WhatevrFavoriteContacts_store.lua
 WhatevrFavoriteContacts_icons.lua
 WhatevrFavoriteContacts_ui.lua
 WhatevrFavoriteContacts_integrations.lua
-WhatevrFavoriteContacts_options.lua
 WhatevrFavoriteContacts.lua
 WhatevrWorldQuests_model.lua
 WhatevrWorldQuests_ui.lua

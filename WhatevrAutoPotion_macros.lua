@@ -216,12 +216,12 @@ local function reconcileMacro(definition)
   local normalizedCurrentBody = normalizeMacroBody(currentBody)
   local normalizedDesiredBody = normalizeMacroBody(desiredBody)
   local normalizedOwnedBody = ownership and normalizeMacroBody(ownership.body)
-  local owned
-  if ownership then
-    owned = normalizedCurrentBody == normalizedDesiredBody or normalizedCurrentBody == normalizedOwnedBody
-  else
-    owned = normalizedCurrentBody == normalizedDesiredBody or isRecognizedGeneratedBody(definition, currentBody)
-  end
+  -- Account macros are shared across characters, whose saved ownership bodies
+  -- can differ after another character updates the selected potion.
+  local owned = normalizedCurrentBody == normalizedDesiredBody
+    or (ownership and normalizedCurrentBody == normalizedOwnedBody)
+    or isRecognizedGeneratedBody(definition, currentBody)
+    or (ownership and normalizedCurrentBody == "#showtooltip")
   if not owned then
     local message = definition.name .. " already exists and is not owned by WhatevrOCD; it was left unchanged."
     setStatus(definition, "conflict", message, selected)
