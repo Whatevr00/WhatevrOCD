@@ -1,4 +1,4 @@
-## Interface: 120100, 120007
+## Interface: 120105
 ## Title: WhatevrOCD
 ## Notes: Core addon with module pages.
 ## Author: Jeremy Batten
