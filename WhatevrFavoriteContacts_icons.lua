@@ -5,19 +5,10 @@ core.FavoriteContacts = FavoriteContacts
 
 local Icons = {}
 FavoriteContacts.Icons = Icons
-local TryCall = assert(core.SafeCall, "WhatevrOCD safe call helper must load first")
-local TryField = assert(core.SafeField, "WhatevrOCD safe field helper must load first")
 
-local function SafeCall(callback, ...)
-  local succeeded, first, second, third, fourth = TryCall(callback, ...)
-  if not succeeded then return nil end
-  return first, second, third, fourth
-end
+local SafeCall = assert(core.SafeCallValues, "WhatevrOCD safe value helpers must load first")
 
-local function SafeField(value, key)
-  local succeeded, field = TryField(value, key)
-  return succeeded and field or nil
-end
+local SafeField = assert(core.SafeFieldValue, "WhatevrOCD safe value helpers must load first")
 
 local CLASS_ICONS = {
   { 1, "ClassIcon_Warrior", "Warrior" },

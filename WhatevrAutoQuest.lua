@@ -14,17 +14,8 @@ local QUEST_EVENTS = {
   "QUEST_COMPLETE",
   "QUEST_ACCEPT_CONFIRM",
 }
-local TryCall = assert(core.SafeCall, "WhatevrOCD safe call helper must load first")
-local TryField = assert(core.SafeField, "WhatevrOCD safe field helper must load first")
-local function SafeCall(func, ...)
-  local succeeded, first, second, third, fourth = TryCall(func, ...)
-  if not succeeded then return nil end
-  return first, second, third, fourth
-end
-local function SafeField(value, key)
-  local succeeded,field=TryField(value,key)
-  return succeeded and field or nil
-end
+local SafeCall = assert(core.SafeCallValues, "WhatevrOCD safe value helpers must load first")
+local SafeField = assert(core.SafeFieldValue, "WhatevrOCD safe value helpers must load first")
 
 local function EnsureDatabase()
   WhatevrOCDDB = WhatevrOCDDB or {}
@@ -40,7 +31,10 @@ local function EnsureDatabase()
   db.relativePoint = nil
   core:PruneDatabaseTable(db, { enabled=true, x=true, y=true })
 end
-local function GetDatabase() if not db then EnsureDatabase() end; return db end
+local function GetDatabase()
+  if not db then EnsureDatabase() end
+  return db
+end
 
 local function ClampTogglePosition(frame, x, y)
   local parentWidth, parentHeight = UIParent:GetSize()
@@ -207,8 +201,8 @@ core:RegisterGeneralSetting({
 local module={id="autoQuest",name="Auto Quest",defaultEnabled=true,showInModules=false}
 function module:OnEnable()
   EnsureDatabase()
-  eventFrame=eventFrame or CreateFrame("Frame")
-  eventFrame:SetScript("OnEvent",function(frame, event)
+  eventFrame = eventFrame or CreateFrame("Frame")
+  eventFrame:SetScript("OnEvent", function(frame, event)
     core:RunProtected("autoQuest.event." .. tostring(event), "Auto Quest event '" .. tostring(event) .. "'", function()
       HandleQuestEvent(frame, event)
     end)
@@ -218,7 +212,10 @@ function module:OnEnable()
   SetEnabled(db.enabled)
 end
 function module:OnDisable()
-  if eventFrame then eventFrame:UnregisterAllEvents(); eventFrame:SetScript("OnEvent", nil) end
+  if eventFrame then
+    eventFrame:UnregisterAllEvents()
+    eventFrame:SetScript("OnEvent", nil)
+  end
   if editModeLoader then editModeLoader:UnregisterAllEvents() end
   if toggleFrame then toggleFrame:Hide() end
 end

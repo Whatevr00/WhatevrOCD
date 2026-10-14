@@ -1,2 +1,5 @@
 .DS_Store
-scripts/
+/scripts/*
+!/scripts/run_tests.sh
+!/scripts/check_release_assets.py
+__pycache__/

@@ -179,8 +179,8 @@ function Adapter:ShowTooltip(row)
       if reward.kind == kind then
         local label = reward.name
         if kind == "money" then
-          label = type(GetCoinTextureString) == "function" and GetCoinTextureString(reward.money or 0)
-            or ((reward.text or "0") .. " gold")
+          local formatted, moneyText = core.SafeCall(C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString, reward.money or 0)
+          label = formatted and moneyText or ((reward.text or "0") .. " gold")
         elseif label then
           local quantity = reward.quantity or 1
           local amount = type(BreakUpLargeNumbers) == "function" and BreakUpLargeNumbers(quantity) or tostring(quantity)

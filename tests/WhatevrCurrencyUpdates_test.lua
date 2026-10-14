@@ -26,6 +26,17 @@ C_CurrencyInfo = {GetCurrencyInfo=function(id)
 end}
 local entries = {
   {type="currency", id=101}, {type="currency", id=102}, {type="currency", id=103},
+  {type="item", id=104},
+}
+GetItemCount, GetItemInfo, GetItemIcon = nil, nil, nil
+local itemCount = 7
+C_Item = {
+  GetItemInfo=function() return "Tracked item" end,
+  GetItemIconByID=function() return 104 end,
+  GetItemCount=function(id, includeBank)
+    Check(id == 104 and includeBank == true, "item counts must preserve bank inclusion")
+    return itemCount
+  end,
 }
 local core = {CurrencyData={{name="Test", entries=entries}}, deferred={}}
 function core:RegisterDatabaseRootKey() end
@@ -43,6 +54,14 @@ end
 core.SafeCall = function(callback, ...)
   if type(callback) ~= "function" then return false end
   return pcall(callback, ...)
+end
+function core.SafeCallValues(callback, ...)
+  local succeeded, a, b, c, d, e, f, g, h = core.SafeCall(callback, ...)
+  if succeeded then return a, b, c, d, e, f, g, h end
+end
+function core.SafeFieldValue(object, field)
+  local succeeded, result = core.SafeField(object, field)
+  if succeeded then return result end
 end
 core.SafeField = function(object, key)
   if type(object) ~= "table" then return false end
@@ -67,13 +86,31 @@ local function Flush()
 end
 local function CheckAll()
   for _, entry in ipairs(entries) do
-    Check(entry.state.quantity == quantities[entry.id], "missed update for currency " .. entry.id)
+    if entry.type == "currency" then
+      Check(entry.state.quantity == quantities[entry.id], "missed update for currency " .. entry.id)
+    end
   end
 end
 -- Initial full load establishes the cache.
 Event("PLAYER_ENTERING_WORLD")
+local flushUpdates = core.deferred["currency.refresh"]
 Flush()
 CheckAll()
+Check(entries[4].state.name == "Tracked item" and entries[4].state.icon == 104,
+  "item metadata must use C_Item without deprecated globals")
+-- Exercise the quantity refresh independently of the resting-only UI renderer.
+local refreshItems
+for index = 1, 40 do
+  local name, value = debug.getupvalue(flushUpdates, index)
+  if not name then break end
+  if name == "RefreshItems" then refreshItems = value; break end
+end
+Check(type(refreshItems) == "function", "the item refresh must be available")
+refreshItems(104)
+Check(entries[4].state.quantity == 7, "12.1.5 item counts must load without GetItemCount")
+itemCount = 9
+refreshItems(104)
+Check(entries[4].state.quantity == 9, "tracked item counts must continue to refresh")
 wipe(reads)
 quantities[101] = 10
 Event("CURRENCY_DISPLAY_UPDATE", 101)

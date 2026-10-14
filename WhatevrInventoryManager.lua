@@ -6,6 +6,7 @@ core.InventoryManager = Manager
 local pages = {}
 local pageOrder = {}
 local displayCache = {}
+local itemLoadRetries = {}
 local frame
 local transferDialog
 local selectedTab = "junk"
@@ -15,6 +16,7 @@ local slashHandlers = {}
 local settingsCategory
 local itemDataFrame
 local REFRESH_KEY = "inventoryManager.refresh"
+local ITEM_RETRY_OWNER = "inventoryManager.itemData"
 local managerConstructionFailed = false
 local transferDialogConstructionFailed = false
 local failedPages = {}
@@ -77,6 +79,34 @@ function Manager:InvalidateItem(itemID)
   if itemID then displayCache[itemID] = nil else wipe(displayCache) end
   local page = frame and frame.pages and frame.pages[selectedTab]
   if not itemID or not page or not page.ContainsItem or page:ContainsItem(itemID) then self:RefreshSelected() end
+end
+
+function Manager:HandleItemDataResult(itemID, succeeded)
+  if type(itemID) ~= "number" then return end
+  local retryKey = "inventoryManager.itemData." .. itemID
+  if succeeded then
+    core:CancelDeferred(retryKey)
+    itemLoadRetries[itemID] = nil
+    self:InvalidateItem(itemID)
+    return
+  end
+  local cached = displayCache[itemID]
+  if not cached or not cached.pending then return end
+  cached.pending = nil
+  cached.failed = true
+  self:RefreshSelected()
+  if itemLoadRetries[itemID] then return end
+  itemLoadRetries[itemID] = true
+  core:Defer(retryKey, 0.5, function()
+    if not enabled or displayCache[itemID] ~= cached then return end
+    cached.failed = nil
+    cached.pending = true
+    if not RequestItemData(itemID) then
+      cached.pending = nil
+      cached.failed = true
+    end
+    Manager:RefreshSelected()
+  end, ITEM_RETRY_OWNER)
 end
 
 function Manager:InvalidateItems(itemIDs)
@@ -396,6 +426,14 @@ function Manager:SelectTab(id)
   local page = EnsurePage(id)
   if not page then return false end
   selectedTab = id
+  -- Reopening a tab permits a fresh request after the bounded retry failed.
+  for itemID, display in pairs(displayCache) do
+    if display.failed then
+      displayCache[itemID] = nil
+      itemLoadRetries[itemID] = nil
+      core:CancelDeferred("inventoryManager.itemData." .. itemID)
+    end
+  end
   for pageID, page in pairs(manager.pages) do
     page:SetShown(pageID == id)
   end
@@ -443,8 +481,8 @@ function Manager:SetEnabled(value)
   if enabled then
     itemDataFrame = itemDataFrame or CreateFrame("Frame")
     itemDataFrame:SetScript("OnEvent", function(_, _, itemID, succeeded)
-      core:RunProtected("inventoryManager.itemData","Inventory Manager item-data event",function()
-        if succeeded and type(itemID) == "number" then Manager:InvalidateItem(itemID) end
+      core:RunProtected("inventoryManager.itemData", "Inventory Manager item-data event", function()
+        Manager:HandleItemDataResult(itemID, succeeded)
       end)
     end)
     itemDataFrame:RegisterEvent("ITEM_DATA_LOAD_RESULT")
@@ -456,13 +494,19 @@ function Manager:SetEnabled(value)
     ownershipListenerRegistered = core.ItemOwnership:RegisterListener("inventoryManager", function()
       Manager:RefreshSelected()
       local junk = core.AutoJunkLoot
-      if junk and junk.Rules then junk.Rules:RefreshAll() end
+      -- Classification reads ownership directly; static item data is unchanged.
+      if junk and junk.RequestBaganatorRefresh then junk:RequestBaganatorRefresh() end
     end) == true
   elseif not enabled and ownershipListenerRegistered then
     ownershipListenerRegistered = not core.ItemOwnership:UnregisterListener("inventoryManager")
   end
   if not enabled then
     core:CancelDeferredOwner("inventoryAutomation")
+    core:CancelDeferredOwner(ITEM_RETRY_OWNER)
+    wipe(itemLoadRetries)
+    for itemID, display in pairs(displayCache) do
+      if display.pending or display.failed then displayCache[itemID] = nil end
+    end
     if frame then frame:Hide() end
     if transferDialog then transferDialog:Hide() end
   end

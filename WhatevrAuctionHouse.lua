@@ -12,12 +12,8 @@ local UpdateTotals, SafeUpdateTotals
 local runtimeEnabled = false
 local events = CreateFrame("Frame")
 local IsSecretValue = issecretvalue or function() return false end
-local TryField = assert(core.SafeField, "WhatevrOCD safe field helper must load first")
 
-local function SafeField(value, key)
-  local succeeded,result=TryField(value,key)
-  return succeeded and result or nil
-end
+local SafeField = assert(core.SafeFieldValue, "WhatevrOCD safe value helpers must load first")
 
 local function SafeNumber(value)
   if value == nil or IsSecretValue(value) then return nil end

@@ -8,6 +8,7 @@ local errors, timers, deferred = {}, {}, {}
 local textureHooks = setmetatable({}, { __mode="k" })
 geterrorhandler = function() return function(message) errors[#errors + 1] = message end end
 issecretvalue = function(value) return type(value) == "table" and value.secret == true end
+Enum = {SecretAspect={TexCoords=1}}
 hooksecurefunc = function(target, method)
   if type(target) == "table" and method == "SetVertexColor" then textureHooks[target] = true end
 end
@@ -104,6 +105,10 @@ PersonalResourceDisplayFrame = { classFrame={} }
 UnitClassBase = function() error("simulated class-resource failure") end
 
 local auraIcon = Texture(1, 1, 1, 1)
+function auraIcon:HasSecretAspect(aspect)
+  Check(aspect == Enum.SecretAspect.TexCoords, "aura styling must query the coordinate aspect")
+  return self.restrictedCoords or false
+end
 local auraBorder
 local auraFrame = { Icon=auraIcon }
 function auraFrame:CreateTexture()
@@ -139,6 +144,16 @@ Check(tooltipBorder.red == 0.18 and tooltipBorder.desaturated and not textureHoo
   "tooltip borders must darken without reactive texture hooks")
 Check(not textureHooks[tooltipBackdrop] and tooltipNineSlice.centerColor[1] == 0,
   "tooltip centers must not receive reactive hooks")
+
+auraIcon.restrictedCoords = true
+local setAuraCoords = auraIcon.SetTexCoord
+auraIcon.SetTexCoord = function() error("animated aura coordinates must not be modified") end
+core.DarkMode.Controller:RequestApply("auras")
+local restrictedErrors = #errors
+table.remove(timers, 1)()
+Check(#errors == restrictedErrors, "animation-owned coordinates must be skipped before a blocked setter")
+auraIcon.SetTexCoord = setAuraCoords
+auraIcon.restrictedCoords = false
 
 core.DarkMode.Controller:RequestApply("minimap")
 Check(#timers == 1, "a refresh request must use the shared scheduler")

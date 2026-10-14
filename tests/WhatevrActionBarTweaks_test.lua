@@ -38,7 +38,7 @@ hooksecurefunc = function(object, method, callback)
 end
 local function Region()
     local r = {
-        shown=true, alpha=0.8, desaturation=0.2, text="old",
+        shown=true, alpha=0.8, desaturation=0.2, text="old", textScale=1,
         font={"original.ttf", 11, ""}, color={0.2, 0.3, 0.4, 1},
         shadow={0, 0, 0, 0.3}, offset={2, -2},
         points={{"CENTER", false, "CENTER", 3, 4}},
@@ -57,6 +57,10 @@ local function Region()
     function r:SetFont(...) self.font = {...}; return true end
     function r:SetFontObject(object) self.font = {unpack(object.font)} end
     function r:SetTextHeight(height) self.font[2] = height end
+    function r:SetFontHeight(height) self.font[2] = height end
+    function r:GetTextScale() return self.textScale end
+    function r:SetTextScale(scale) self.textScale = scale end
+    function r:SetTextToFit(text) self.text = text; self.textScale = self.textScale * 0.6 end
     function r:GetTextColor() return unpack(self.color) end
     function r:SetTextColor(...) self.color = {...} end
     function r:GetShadowColor() return unpack(self.shadow) end
@@ -490,6 +494,20 @@ Flush()
 Check(secondary.Name.font[2] == 18,
     "a late text-height reset must recover the saved macro size")
 Check(cooldownReads == 0, "text-height correction must not refresh cooldowns")
+secondary.Name:SetFontHeight(7)
+Flush()
+Check(secondary.Name.font[2] == 18, "font-height changes must recover the saved macro size")
+for login = 1, 4 do
+    secondary.Name:SetTextToFit("Long macro name")
+    Event("PLAYER_ENTERING_WORLD")
+    Flush()
+    Check(secondary.Name.font[2] == 18 and secondary.Name.textScale == 1,
+        "text fitting must not accumulate shrinkage across login/layout updates")
+end
+secondary.Name:SetTextScale(0.5)
+Flush()
+Check(secondary.Name.textScale == 1 and WhatevrOCDDB.actionBarTweaks.macroFontSize == 18,
+    "a separate text scale must reset without changing the user's saved font size")
 Check(#timers == 0, "our font correction must not queue itself repeatedly")
 core.module:OnDisable()
 Flush()

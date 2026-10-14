@@ -30,11 +30,7 @@ local TryField = assert(core.SafeField, "WhatevrOCD safe field helper must load 
 local TryMethod = assert(core.SafeMethod, "WhatevrOCD safe method helper must load first")
 local IsSecretValue = issecretvalue or function() return false end
 
-local function safeCall(func, ...)
-  local succeeded, first, second, third, fourth, fifth, sixth, seventh, eighth = TryCall(func, ...)
-  if not succeeded then return nil end
-  return first, second, third, fourth, fifth, sixth, seventh, eighth
-end
+local safeCall = assert(core.SafeCallValues, "WhatevrOCD safe value helpers must load first")
 
 local function safeBooleanCall(func, ...)
   return safeCall(func, ...) == true

@@ -114,6 +114,8 @@ local function RegisterBlizzardUI(root)
   Checkbox(category,"blizzardUI","alwaysShowAltPowerText","Always Show Alternate Power Text","Keeps encounter power text readable on player, target, focus, and boss frames.")
   Header(category,"Bags and Micro Menu")
   Checkbox(category,"blizzardUI","hideBagBar","Hide Default Bag Buttons","Hides Blizzard's bag and reagent-bag buttons.")
+  Header(category,"Minimap")
+  Checkbox(category,"blizzardUI","hideMinimapCoordinates","Hide Minimap Coordinates","Hides Blizzard's player coordinates below the minimap.")
   Header(category,"XP and Reputation")
   RegisteredSettings(category,"blizzardUI","XP and Reputation")
   local parent=Checkbox(category,"blizzardUI","customizeXPBar","Customize XP/Reputation Bar","Enables the size and scale controls below.")
@@ -146,10 +148,8 @@ end
 local function RegisterCombatIndicators(root)
   if registeredCategories.combatIndicators then return true end
   local category=NewCategory(root,"HUD Indicators")
-  Header(category,"Failed Action Alerts")
-  local alerts=Checkbox(category,"combatIndicators","failedActionAlerts","Failed Action Alerts","Warns when an interrupt or friendly dispel does not succeed.")
-  local interrupts=Checkbox(category,"combatIndicators","failedInterruptEnabled","Failed Interrupt","Shows the failed-interrupt warning.")
-  local interruptSound=Dropdown(category,"combatIndicators","failedInterruptSound","Interrupt Sound",SoundValues(),"Optional Master-channel warning sound.")
+  Header(category,"Failed Dispel Alerts")
+  local alerts=Checkbox(category,"combatIndicators","failedActionAlerts","Failed Dispel Alerts","Warns when a friendly dispel does not succeed.")
   local dispels=Checkbox(category,"combatIndicators","failedDispelEnabled","Failed Dispel","Shows the failed-dispel warning.")
   local dispelSound=Dropdown(category,"combatIndicators","failedDispelSound","Dispel Sound",SoundValues(),"Optional Master-channel warning sound.")
   local font=Dropdown(category,"combatIndicators","alertFontName","Alert Font",FontValues(),"Font used by failed action alerts.")
@@ -161,7 +161,7 @@ local function RegisterCombatIndicators(root)
     {value="MONOCHROME,THICKOUTLINE",label="Monochrome + Thick Outline"},
     {value="MONOCHROME,SLUG",label="Monochrome + Slug"},
   },"Outline style used by failed action alert text.")
-  for _,child in ipairs({interrupts,interruptSound,dispels,dispelSound,font,fontSize,fontFlags}) do Link(child,alerts,function() return domains:Get("combatIndicators","failedActionAlerts") end) end
+  for _,child in ipairs({dispels,dispelSound,font,fontSize,fontFlags}) do Link(child,alerts,function() return domains:Get("combatIndicators","failedActionAlerts") end) end
   Header(category,"Spell on Cooldown")
   local cooldown=Checkbox(category,"combatIndicators","spellCooldownIndicator","Spell on Cooldown","Pulses the failed spell and its active non-GCD cooldown.")
   local zoom=Slider(category,"combatIndicators","spellCooldownZoom","Icon Zoom",0,0.5,0.01,"Crops up to 50% of the icon edges.")
@@ -175,7 +175,7 @@ local function RegisterCombatIndicators(root)
   Link(hideMounted,mount,function() return domains:Get("combatIndicators","mountableIndicator") end)
   Link(hideCombat,mount,function() return domains:Get("combatIndicators","mountableIndicator") end)
   Checkbox(category,"combatIndicators","preyProgressBar","Prey Progress Bar","Shows the four-stage Prey Hunt bar beneath Blizzard's active power-bar widget.")
-  if core.AddSettingsSummary then core:AddSettingsSummary(category,"Mountable, Spell on Cooldown, and Failed Action Alerts can be positioned and scaled while Blizzard Edit Mode is open.") end
+  if core.AddSettingsSummary then core:AddSettingsSummary(category,"Mountable, Spell on Cooldown, and Failed Dispel Alerts can be positioned and scaled while Blizzard Edit Mode is open.") end
   Settings.RegisterAddOnCategory(category)
   registeredCategories.combatIndicators = true
   return true

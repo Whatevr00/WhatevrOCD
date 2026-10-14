@@ -4,6 +4,14 @@ end
 
 local core = { CharacterSheet={} }
 function core.SafeCall(callback, ...) if type(callback)~="function" then return false end return pcall(callback, ...) end
+function core.SafeCallValues(callback, ...)
+  local succeeded, a, b, c, d, e, f, g, h = core.SafeCall(callback, ...)
+  if succeeded then return a, b, c, d, e, f, g, h end
+end
+function core.SafeFieldValue(object, field)
+  local succeeded, result = core.SafeField(object, field)
+  if succeeded then return result end
+end
 function core.SafeField(value,key) if type(value)~="table" then return false end return pcall(function() return value[key] end) end
 function core:RegisterDatabaseRootKey() end
 function core:RunProtected(_, _, callback) return pcall(callback) end

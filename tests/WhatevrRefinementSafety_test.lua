@@ -78,6 +78,12 @@ function friendCore:RegisterDatabaseRootKey() end
 function friendCore:PruneDatabaseTable() end
 function friendCore:RegisterGeneralSetting(definition) setting = definition end
 function friendCore:RegisterModule(_, module) registeredModule = module end
+function friendCore.SafeMethodResults(object, method)
+  local results = { friendCore.SafeMethod(object, method) }
+  local succeeded = table.remove(results, 1)
+  results.n = #results
+  return succeeded, results
+end
 function friendCore.SafeMethod(object, method, ...)
   if type(object) ~= "table" or type(object[method]) ~= "function" then return false end
   return pcall(object[method], object, ...)
@@ -85,10 +91,37 @@ end
 function friendCore:RunProtected(_, _, callback) return pcall(callback) end
 function friendCore:Defer(_, _, callback) deferred = callback; return true end
 function friendCore:CancelDeferredOwner(owner) cancelled = owner; deferred = nil end
+local starShown
+local star = {
+  GetObjectType=function() return "Texture" end,
+  GetAtlas=function() return "friends-favorite" end,
+  SetShown=function(_, shown) starShown = shown end,
+  ClearAllPoints=function() end,
+  SetPoint=function() end,
+  SetDrawLayer=function() end,
+}
+local friendRegions = {}
+for index = 1, 11 do friendRegions[index] = { GetObjectType=function() return "FontString" end } end
+friendRegions[12] = star
+local friendRow = {
+  buttonType=1, id=1,
+  Name={ SetText=function() end },
+  IsShown=function() return true end,
+  GetRegions=function() return unpack(friendRegions) end,
+}
+FriendsListFrame = {
+  scripts=FriendsFrame.scripts,
+  HookScript=FriendsFrame.HookScript,
+  IsShown=function() return true end,
+  ScrollBox={ ForEachFrame=function(_, callback) callback(friendRow) end },
+}
+C_FriendList = { GetFriendInfoByIndex=function() return { name="Friend", isFavorite=true } end }
 assert(loadfile("WhatevrFriendNotes.lua"))("WhatevrOCD", friendCore)
 registeredModule:OnEnable()
 FriendsFrame.scripts.OnShow()
 Check(type(deferred) == "function", "visible Friend Notes refreshes must use the managed scheduler")
+deferred()
+Check(starShown == true, "Friend Notes must find favorite textures beyond the eighth region")
 registeredModule:OnDisable()
 Check(cancelled == "friendNotes" and deferred == nil and next(frame.events) == nil,
   "disabling Friend Notes must cancel refreshes and unregister events")

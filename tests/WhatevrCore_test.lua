@@ -27,6 +27,27 @@ Check(core:ParseItemID("|Hitem:321:0|h[Test]|h") == 321, "core item parsing must
 local safeObject={ Read=function() return "visible",nil,{ secret=true } end }
 Check(core.SafeMethod(safeObject,"Read") == false,"safe object calls must reject secret values in any return position")
 Check(core.SafeField({ value={ secret=true } },"value") == false,"safe field reads must reject secret values")
+Check(core.SafeFieldValue({ value=false }, "value") == false, "value readers must preserve false fields")
+Check(core.SafeCallValues(function() error("unreadable") end) == nil, "value readers must discard failed calls")
+local valueResults = { core.SafeCallValues(function() return false, 2, 3 end) }
+Check(valueResults[1] == false and valueResults[3] == 3, "value readers must preserve successful results")
+local regions = {}
+for index = 1, 12 do regions[index] = { index=index } end
+local enumeration = { GetRegions=function() return unpack(regions) end }
+local enumerated, results = core.SafeMethodResults(enumeration, "GetRegions")
+Check(enumerated and results.n == 12 and results[12] == regions[12], "safe enumeration must preserve more than eight results")
+enumeration.GetRegions = function() return regions[1], nil, regions[12] end
+enumerated, results = core.SafeMethodResults(enumeration, "GetRegions")
+Check(enumerated and results.n == 3 and results[3] == regions[12], "safe enumeration must preserve nil gaps")
+regions[12] = { secret=true }
+enumeration.GetRegions = function() return unpack(regions) end
+Check(not core.SafeMethodResults(enumeration, "GetRegions"), "safe enumeration must reject secret results")
+enumeration.GetRegions = function() error("unreadable regions") end
+Check(not core.SafeMethodResults(enumeration, "GetRegions"), "safe enumeration must contain method failures")
+Check(not core.SafeMethodResults(setmetatable({ secret=false }, { __index=function(_, key)
+  if key == "GetRegions" then error("unreadable method") end
+end }), "GetRegions"),
+  "safe enumeration must contain method lookup failures")
 
 local protectedAttempts = 0
 local errorsBeforeProtected = #errors

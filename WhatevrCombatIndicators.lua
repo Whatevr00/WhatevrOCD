@@ -15,9 +15,7 @@ local DEFAULTS = {
   spellCooldownSquare = false,
   spellCooldownBorder = 1,
   failedActionAlerts = false,
-  failedInterruptEnabled = true,
   failedDispelEnabled = true,
-  failedInterruptSound = "",
   failedDispelSound = "",
   alertScale = 1,
   alertAlpha = 1,
@@ -47,17 +45,10 @@ local mountFrame, cooldownFrame, alertFrame, preyFrame
 local editMode = { active = false, registered = false, frames = {}, selected = nil }
 local spellThrottle = {}
 local alertToken = 0
-local interruptToken = 0
-local lastConfirmedInterrupt = 0
 local dispelCooldownProbe
 local ROUND_MASK_TEXTURE = "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask"
 
 local VALID_POINTS = { TOPLEFT=true, TOP=true, TOPRIGHT=true, LEFT=true, CENTER=true, RIGHT=true, BOTTOMLEFT=true, BOTTOM=true, BOTTOMRIGHT=true }
-local INTERRUPTS = {
-  [1766]=true, [2139]=true, [6552]=true, [15487]=true, [19647]=true, [47528]=true, [57994]=true, [78675]=true,
-  [89766]=true, [96231]=true, [97547]=true, [106839]=true, [115781]=true, [116705]=true, [119910]=true,
-  [132409]=true, [147362]=true, [171138]=true, [183752]=true, [187707]=true, [212619]=true, [351338]=true,
-}
 local DISPELS = {
   [475]=true, [527]=true, [2782]=true, [4987]=true, [51886]=true, [77130]=true, [88423]=true, [115450]=true,
   [218164]=true, [213634]=true, [213644]=true, [360823]=true, [365585]=true, [374251]=true,
@@ -359,7 +350,7 @@ local function CreateAlertFrame()
   alertFrame.fade = alertFrame:CreateAnimationGroup()
   local animation = alertFrame.fade:CreateAnimation("Alpha"); animation:SetFromAlpha(1); animation:SetToAlpha(0); animation:SetDuration(0.4)
   alertFrame.fade:SetToFinalAlpha(true); alertFrame.fade:SetScript("OnFinished", function() if not editMode.active then alertFrame:Hide() end end)
-  RegisterEditableFrame(alertFrame, { id="alerts", label="Failed Action Alerts", enabledKey="failedActionAlerts", scaleKey="alertScale", alphaKey="alertAlpha", pointPrefix="alert" })
+  RegisterEditableFrame(alertFrame, { id="alerts", label="Failed Dispel Alerts", enabledKey="failedActionAlerts", scaleKey="alertScale", alphaKey="alertAlpha", pointPrefix="alert" })
   ApplyAlertFont(); alertFrame:Hide()
 end
 
@@ -394,14 +385,6 @@ local function HandleSuccessfulCast(unit, spellID)
   if (unit ~= "player" and unit ~= "pet") or not spellID or issecretvalue(spellID) then return end
   if Enabled("spellCooldownIndicator") then spellThrottle[spellID] = GetTime() end
   if not Enabled("failedActionAlerts") then return end
-  if domains:Get("combatIndicators", "failedInterruptEnabled") and IsTracked(INTERRUPTS, spellID) then
-    if GetTime() - lastConfirmedInterrupt <= 0.25 then return end
-    interruptToken = interruptToken + 1
-    local token = interruptToken
-    core:Defer("combatIndicators.interrupt", 0.1, function()
-      if domains.active and interruptToken == token then interruptToken = 0; ShowAlert("INTERRUPT FAILED", domains:Get("combatIndicators", "failedInterruptSound")) end
-    end, "combatIndicators")
-  end
   if domains:Get("combatIndicators", "failedDispelEnabled") and IsTracked(DISPELS, spellID) then
     local attempts = 0
     local deferKey = "combatIndicators.dispel." .. tostring(spellID)
@@ -413,13 +396,6 @@ local function HandleSuccessfulCast(unit, spellID)
       ShowAlert("DISPEL FAILED", domains:Get("combatIndicators", "failedDispelSound"))
     end
     core:Defer(deferKey, 0.1, VerifyDispel, "combatIndicators")
-  end
-end
-
-local function ConfirmInterrupt(interruptedBy)
-  if issecretvalue(interruptedBy) or interruptedBy == UnitGUID("player") or interruptedBy == UnitGUID("pet") then
-    lastConfirmedInterrupt = GetTime()
-    interruptToken = 0
   end
 end
 
@@ -512,7 +488,6 @@ local function DispatchEvent(_, event, ...)
   if not domains.active then return end
   if event=="UNIT_SPELLCAST_FAILED" then local unit,_,spellID=...; if unit=="player" then ShowCooldown(spellID) end
   elseif event=="UNIT_SPELLCAST_SUCCEEDED" then local unit,_,spellID=...; HandleSuccessfulCast(unit,spellID)
-  elseif event=="UNIT_SPELLCAST_INTERRUPTED" or event=="UNIT_SPELLCAST_CHANNEL_STOP" then local _,_,_,interruptedBy=...; ConfirmInterrupt(interruptedBy)
   elseif event=="UPDATE_UI_WIDGET" then ScanPreyWidgets(...)
   elseif event=="UPDATE_ALL_UI_WIDGETS" then ScanPreyWidgets()
   elseif event=="ADDON_LOADED" then local addon=...; if addon=="Blizzard_EditMode" then RegisterEditModeCallbacks() end
@@ -526,8 +501,6 @@ eventFrame:SetScript("OnEvent",function(frame,event,...)
   end)
 end)
 
-local castUnits={"player","pet","target","focus","mouseover","boss1","boss2","boss3","boss4","boss5","arena1","arena2","arena3","arena4","arena5"}
-
 local function RefreshEvents()
   eventFrame:UnregisterAllEvents()
   if not domains.active then return end
@@ -537,10 +510,6 @@ local function RefreshEvents()
   local preyEnabled=Enabled("preyProgressBar")
   if cooldownEnabled then eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_FAILED","player") end
   if cooldownEnabled or alertsEnabled then eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED","player","pet") end
-  if alertsEnabled then
-    eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED",unpack(castUnits))
-    eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP",unpack(castUnits))
-  end
   if mountEnabled then
     for _,event in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED","MOUNT_JOURNAL_USABILITY_CHANGED","PLAYER_MOUNT_DISPLAY_CHANGED","UPDATE_SHAPESHIFT_FORM"}) do
       eventFrame:RegisterEvent(event)
@@ -556,5 +525,5 @@ end
 domains:RegisterController("combatIndicators",{
   Initialize=function() RefreshEvents(); ApplyAll() end,
   Apply=function() RefreshEvents(); ApplyAll() end,
-  Disable=function() core:CancelDeferredOwner("combatIndicators"); eventFrame:UnregisterAllEvents(); interruptToken=0; alertToken=alertToken+1; if mountFrame then mountFrame:Hide() end; if cooldownFrame then cooldownFrame.fade:Stop(); cooldownFrame:Hide() end; if alertFrame then alertFrame.fade:Stop(); alertFrame:Hide() end; if preyFrame then preyFrame:Hide() end end,
+  Disable=function() core:CancelDeferredOwner("combatIndicators"); eventFrame:UnregisterAllEvents(); alertToken=alertToken+1; if mountFrame then mountFrame:Hide() end; if cooldownFrame then cooldownFrame.fade:Stop(); cooldownFrame:Hide() end; if alertFrame then alertFrame.fade:Stop(); alertFrame:Hide() end; if preyFrame then preyFrame:Hide() end end,
 })

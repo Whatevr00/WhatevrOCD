@@ -173,6 +173,9 @@ local function CaptureButtonVisuals(button)
     Capture(button.HotKey, "GetText", "SetText")
     Capture(button.Name, "IsShown", "SetShown")
     Capture(button.Name, "GetFont", "SetFont")
+    if button.Name and type(button.Name.GetTextScale) == "function" then
+        Capture(button.Name, "GetTextScale", "SetTextScale")
+    end
     Capture(button.Name, "GetTextColor", "SetTextColor")
     if button.Name then
         local state = originalVisuals[button.Name]
@@ -316,10 +319,11 @@ local function SafeSetNameFont(fs, file, size, flags)
         -- Login/layout updates can reset the font after our first application.
         -- The cache describes our last write, not necessarily the live font.
         local currentFile, currentSize, currentFlags = fs:GetFont()
+        local currentTextScale = type(fs.GetTextScale) == "function" and fs:GetTextScale() or 1
         if not (issecretvalue and (issecretvalue(currentFile)
-            or issecretvalue(currentSize) or issecretvalue(currentFlags)))
+            or issecretvalue(currentSize) or issecretvalue(currentFlags) or issecretvalue(currentTextScale)))
             and currentFile == file and currentSize == size
-            and (currentFlags or "") == (flags or "") then
+            and (currentFlags or "") == (flags or "") and currentTextScale == 1 then
             return
         end
     end
@@ -330,6 +334,11 @@ local function SafeSetNameFont(fs, file, size, flags)
         customNameFontUnavailable = true
         file = FALLBACK_NAME_FONT
         succeeded, fontSet = pcall(fs.SetFont, fs, file, size, flags or "")
+    end
+    -- Text fitting has a separate scale; changing the font alone can leave
+    -- macro names shrunken even though GetFont reports the saved size.
+    if succeeded and fontSet == true and type(fs.SetTextScale) == "function" then
+        succeeded = pcall(fs.SetTextScale, fs, 1)
     end
     fs.__WAB_ApplyingNameFont = nil
     if not succeeded or fontSet ~= true then
@@ -1009,7 +1018,7 @@ local function HookButton(btn)
     if btn.Name then
         -- Font resets can happen after the login refresh, without an action
         -- event. Defer our correction until the caller finishes its layout.
-        for _, method in ipairs({"SetFont", "SetFontObject", "SetTextHeight"}) do
+        for _, method in ipairs({"SetFont", "SetFontObject", "SetFontHeight", "SetTextHeight", "SetTextScale", "SetTextToFit"}) do
             local hookKey = "__WAB_Name" .. method .. "Hooked"
             if not btn.Name[hookKey] and type(btn.Name[method]) == "function" then
                 hooksecurefunc(btn.Name, method, function(fontString)

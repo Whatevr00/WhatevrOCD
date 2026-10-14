@@ -253,11 +253,21 @@ local function StyleAura(frame)
     if not frame then return end
     local icon = frame.Icon or frame.icon
     if not icon then return end
+    -- Aura animations can own TexCoords in 12.1.5. Do not crop or restore
+    -- coordinates while that aspect belongs to Blizzard's animation system.
+    if type(icon.HasSecretAspect) == "function" and Enum and Enum.SecretAspect then
+        local succeeded, restricted = SafeCall(icon, "HasSecretAspect", Enum.SecretAspect.TexCoords)
+        if not succeeded or IsSecret(restricted) or restricted ~= false then return end
+    end
     local state = auraStates[frame]
     if not state then
         local captured = { SafeCall(icon, "GetTexCoord") }
         if not captured[1] then return end
         table.remove(captured, 1)
+        for _, coordinate in ipairs(captured) do
+            if IsSecret(coordinate) or type(coordinate) ~= "number" then return end
+        end
+        if #captured ~= 4 and #captured ~= 8 then return end
         state = { texCoord = captured }
         auraStates[frame] = state
     end

@@ -54,6 +54,14 @@ function core.SafeCall(callback, ...)
   for index = 2, #results do if issecretvalue(results[index]) then return false, "secret value" end end
   return unpack(results)
 end
+function core.SafeCallValues(callback, ...)
+  local succeeded, a, b, c, d, e, f, g, h = core.SafeCall(callback, ...)
+  if succeeded then return a, b, c, d, e, f, g, h end
+end
+function core.SafeFieldValue(object, field)
+  local succeeded, result = core.SafeField(object, field)
+  if succeeded then return result end
+end
 function core.SafeField(value, key)
   if type(value) ~= "table" or issecretvalue(value) then return false end
   local succeeded, field = pcall(function() return value[key] end)
@@ -99,6 +107,15 @@ tooltipRow.whatevrEntry.rewards = {{kind="item", name="Equipment", quantity=1, t
 adapter:ShowTooltip(tooltipRow)
 Check(tooltipLines[4] == "|T789:20:20:0:0|t 1 |cffffffffEquipment|r",
   "equipment quantity must not be confused with its item level")
+GetCoinTextureString = nil
+C_CurrencyInfo = {GetCoinTextureString=function(copper)
+  Check(copper == 12345, "coin formatter must receive copper rather than rounded gold")
+  return "1 gold 23 silver 45 copper"
+end}
+tooltipRow.whatevrEntry.rewards = {{kind="money", money=12345, text="1", texture=789}}
+adapter:ShowTooltip(tooltipRow)
+Check(tooltipLines[4] == "1 gold 23 silver 45 copper",
+  "money tooltips must use the namespaced formatter without the removed global")
 adapter:HideTooltip({})
 Check(GameTooltip.shown, "leaving another row must not hide the current tooltip")
 adapter:HideTooltip(tooltipRow)

@@ -25,8 +25,9 @@ local function Component(name)
     RegisterSettings=function() calls[#calls + 1] = name .. ":settings" end,
   }
 end
+local ownershipListener
 local ownership = {
-  RegisterListener=function() return true end,
+  RegisterListener=function(_, _, callback) ownershipListener = callback; return true end,
   UnregisterListener=function() return true end,
   MarkDirty=function() calls[#calls + 1] = "ownership:dirty" end,
   Reconcile=function() calls[#calls + 1] = "ownership:reconcile"; return 0 end,
@@ -179,6 +180,34 @@ C_Item.GetItemInfo = function(itemID) return "Loaded " .. itemID, "item:" .. ite
 managerEventFrame.scripts.OnEvent(managerEventFrame, "ITEM_DATA_LOAD_RESULT", 502, true)
 Check(core.InventoryManager:GetItemDisplay(502).loaded, "loaded item data must replace its pending placeholder")
 
+local loads = 0
+C_Item.GetItemInfo = function() return nil end
+C_Item.RequestLoadItemDataByID = function() loads = loads + 1 end
+Check(core.InventoryManager:GetItemDisplay(503).pending, "unloaded items must request metadata")
+managerEventFrame.scripts.OnEvent(managerEventFrame, "ITEM_DATA_LOAD_RESULT", 503, false)
+Check(core.InventoryManager:GetItemDisplay(503).failed, "failed load results must leave the pending state")
+local retry = deferred["inventoryManager.itemData.503"]
+Check(retry ~= nil, "failed loads must schedule one automatic retry")
+core:CancelDeferred("inventoryManager.itemData.503")
+retry.callback()
+Check(loads == 2 and core.InventoryManager:GetItemDisplay(503).pending, "the automatic retry must request metadata once")
+managerEventFrame.scripts.OnEvent(managerEventFrame, "ITEM_DATA_LOAD_RESULT", 503, false)
+Check(core.InventoryManager:GetItemDisplay(503).failed and not deferred["inventoryManager.itemData.503"],
+  "a second failure must remain failed without an unbounded retry")
+core.InventoryManager:SelectTab("deposits")
+Check(core.InventoryManager:GetItemDisplay(503).pending and loads == 3, "reopening a tab must permit a manual retry")
+managerEventFrame.scripts.OnEvent(managerEventFrame, "ITEM_DATA_LOAD_RESULT", 503, false)
+C_Item.GetItemInfo = function() return "Recovered", "item:503", 2 end
+managerEventFrame.scripts.OnEvent(managerEventFrame, "ITEM_DATA_LOAD_RESULT", 503, true)
+Check(core.InventoryManager:GetItemDisplay(503).loaded and not deferred["inventoryManager.itemData.503"],
+  "a late success must recover and cancel a queued retry")
+
+local junkRefreshes = 0
+core.AutoJunkLoot.RequestBaganatorRefresh = function() junkRefreshes = junkRefreshes + 1 end
+core.AutoJunkLoot.Rules = { RefreshAll=function() error("ownership must not discard static metadata") end }
+ownershipListener({ [503]="restocking" })
+Check(junkRefreshes == 1, "ownership changes must refresh classification without clearing metadata")
+
 local importAttempts = 0
 core.InventoryManager:ShowImport({
   title="Import", instructions="Paste data", actionText="Import",
@@ -195,7 +224,16 @@ Check(transfer.instructions.text:find("Import failed", 1, true), "an import fail
 transfer.action.scripts.OnClick()
 Check(transfer.instructions.text == "Imported 2 entries.", "a failed import must remain retryable in the same dialog")
 
+C_Item.GetItemInfo = function() return nil end
+core.InventoryManager:GetItemDisplay(504)
+managerEventFrame.scripts.OnEvent(managerEventFrame, "ITEM_DATA_LOAD_RESULT", 504, false)
+local cancelledRetry = deferred["inventoryManager.itemData.504"]
+Check(cancelledRetry ~= nil, "a load retry must be pending before disable")
 registeredModule:OnDisable()
+Check(not deferred["inventoryManager.itemData.504"], "disabling the manager must cancel item-data retries")
+local loadsBeforeDisable = loads
+cancelledRetry.callback()
+Check(loads == loadsBeforeDisable, "stale item-data retries must not run after disable")
 Check(not next(slash), "disabling Inventory Automation must unregister every entry point")
 Check(not next(managerEventFrame.events), "disabling Inventory Automation must stop shared item-data events")
 Check(not core.InventoryManager:IsEnabled(), "disabling Inventory Automation must update the shared state")

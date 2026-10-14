@@ -8,6 +8,7 @@ local DEFAULTS = {
   cleanObjectiveTracker = true,
   enhanceErrorText = false,
   hideBagBar = false,
+  hideMinimapCoordinates = true,
   customizeXPBar = false,
   xpBarWidth = 571,
   xpBarHeight = 17,
@@ -20,6 +21,7 @@ local eventFrame = CreateFrame("Frame")
 local hookFlags = {}
 local pendingApply = false
 local errorState
+local minimapCoordinatesState
 local bagStates = setmetatable({}, { __mode = "k" })
 local layoutStates = setmetatable({}, { __mode = "k" })
 local altPowerStates = setmetatable({}, { __mode = "k" })
@@ -266,6 +268,21 @@ local function InstallHooks()
   end
 end
 
+local function RestoreMinimapCoordinates()
+  if minimapCoordinatesState == nil or not C_CVar or not C_CVar.SetCVar then return end
+  C_CVar.SetCVar("minimapShowPlayerCoords", minimapCoordinatesState)
+  minimapCoordinatesState = nil
+end
+
+local function ApplyMinimapCoordinates()
+  if not C_CVar or not C_CVar.GetCVar or not C_CVar.SetCVar then return end
+  local value = C_CVar.GetCVar("minimapShowPlayerCoords")
+  if value == nil then return end -- Not present on older clients.
+  if minimapCoordinatesState == nil then minimapCoordinatesState = value end
+  local desired = Enabled("hideMinimapCoordinates") and "0" or "1"
+  if value ~= desired then C_CVar.SetCVar("minimapShowPlayerCoords", desired) end
+end
+
 local function ApplyAll()
   if InCombatLockdown() then pendingApply = true; return end
   pendingApply = false
@@ -274,6 +291,7 @@ local function ApplyAll()
   RunFeature("bagBar", ApplyBagBar)
   RunFeature("xpBars", ApplyXPBars)
   RunFeature("altPower", ApplyAltPower)
+  RunFeature("minimapCoordinates", ApplyMinimapCoordinates)
 end
 
 local function DispatchEvent(_, event, ...)
@@ -297,7 +315,7 @@ eventFrame:SetScript("OnEvent",function(frame,event,...)
 end)
 
 local APPEARANCE_KEYS = {
-  "alwaysShowAltPowerText", "cleanObjectiveTracker", "enhanceErrorText", "hideBagBar", "customizeXPBar",
+  "alwaysShowAltPowerText", "cleanObjectiveTracker", "enhanceErrorText", "hideBagBar", "customizeXPBar", "hideMinimapCoordinates",
 }
 
 local function AnyEnabled(keys)
@@ -324,7 +342,7 @@ domains:RegisterController("blizzardUI", {
     eventFrame:UnregisterAllEvents()
     pendingApply = false
     local restore = {
-      ApplyErrorFrame, ApplyObjectiveTracker, ApplyBagBar, RestoreStatusBars,
+      ApplyErrorFrame, ApplyObjectiveTracker, ApplyBagBar, RestoreStatusBars, RestoreMinimapCoordinates,
       function() for _, frame in ipairs(AltPowerFrames()) do RestoreAltPower(frame) end end,
     }
     for _, operation in ipairs(restore) do pcall(operation) end

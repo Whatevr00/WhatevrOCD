@@ -65,18 +65,9 @@ local function GetGeneralConfig() return currencyDB.general end
 local function GetEntryConfig(entry) return currencyDB.entries[entry.key] end
 
 -- Cached metadata, quantities, and profession eligibility
-local TryCall = assert(core.SafeCall, "WhatevrOCD safe call helper must load first")
-local TryField = assert(core.SafeField, "WhatevrOCD safe field helper must load first")
 local TryMethod = assert(core.SafeMethod, "WhatevrOCD safe method helper must load first")
-local function SafeCall(func, ...)
-  local succeeded, first, second, third, fourth, fifth, sixth, seventh, eighth = TryCall(func, ...)
-  if not succeeded then return nil end
-  return first, second, third, fourth, fifth, sixth, seventh, eighth
-end
-local function SafeField(value, key)
-  local succeeded,field=TryField(value,key)
-  return succeeded and field or nil
-end
+local SafeCall = assert(core.SafeCallValues, "WhatevrOCD safe value helpers must load first")
+local SafeField = assert(core.SafeFieldValue, "WhatevrOCD safe value helpers must load first")
 
 local professionSkillLines = {}
 local function RefreshProfessions()
@@ -98,9 +89,8 @@ local function RefreshMetadata(entry)
   if entry.type == "item" then
     local itemName = entry.labelOverride
       or SafeCall(C_Item and C_Item.GetItemNameByID, entry.id)
-      or SafeCall(GetItemInfo, entry.id)
+      or SafeCall(C_Item and C_Item.GetItemInfo, entry.id)
     local itemIcon = SafeCall(C_Item and C_Item.GetItemIconByID, entry.id)
-      or SafeCall(GetItemIcon, entry.id)
     if type(itemName) == "string" and itemName ~= "" then state.name = itemName end
     if type(itemIcon) == "number" then state.icon = itemIcon end
     if state.icon==134400 then SafeCall(C_Item and C_Item.RequestLoadItemDataByID, entry.id) end
@@ -137,7 +127,7 @@ local function RefreshCurrencies(currencyID)
 end
 local function RefreshItem(entry)
   RefreshEntry("quantity", entry, function()
-    local quantity = SafeCall(GetItemCount, entry.id, true)
+    local quantity = SafeCall(C_Item and C_Item.GetItemCount, entry.id, true)
     if type(quantity) == "number" then entry.state.quantity = quantity end
   end)
 end
@@ -340,11 +330,14 @@ local function FlushUpdates()
     RefreshItems()
     itemsStale=false
   end
-  wipe(dirty); queuedCurrencyID,queuedItemID=nil,nil; refreshAllCurrencies,refreshAllItems=false,false
+  wipe(dirty)
+  queuedCurrencyID, queuedItemID = nil, nil
+  refreshAllCurrencies, refreshAllItems = false, false
   if UpdateVisibility() then RenderRows() end
 end
 function QueueUpdate(kind,id)
-  kind=kind or "render"; dirty[kind]=true
+  kind = kind or "render"
+  dirty[kind] = true
   if kind=="currencies" then
     if not id then refreshAllCurrencies=true
     elseif queuedCurrencyID==nil then queuedCurrencyID=id

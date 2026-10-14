@@ -10,6 +10,7 @@ local refreshScheduled = false
 local refreshPending = false
 local runtimeEnabled = false
 local SafeMethod = assert(core.SafeMethod, "WhatevrOCD safe object helpers must load first")
+local SafeMethodResults = assert(core.SafeMethodResults, "WhatevrOCD safe enumeration helper must load first")
 local WOW, BNET = _G.FRIENDS_BUTTON_TYPE_WOW, _G.FRIENDS_BUTTON_TYPE_BNET
 local FRIEND_EVENTS = {
   "FRIENDLIST_UPDATE",
@@ -67,9 +68,9 @@ local function FindFavoriteTexture(button)
   if button.__WhatevrFavoriteTextureResolved then return button.__WhatevrFavoriteTexture end
   local texture=button.Favorite or button.FavoriteIcon or button.FavoriteStar or button.FavoriteIconTexture
   if not (texture and texture.GetObjectType and texture:GetObjectType()=="Texture") then
-    local regions={ SafeMethod(button,"GetRegions") }
-    if regions[1] then table.remove(regions,1) else wipe(regions) end
-    for _,region in ipairs(regions) do
+    local succeeded, regions = SafeMethodResults(button, "GetRegions")
+    for index = 1, succeeded and regions.n or 0 do
+      local region = regions[index]
       local gotType,objectType=SafeMethod(region,"GetObjectType")
       if gotType and objectType=="Texture" then
         local _,atlas=SafeMethod(region,"GetAtlas")

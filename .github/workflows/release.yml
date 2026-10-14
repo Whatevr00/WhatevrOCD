@@ -23,6 +23,12 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
 
+      - name: Install Lua 5.1
+        run: sudo apt-get update && sudo apt-get install -y lua5.1
+
+      - name: Check syntax and run regression tests
+        run: bash scripts/run_tests.sh
+
       - name: Build zip
         shell: bash
         run: |
@@ -76,10 +82,12 @@ jobs:
           done < "${TOC_FILE}"
 
           # Include static assets that may not be listed in the TOC.
-          if [[ -d "Textures" ]]; then
-            mkdir -p "dist/${ADDON_NAME}/Textures"
-            cp -a "Textures/." "dist/${ADDON_NAME}/Textures/"
-          fi
+          for assets in Textures Fonts; do
+            if [[ -d "${assets}" ]]; then
+              mkdir -p "dist/${ADDON_NAME}/${assets}"
+              cp -a "${assets}/." "dist/${ADDON_NAME}/${assets}/"
+            fi
+          done
 
           # Ship personal addon copies as separate, installable top-level addons.
           for companion in TestFlight FarmHud; do
@@ -95,6 +103,9 @@ jobs:
 
           # Extract this archive into Interface/AddOns to install all three.
           (cd dist && zip -r "../${ASSET_NAME}" "${ADDON_NAME}" TestFlight FarmHud)
+
+      - name: Verify release contents
+        run: python3 scripts/check_release_assets.py "${{ env.ASSET_NAME }}"
 
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2

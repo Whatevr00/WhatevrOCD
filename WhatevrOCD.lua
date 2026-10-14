@@ -62,6 +62,36 @@ function core.SafeField(object, field)
   return true, value
 end
 
+-- Value readers omit the success flag for callers that use nil as a fallback.
+function core.SafeCallValues(callback, ...)
+  local succeeded, first, second, third, fourth, fifth, sixth, seventh, eighth = core.SafeCall(callback, ...)
+  if not succeeded then return nil end
+  return first, second, third, fourth, fifth, sixth, seventh, eighth
+end
+
+function core.SafeFieldValue(object, field)
+  local succeeded, value = core.SafeField(object, field)
+  if not succeeded then return nil end
+  return value
+end
+
+local function PackResults(...)
+  return { n=select("#", ...), ... }
+end
+
+-- Enumeration APIs can return more than the eight values used by SafeCall.
+function core.SafeMethodResults(object, methodName)
+  if not core.IsUsableObject(object) then return false end
+  local read, method = core.SafeField(object, methodName)
+  if not read or type(method) ~= "function" then return false end
+  local succeeded, results = pcall(function() return PackResults(method(object)) end)
+  if not succeeded then return false, results end
+  for index = 1, results.n do
+    if IsSecretValue(results[index]) then return false, "secret value" end
+  end
+  return true, results
+end
+
 function core:RunProtected(key, label, callback)
   if type(key) ~= "string" or key == "" or type(label) ~= "string" or label == ""
     or type(callback) ~= "function" then return false, "invalid protected callback" end

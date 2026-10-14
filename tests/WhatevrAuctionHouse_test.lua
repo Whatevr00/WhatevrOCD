@@ -57,6 +57,14 @@ local core = {
   RegisterModule=function(_, _, value) module = value end,
 }
 function core:RunProtected(_, _, callback) return pcall(callback) end
+function core.SafeCallValues(callback, ...)
+  local succeeded, a, b, c, d, e, f, g, h = core.SafeCall(callback, ...)
+  if succeeded then return a, b, c, d, e, f, g, h end
+end
+function core.SafeFieldValue(object, field)
+  local succeeded, result = core.SafeField(object, field)
+  if succeeded then return result end
+end
 function core.SafeField(value,key) if type(value)~="table" then return false end return pcall(function() return value[key] end) end
 
 assert(loadfile("WhatevrAuctionHouse.lua"))("WhatevrOCD", core)

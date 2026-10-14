@@ -17,7 +17,6 @@ local cacheCount = 0
 local accessSerial = 0
 local IsSecretValue = issecretvalue or function() return false end
 local TryCall = assert(core.SafeCall, "WhatevrOCD safe call helper must load first")
-local TryField = assert(core.SafeField, "WhatevrOCD safe field helper must load first")
 
 local function SafeValueCall(func, ...)
     local succeeded, value = TryCall(func, ...)
@@ -25,10 +24,7 @@ local function SafeValueCall(func, ...)
     return true, value
 end
 
-local function SafeField(object, field)
-    local succeeded,value=TryField(object,field)
-    return succeeded and value or nil
-end
+local SafeField = assert(core.SafeFieldValue, "WhatevrOCD safe value helpers must load first")
 
 local function SafeObjectMethod(object, methodName, ...)
     local method = SafeField(object, methodName)

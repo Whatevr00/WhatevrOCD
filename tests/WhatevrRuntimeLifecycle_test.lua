@@ -56,7 +56,21 @@ local function BaseCore()
   function value:TryOptionalRegistration(_, callback) return callback() end
   function value:RunProtected(_, _, callback) return pcall(callback) end
   function value.SafeCall(callback, ...) if type(callback)~="function" then return false end return pcall(callback, ...) end
+  function value.SafeCallValues(callback, ...)
+    local succeeded, a, b, c, d, e, f, g, h = value.SafeCall(callback, ...)
+    if succeeded then return a, b, c, d, e, f, g, h end
+  end
+  function value.SafeFieldValue(object, field)
+    local succeeded, result = value.SafeField(object, field)
+    if succeeded then return result end
+  end
   function value.SafeField(object,field) if type(object)~="table" then return false end return pcall(function() return object[field] end) end
+  function value.SafeMethodResults(object, method)
+    local results = { value.SafeMethod(object, method) }
+    local succeeded = table.remove(results, 1)
+    results.n = #results
+    return succeeded, results
+  end
   function value.SafeMethod(object,method,...) if type(object)~="table" or type(object[method])~="function" then return false end return pcall(object[method],object,...) end
   return value
 end
@@ -70,6 +84,14 @@ assert(loadfile("WhatevrAutoQuest.lua"))("WhatevrOCD", questCore)
 questCore.module:OnEnable()
 local questEvents, questToggle = frames[1], frames[2]
 Check(questEvents.events.GOSSIP_SHOW and questToggle.shown, "Auto Quest must enable events and show its toggle")
+local selectedQuest
+C_GossipInfo = {
+  GetActiveQuests=function() return {} end,
+  GetAvailableQuests=function() return { { questID=123, isIgnored=false } } end,
+  SelectAvailableQuest=function(id) selectedQuest = id end,
+}
+questEvents.scripts.OnEvent(questEvents, "GOSSIP_SHOW")
+Check(selectedQuest == 123, "Auto Quest must preserve false isIgnored fields when selecting available quests")
 questCore.module:OnDisable()
 Check(not next(questEvents.events) and not questToggle.shown and WhatevrOCDDB.autoQuest.enabled == true, "Auto Quest disable must preserve settings while stopping runtime UI and events")
 for _, frame in ipairs(frames) do Check(not next(frame.events), "Auto Quest disable must also stop pending loader events") end

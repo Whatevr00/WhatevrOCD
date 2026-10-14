@@ -22,6 +22,10 @@ C_Container = {
 
 local core = { Restocking={} }
 function core.SafeCall(callback, ...) if type(callback)~="function" then return false end return pcall(callback, ...) end
+function core.SafeCallValues(callback, ...)
+  local succeeded, a, b, c, d, e, f, g, h = core.SafeCall(callback, ...)
+  if succeeded then return a, b, c, d, e, f, g, h end
+end
 function core.SafeField(value,key) if type(value)~="table" then return false end return pcall(function() return value[key] end) end
 function core.SafeMethod(value,method,...) if type(value)~="table" or type(value[method])~="function" then return false end return pcall(value[method],value,...) end
 assert(loadfile("WhatevrRestocking_model.lua"))("WhatevrOCD", core)
