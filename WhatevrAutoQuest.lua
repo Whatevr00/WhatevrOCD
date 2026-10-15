@@ -18,6 +18,11 @@ local QUEST_EVENTS = {
 local SafeCall = assert(core.SafeCallValues, "WhatevrOCD safe value helpers must load first")
 local SafeField = assert(core.SafeFieldValue, "WhatevrOCD safe value helpers must load first")
 
+local function ParseNPCID(value)
+  local id = tonumber(value)
+  if id and id > 0 and id < math.huge and id % 1 == 0 then return id end
+end
+
 local function EnsureDatabase()
   WhatevrOCDDB = WhatevrOCDDB or {}
   if type(WhatevrOCDDB.autoQuest) ~= "table" then
@@ -30,11 +35,57 @@ local function EnsureDatabase()
   db.y = hadLegacyAnchors and -180 or (tonumber(db.y) or -180)
   db.point = nil
   db.relativePoint = nil
-  core:PruneDatabaseTable(db, { enabled=true, x=true, y=true })
+  local ignoredNPCs = {}
+  for key, value in pairs(type(db.ignoredNPCs) == "table" and db.ignoredNPCs or {}) do
+    local id = ParseNPCID(key)
+    if id and (value == true or type(value) == "string") then ignoredNPCs[id] = value end
+  end
+  db.ignoredNPCs = ignoredNPCs
+  core:PruneDatabaseTable(db, { enabled=true, x=true, y=true, ignoredNPCs=true })
 end
 local function GetDatabase()
   if not db then EnsureDatabase() end
   return db
+end
+
+local function GetUnitNPCID(unit)
+  local guid = SafeCall(UnitGUID, unit)
+  if type(guid) ~= "string" then return end
+  local kind, id = guid:match("^(%a+)%-[^-]+%-[^-]+%-[^-]+%-[^-]+%-(%d+)%-")
+  if kind == "Creature" or kind == "Vehicle" then return ParseNPCID(id) end
+end
+
+local function HandleSlash(message)
+  local action, argument = message:match("^%s*%S+%s+(%S+)%s*(.-)%s*$")
+  action = action and action:lower()
+  local ignoredNPCs = GetDatabase().ignoredNPCs
+  if action == "list" then
+    local ids = {}
+    for id in pairs(ignoredNPCs) do ids[#ids + 1] = id end
+    table.sort(ids)
+    if #ids == 0 then core:Print("No NPCs are excluded from Auto Quest."); return end
+    for _, id in ipairs(ids) do
+      local name = ignoredNPCs[id]
+      core:Print(("Auto Quest excludes NPC %d%s."):format(id, type(name) == "string" and (" (" .. name .. ")") or ""))
+    end
+  elseif action == "ignore" or action == "allow" then
+    local useTarget = argument == ""
+    local id = useTarget and GetUnitNPCID("target") or ParseNPCID(argument)
+    if not id then core:Print("Target an NPC or enter a positive whole NPC ID."); return end
+    if action == "ignore" then
+      ignoredNPCs[id] = (useTarget and SafeCall(UnitName, "target")) or true
+      core:Print(("Auto Quest now ignores NPC %d on all characters."):format(id))
+    else
+      ignoredNPCs[id] = nil
+      core:Print(("NPC %d is no longer excluded from Auto Quest."):format(id))
+    end
+  else
+    core:Print("Auto Quest: /what autoquest ignore [NPC ID], allow [NPC ID], or list. Omit the ID to use your target.")
+  end
+end
+
+if type(core.RegisterSlashSubcommand) == "function" then
+  core:RegisterSlashSubcommand("autoquest", HandleSlash)
 end
 
 local function ClampTogglePosition(frame, x, y)
@@ -55,6 +106,8 @@ local function SaveTogglePosition(frame)
 end
 
 local function HandleQuestEvent(_, event)
+  local npcID = GetUnitNPCID("npc")
+  if npcID and GetDatabase().ignoredNPCs[npcID] then return end
   if event == "GOSSIP_SHOW" then
     local activeQuests = SafeCall(C_GossipInfo and C_GossipInfo.GetActiveQuests)
     for _, questInfo in ipairs(type(activeQuests) == "table" and activeQuests or {}) do
@@ -141,7 +194,15 @@ local function CreateToggleFrame()
   check.Text:SetTextColor(1,0.82,0)
   newFrame:SetWidth(5+check:GetWidth()+check.Text:GetStringWidth()+6)
   check:SetHitRectInsets(0,-check.Text:GetStringWidth()-6,0,0)
-  check:SetScript("OnClick",function(self) SetEnabled(self:GetChecked()) end)
+  check:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  check:SetScript("OnClick",function(self, button)
+    if button == "RightButton" then
+      self:SetChecked(GetDatabase().enabled)
+      HandleSlash("autoquest ignore")
+    else
+      SetEnabled(self:GetChecked())
+    end
+  end)
 
   local editMode = false
   local function SetEditMode(active)
@@ -190,7 +251,7 @@ end
 core:RegisterGeneralSetting({
   id="WHATEVROCD_AUTO_QUEST",
   label="Auto Quest",
-  tooltip="Automatically accepts quests and turns in quests without multiple reward choices.",
+  tooltip="Automatically accepts quests and turns in quests without multiple reward choices. To exclude an NPC on all characters, target it and use /what autoquest ignore. Use /what autoquest allow to remove an exclusion, or /what autoquest list to view exclusions.",
   default=false,
   order=10,
   settingsCategory="automation",

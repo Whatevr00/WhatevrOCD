@@ -15,6 +15,9 @@ local function NewRegion()
   function value:GetHeight() return 30 end
   function value:GetSize() return 108, 30 end
   function value:GetCenter() return 500, 400 end
+  function value:RegisterForClicks(...) self.clicks = {...} end
+  function value:SetChecked(checked) self.checked = checked end
+  function value:GetChecked() return self.checked end
   for _, method in ipairs({
     "SetSize", "SetPoint", "SetClampedToScreen", "SetMovable", "SetFrameStrata", "SetTexture", "SetWidth",
     "SetGradient", "SetColorTexture", "SetFontObject", "SetText", "ClearAllPoints", "SetTextColor", "SetHitRectInsets",
@@ -86,6 +89,13 @@ WhatevrOCDDB = { autoQuest={ enabled=true, x=0, y=-180 } }
 IsLoggedIn = function() return true end
 local questCore = BaseCore()
 local questSetting
+local questSlash, questMessages = nil, {}
+function questCore:RegisterSlashSubcommand(command, handler)
+  Check(command == "autoquest", "Auto Quest must register its NPC exclusion command")
+  questSlash = handler
+  return true
+end
+function questCore:Print(message) questMessages[#questMessages + 1] = message end
 function questCore:RegisterGeneralSetting(definition) questSetting = definition end
 assert(loadfile("WhatevrAutoQuest.lua"))("WhatevrOCD", questCore)
 questCore.module:OnEnable()
@@ -109,6 +119,83 @@ for _, frame in ipairs(frames) do Check(not next(frame.events), "Auto Quest disa
 questCore.module:OnEnable()
 Check(questEvents.events.GOSSIP_SHOW and questToggle.shown, "Auto Quest must re-enable using its existing frames")
 Check(frames[4].events.ADDON_LOADED, "Auto Quest must restore its pending Edit Mode loader")
+
+-- NPC exclusions apply to the interacting NPC across every automatic quest action.
+local npcGUID = "Creature-0-1-2-3-12345-000001"
+local targetGUID = npcGUID
+UnitGUID = function(unit) return unit == "npc" and npcGUID or unit == "target" and targetGUID or nil end
+UnitName = function() return "Excluded Quest Giver" end
+local questCheck = questToggle.CheckButton
+Check(questCheck.clicks[1] == "LeftButtonUp" and questCheck.clicks[2] == "RightButtonUp", "Auto Quest must receive both mouse buttons")
+-- CheckButtons may change their checked state before invoking OnClick.
+questCheck:SetChecked(false)
+questCheck.scripts.OnClick(questCheck, "RightButton")
+Check(questCheck:GetChecked() and WhatevrOCDDB.autoQuest.enabled, "Right-click must preserve the enabled Auto Quest state")
+Check(WhatevrOCDDB.autoQuest.ignoredNPCs[12345] == "Excluded Quest Giver", "Targeted NPC exclusions must store the NPC ID and name")
+local actions = 0
+local function QuestAction() actions = actions + 1 end
+C_GossipInfo.GetActiveQuests = function() return {{ questID=123, isComplete=true }} end
+C_GossipInfo.SelectActiveQuest = QuestAction
+C_GossipInfo.SelectAvailableQuest = QuestAction
+AcceptQuest, AcknowledgeAutoAcceptQuest, CompleteQuest, GetQuestReward, ConfirmAcceptQuest = QuestAction, QuestAction, QuestAction, QuestAction, QuestAction
+QuestGetAutoAccept = function() return false end
+IsQuestCompletable = function() return true end
+GetNumQuestChoices = function() return 1 end
+local questEventNames = { "GOSSIP_SHOW", "QUEST_DETAIL", "QUEST_PROGRESS", "QUEST_COMPLETE", "QUEST_ACCEPT_CONFIRM" }
+local function FireQuestEvents()
+  for _, event in ipairs(questEventNames) do questEvents.scripts.OnEvent(questEvents, event) end
+end
+FireQuestEvents()
+Check(actions == 0, "Excluded NPCs must block gossip, accepting, completing, rewards, and confirmations")
+questCore.module:OnDisable()
+questCore.module:OnEnable()
+FireQuestEvents()
+Check(actions == 0 and WhatevrOCDDB.autoQuest.ignoredNPCs[12345], "NPC exclusions must survive database initialization and module re-enable")
+npcGUID = "Creature-0-1-2-3-67890-000001"
+FireQuestEvents()
+Check(actions == 5, "An excluded target must not block a different interacting NPC")
+questSlash("autoquest ignore 67890")
+FireQuestEvents()
+Check(actions == 5, "Numeric NPC exclusions must take effect immediately")
+questSlash("autoquest list")
+Check(questMessages[#questMessages]:find("67890", 1, true), "The exclusion list must show saved NPC IDs")
+questSlash("autoquest allow 67890")
+FireQuestEvents()
+Check(actions == 10, "Removing an NPC exclusion must restore automation immediately")
+npcGUID = "Vehicle-0-1-2-3-12345-000002"
+FireQuestEvents()
+Check(actions == 10, "Vehicle NPCs and different spawns must match by NPC ID")
+questSlash("autoquest allow")
+FireQuestEvents()
+Check(actions == 15, "Targeted allow must remove the saved exclusion")
+for _, invalid in ipairs({ "-1", "0", "1.5", "inf", "not-an-id" }) do questSlash("autoquest ignore " .. invalid) end
+targetGUID = "Player-1-12345"
+questSlash("autoquest ignore")
+targetGUID = nil
+questCheck:SetChecked(false)
+questCheck.scripts.OnClick(questCheck, "RightButton")
+Check(questCheck:GetChecked() and WhatevrOCDDB.autoQuest.enabled, "Right-click without an NPC must preserve Auto Quest state")
+Check(not next(WhatevrOCDDB.autoQuest.ignoredNPCs), "Invalid IDs, players, and missing targets must not create exclusions")
+npcGUID = nil
+FireQuestEvents()
+Check(actions == 20, "Quest events without an NPC must retain existing automation")
+questCheck:SetChecked(false)
+questCheck.scripts.OnClick(questCheck, "LeftButton")
+Check(not WhatevrOCDDB.autoQuest.enabled and not next(questEvents.events), "Left-click must still disable Auto Quest")
+targetGUID = "Creature-0-1-2-3-98765-000001"
+questCheck:SetChecked(true)
+questCheck.scripts.OnClick(questCheck, "RightButton")
+Check(not questCheck:GetChecked() and not WhatevrOCDDB.autoQuest.enabled and WhatevrOCDDB.autoQuest.ignoredNPCs[98765],
+  "Right-click must also exclude NPCs while preserving disabled Auto Quest state")
+questCheck:SetChecked(true)
+questCheck.scripts.OnClick(questCheck, "LeftButton")
+Check(WhatevrOCDDB.autoQuest.enabled and questEvents.events.GOSSIP_SHOW, "Left-click must still enable Auto Quest")
+WhatevrOCDDB.autoQuest.ignoredNPCs = { ["12345"]=true, [0]=true, invalid=true, [55]=false }
+questCore.module:OnDisable()
+questCore.module:OnEnable()
+Check(WhatevrOCDDB.autoQuest.ignoredNPCs[12345] == true and WhatevrOCDDB.autoQuest.ignoredNPCs[0] == nil
+  and WhatevrOCDDB.autoQuest.ignoredNPCs.invalid == nil and WhatevrOCDDB.autoQuest.ignoredNPCs[55] == nil,
+  "Saved exclusions must normalize valid IDs and discard malformed entries")
 
 -- Auto Potion: inventory listeners, macro work, and events must be reversible.
 frames = {}
