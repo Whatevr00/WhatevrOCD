@@ -65,7 +65,7 @@ end
 
 function module.UpdateOptions(key)
 	if key == "hideTomTomArrow" then
-		SetSuppressed(ShouldSuppress());
+		SetSuppressed(FarmHud:IsShown() and ShouldSuppress());
 	end
 end
 

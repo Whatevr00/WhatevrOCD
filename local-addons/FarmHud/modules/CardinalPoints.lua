@@ -173,7 +173,7 @@ function module.events.PLAYER_LOGIN()
 	--FarmHud:UpdateCardinalPoints();
 	for k,v in pairs(module.dbDefaults)do
 		if FarmHudDB[k]==nil then
-			FarmHudDB[k] = CopyTable(module.dbDefaults);
+			FarmHudDB[k] = type(v)=="table" and CopyTable(v) or v;
 		end
 	end
 end

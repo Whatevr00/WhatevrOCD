@@ -22,9 +22,9 @@ end
 
 function Resolver:BuildMapNameCache()
   if mapNameCache then return mapNameCache end
-  mapNameCache = {}
   local gotChildren,candidates=SafeCall(C_Map and C_Map.GetMapChildrenInfo,946,nil,true)
-  candidates=gotChildren and type(candidates)=="table" and candidates or {}
+  if not gotChildren or type(candidates) ~= "table" or #candidates == 0 then return {} end
+  mapNameCache = {}
   local gotRoot,root=SafeCall(C_Map and C_Map.GetMapInfo,946)
   if gotRoot and root then candidates[#candidates + 1]=root end
   for _, info in ipairs(candidates) do
@@ -138,8 +138,8 @@ end
 local function RefreshSlashCommands()
   if not Enabled("waypointCommands") and not UseZygor() then UnregisterSlashCommands(); return end
   if slashRegistered then
-    SLASH_WHATEVROCDWAY2 = SlashOwner("/way") and nil or "/way"
-    SLASH_WHATEVROCDCLEARWAY2 = SlashOwner("/clearway") and nil or "/clearway"
+    SLASH_WHATEVROCDWAY2 = not SlashOwner("/way") and "/way" or nil
+    SLASH_WHATEVROCDCLEARWAY2 = not SlashOwner("/clearway") and "/clearway" or nil
     return
   end
   slashRegistered = true

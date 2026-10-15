@@ -69,6 +69,10 @@ end
 assert(loadfile("WhatevrMap.lua"))("WhatevrOCD", core)
 Check(controller ~= nil, "map controller must register")
 local resolver = core.MapResolver
+local getChildren = C_Map.GetMapChildrenInfo
+C_Map.GetMapChildrenInfo = function() return nil end
+Check(resolver:ResolveMapID("Stormwind City") == nil, "an unavailable map hierarchy must not invent a match")
+C_Map.GetMapChildrenInfo = getChildren
 Check(resolver:ResolveMapID("Stormwind City") == 84, "a unique map name must resolve")
 Check(resolver:ResolveMapID("Cosmic") == 946 and hierarchyReads == 1, "map names must reuse the hierarchy cache")
 Check(resolver:ResolveMapID("#627") == 627, "a numeric map ID must resolve directly")
@@ -83,5 +87,22 @@ controller.Initialize()
 Check(coreCommands.way and coreCommands.clearway, "map commands must retry as one complete registration")
 controller.Disable()
 Check(not next(coreCommands), "disabling Map must unregister both core commands")
+
+domains.active = true
+domains.IsEnabled = function(_, domain, key) return domain == "map" and key == "waypointCommands" end
+controller.Initialize()
+Check(SLASH_WHATEVROCDWAY2 == "/way" and SLASH_WHATEVROCDCLEARWAY2 == "/clearway",
+  "unclaimed waypoint aliases must be available")
+SlashCmdList.OTHERWAY = function() end
+SLASH_OTHERWAY1, SLASH_OTHERWAY2 = "/way", "/clearway"
+controller.Apply()
+Check(SLASH_WHATEVROCDWAY2 == nil and SLASH_WHATEVROCDCLEARWAY2 == nil,
+  "a refresh must release aliases claimed by another addon")
+SlashCmdList.OTHERWAY = nil
+SLASH_OTHERWAY1, SLASH_OTHERWAY2 = nil, nil
+controller.Apply()
+Check(SLASH_WHATEVROCDWAY2 == "/way" and SLASH_WHATEVROCDCLEARWAY2 == "/clearway",
+  "released waypoint aliases must be recoverable")
+controller.Disable()
 
 print("WhatevrMap tests passed")

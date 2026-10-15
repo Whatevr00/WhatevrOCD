@@ -47,7 +47,7 @@ local function AddBooleanSetting(category, id, label, key, default, tooltip)
 end
 
 local function InitializeSettings()
-    if shared.settingsRegistered then return end
+    if shared.settingsRegistered then return true end
     if not Settings or not Settings.RegisterVerticalLayoutSubcategory or not SettingsPanel or not SettingsPanel.GetLayout then
         return
     end
@@ -69,10 +69,10 @@ local function InitializeSettings()
         "Toggles macro/name text on action buttons."
     )
     SettingsHelpers:AddSlider(
-        category, "WHATEVROCD_ACTION_BAR_MACRO_FONT_SIZE", "Macro Text Size", 10,
+        category, "WHATEVROCD_ACTION_BAR_MACRO_FONT_SIZE", "Macro Text Size", shared.defaultMacroFontSize,
         function() return DB.macroFontSize end,
         function(value)
-            DB.macroFontSize = shared.NormalizeMacroFontSize(value, 10)
+            DB.macroFontSize = shared.NormalizeMacroFontSize(value, shared.defaultMacroFontSize)
             Apply()
         end,
         8, 32, 1, "Adjusts macro text size on all action bars. Changes apply immediately."
@@ -147,6 +147,7 @@ local function InitializeSettings()
 
     Settings.RegisterAddOnCategory(category)
     shared.settingsRegistered = true
+    return true
 end
 
 shared.CreateSettings = InitializeSettings

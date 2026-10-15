@@ -1,4 +1,5 @@
 local _, core = ...
+local moduleEnabled = false
 local Unpack = unpack or table.unpack
 core:RegisterDatabaseRootKey("account", "stackTracker")
 
@@ -452,12 +453,12 @@ end
 
 function tracker:Initialize()
   if initialized then return end
-  initialized = true
-  eventFrame = CreateFrame("Frame")
+  eventFrame = eventFrame or CreateFrame("Frame")
   eventFrame:SetScript("OnEvent", HandleEvent)
   trackedItemID = GetDatabase().trackedItemID
   RefreshItemMetadata(false)
   UpdateCount(false)
+  initialized = true
 end
 
 function tracker:SetRuntimeEnabled(value)
@@ -490,7 +491,7 @@ end
 function tracker:SetEnabled(value)
   value = value == true
   GetDatabase().enabled = value
-  self:SetRuntimeEnabled(value)
+  self:SetRuntimeEnabled(moduleEnabled and value)
 end
 
 function tracker:IsEnabled() return GetDatabase().enabled == true end
@@ -540,6 +541,7 @@ core:RegisterGeneralSetting({
 
 local module = { id = "stackTracker", name = "Stack Tracker", defaultEnabled = true, showInModules = false }
 function module:OnEnable()
+  moduleEnabled = true
   tracker:Initialize()
   RegisterSlashCommand()
   if not inventoryListenerRegistered then
@@ -551,6 +553,7 @@ function module:OnEnable()
   end
 end
 function module:OnDisable()
+  moduleEnabled = false
   tracker:SetRuntimeEnabled(false)
   UnregisterSlashCommand()
   if inventoryListenerRegistered then

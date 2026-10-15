@@ -5,6 +5,7 @@ core:RegisterDatabaseRootKey("account", "autoQuest")
 local db
 local toggleFrame
 local eventFrame
+local moduleEnabled = false
 local editModeLoader
 local ensureEditModeIntegration
 local QUEST_EVENTS = {
@@ -94,7 +95,7 @@ local function SetEnabled(enabled)
   end
   if not eventFrame then return end
   eventFrame:UnregisterAllEvents()
-  if db.enabled then
+  if moduleEnabled and db.enabled then
     for _, event in ipairs(QUEST_EVENTS) do eventFrame:RegisterEvent(event) end
   end
 end
@@ -201,6 +202,7 @@ core:RegisterGeneralSetting({
 local module={id="autoQuest",name="Auto Quest",defaultEnabled=true,showInModules=false}
 function module:OnEnable()
   EnsureDatabase()
+  moduleEnabled = true
   eventFrame = eventFrame or CreateFrame("Frame")
   eventFrame:SetScript("OnEvent", function(frame, event)
     core:RunProtected("autoQuest.event." .. tostring(event), "Auto Quest event '" .. tostring(event) .. "'", function()
@@ -212,6 +214,7 @@ function module:OnEnable()
   SetEnabled(db.enabled)
 end
 function module:OnDisable()
+  moduleEnabled = false
   if eventFrame then
     eventFrame:UnregisterAllEvents()
     eventFrame:SetScript("OnEvent", nil)

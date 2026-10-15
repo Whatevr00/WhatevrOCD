@@ -180,4 +180,35 @@ Check(#timers == 1 and deferred["darkMode.apply"].delay == 0.1,
 table.remove(timers, 1)()
 core.module:OnDisable()
 Check(not next(deferred), "disable must cancel any pending aura batch")
+-- Unreadable original colors and desaturation must not be replaced by defaults.
+local readColor, readDesaturation = healthy.GetVertexColor, healthy.IsDesaturated
+local readCenter = tooltipBackdrop.GetVertexColor
+healthy.GetVertexColor = function() return {secret=true}, 0.7, 0.6, 0.5 end
+tooltipBackdrop.GetVertexColor = function() error("unreadable tooltip center") end
+core.module:OnEnable()
+table.remove(timers, 1)()
+Check(healthy.red == 0.8 and not healthy.desaturated and tooltipBackdrop.red == 0.6,
+  "Dark Mode must leave textures unchanged until their original state is readable")
+healthy.GetVertexColor = readColor
+healthy.IsDesaturated = function() error("unreadable desaturation") end
+core.DarkMode.Controller:RequestApply("minimap")
+table.remove(timers, 1)()
+Check(healthy.red == 0.8 and not healthy.desaturated,
+  "unreadable desaturation must also defer texture styling")
+healthy.IsDesaturated = readDesaturation
+tooltipBackdrop.GetVertexColor = readCenter
+core.DarkMode.Controller:RequestApply()
+table.remove(timers, 1)()
+Check(healthy.red == 0.18 and tooltipBackdrop.red == 0,
+  "Dark Mode must recover when texture snapshots become readable")
+core.module:OnDisable()
+Check(healthy.red == 0.8 and tooltipBackdrop.red == 0.6,
+  "recovered texture snapshots must restore the actual original colors")
+healthy:SetVertexColor(0.2, 0.4, 0.6, 0.8)
+core.module:OnEnable()
+table.remove(timers, 1)()
+core.module:OnDisable()
+Check(healthy.red == 0.2 and healthy.green == 0.4 and healthy.blue == 0.6 and healthy.alpha == 0.8,
+  "a new enable must capture current texture colors instead of reusing an old snapshot")
+
 print("WhatevrDarkMode tests passed")

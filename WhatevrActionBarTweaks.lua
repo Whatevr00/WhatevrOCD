@@ -36,7 +36,7 @@ end
 
 local ACTION_BAR_DEFAULTS = {
     showMacroNames = true,
-    macroFontSize = 10,
+    macroFontSize = 12,
     showKeybinds = true,
     showBackdrop = false,
     showCooldownDecimals = false,
@@ -50,7 +50,7 @@ local function NormalizeMacroFontSize(value, default)
     return math.max(8, math.min(32, math.floor(value + 0.5)))
 end
 
-local ACTION_BAR_KEYS = { barDimMode = true }
+local ACTION_BAR_KEYS = { barDimMode = true, macroFontSizeRevision = true }
 for key in pairs(ACTION_BAR_DEFAULTS) do ACTION_BAR_KEYS[key] = true end
 
 core:RegisterDatabaseMigration("actionBarTweaksLegacy", 10, function()
@@ -78,6 +78,13 @@ local function EnsureActionBarDatabase()
     end
 
     local database = WhatevrOCDDB.actionBarTweaks
+    -- Upgrade the old default once, then retain subsequent slider changes.
+    if database.macroFontSizeRevision ~= 1 then
+        if database.macroFontSize == nil or database.macroFontSize == 10 then
+            database.macroFontSize = ACTION_BAR_DEFAULTS.macroFontSize
+        end
+        database.macroFontSizeRevision = 1
+    end
     for key, defaultValue in pairs(ACTION_BAR_DEFAULTS) do
         if type(defaultValue) == "number" then
             database[key] = NormalizeMacroFontSize(database[key], defaultValue)
@@ -107,6 +114,7 @@ core.ActionBarTweaksShared = {
     NormalizeDimMode = NormalizeDimMode,
     EnsureDatabase = EnsureActionBarDatabase,
     NormalizeMacroFontSize = NormalizeMacroFontSize,
+    defaultMacroFontSize = ACTION_BAR_DEFAULTS.macroFontSize,
 }
 
 local reportedButtonErrors = {}
@@ -129,7 +137,6 @@ local function SafelyCallButton(callback, ...)
 end
 
 -- Behavior toggles
-local SHOW_MACRO_NAMES  = true
 local SHOW_KEYBINDS     = true
 local SHOW_BACKDROP     = false
 local SHOW_COOLDOWN_DECIMALS = false
@@ -173,9 +180,6 @@ local function CaptureButtonVisuals(button)
     Capture(button.HotKey, "GetText", "SetText")
     Capture(button.Name, "IsShown", "SetShown")
     Capture(button.Name, "GetFont", "SetFont")
-    if button.Name and type(button.Name.GetTextScale) == "function" then
-        Capture(button.Name, "GetTextScale", "SetTextScale")
-    end
     Capture(button.Name, "GetTextColor", "SetTextColor")
     if button.Name then
         local state = originalVisuals[button.Name]
@@ -262,7 +266,8 @@ end
 local CUSTOM_NAME_FONT  = "Interface\\AddOns\\WhatevrOCD\\Fonts\\MyFont.ttf"
 local FALLBACK_NAME_FONT = "Fonts\\FRIZQT__.TTF"
 local NAME_FLAGS        = "OUTLINE"
-local customNameFontUnavailable = false
+local nameFontRetries = setmetatable({}, { __mode = "k" })
+local NAME_FONT_RETRY_DELAYS = { 0.25, 1, 3 }
 
 -- Macro/macro-name positions & sizes
 local NAME_Y_OFFSET         = 4
@@ -308,46 +313,47 @@ local function IsDefaultActionBarButton(btn)
     return GetBarDefinitionForButton(btn) ~= nil
 end
 
-local function SafeSetNameFont(fs, file, size, flags)
+local function ApplyMacroFont(fs)
     if not fs or not fs.SetFont then return end
-    if file == CUSTOM_NAME_FONT and customNameFontUnavailable then
+    local file, size = CUSTOM_NAME_FONT, DB.macroFontSize
+    local retry = nameFontRetries[fs]
+    if file == CUSTOM_NAME_FONT and retry and (retry.pending or retry.exhausted) then
         file = FALLBACK_NAME_FONT
     end
-    if fs.__WAB_NameFontFile == file
-        and fs.__WAB_NameFontSize == size
-        and fs.__WAB_NameFontFlags == flags then
-        -- Login/layout updates can reset the font after our first application.
-        -- The cache describes our last write, not necessarily the live font.
-        local currentFile, currentSize, currentFlags = fs:GetFont()
-        local currentTextScale = type(fs.GetTextScale) == "function" and fs:GetTextScale() or 1
-        if not (issecretvalue and (issecretvalue(currentFile)
-            or issecretvalue(currentSize) or issecretvalue(currentFlags) or issecretvalue(currentTextScale)))
-            and currentFile == file and currentSize == size
-            and (currentFlags or "") == (flags or "") and currentTextScale == 1 then
-            return
-        end
-    end
-
-    fs.__WAB_ApplyingNameFont = true
-    local succeeded, fontSet = pcall(fs.SetFont, fs, file, size, flags or "")
-    if (not succeeded or fontSet ~= true) and file == CUSTOM_NAME_FONT then
-        customNameFontUnavailable = true
-        file = FALLBACK_NAME_FONT
-        succeeded, fontSet = pcall(fs.SetFont, fs, file, size, flags or "")
-    end
-    -- Text fitting has a separate scale; changing the font alone can leave
-    -- macro names shrunken even though GetFont reports the saved size.
-    if succeeded and fontSet == true and type(fs.SetTextScale) == "function" then
-        succeeded = pcall(fs.SetTextScale, fs, 1)
-    end
-    fs.__WAB_ApplyingNameFont = nil
-    if not succeeded or fontSet ~= true then
+    -- Read the live font: login and other addons can replace it after our write.
+    local currentFile, currentSize, currentFlags = fs:GetFont()
+    if not (issecretvalue and (issecretvalue(currentFile)
+        or issecretvalue(currentSize) or issecretvalue(currentFlags)))
+        and currentFile == file and currentSize == size and currentFlags == NAME_FLAGS then
         return
     end
 
-    fs.__WAB_NameFontFile  = file
-    fs.__WAB_NameFontSize  = size
-    fs.__WAB_NameFontFlags = flags
+    fs.__WAB_ApplyingNameFont = true
+    local succeeded, fontSet = pcall(fs.SetFont, fs, file, size, NAME_FLAGS)
+    if (not succeeded or fontSet ~= true) and file == CUSTOM_NAME_FONT then
+        -- A failed font load is local to this label and may be temporary.
+        -- Keep readable text while retrying, without poisoning other buttons.
+        retry = retry or { attempts = 0 }
+        nameFontRetries[fs] = retry
+        local delay = NAME_FONT_RETRY_DELAYS[retry.attempts + 1]
+        if delay then
+            retry.attempts = retry.attempts + 1
+            retry.pending = true
+            local generation = runtimeGeneration
+            C_Timer.After(delay, function()
+                if not runtimeEnabled or runtimeGeneration ~= generation or nameFontRetries[fs] ~= retry then return end
+                retry.pending = false
+                SafelyCallButton(ApplyMacroFont, fs)
+            end)
+        else
+            retry.exhausted = true
+        end
+        file = FALLBACK_NAME_FONT
+        pcall(fs.SetFont, fs, file, size, NAME_FLAGS)
+    elseif succeeded and fontSet == true and file == CUSTOM_NAME_FONT then
+        nameFontRetries[fs] = nil
+    end
+    fs.__WAB_ApplyingNameFont = nil
 end
 
 local function EnsureIconBackdrop(btn)
@@ -442,10 +448,6 @@ local function GetDimModeForButton(btn)
 end
 
 local function GetShowMacroNamesForButton(btn)
-    if not DB then
-        return SHOW_MACRO_NAMES
-    end
-
     local shouldShow = DB.showMacroNames ~= false
     if shouldShow and btn and btn.action and C_ActionBar and C_ActionBar.UsesActionText then
         local succeeded, usesActionText = pcall(C_ActionBar.UsesActionText, btn.action)
@@ -484,23 +486,25 @@ end
 local function ApplyCooldownFrameStyle(btn, cooldownInfo)
     local cooldown = btn and btn.cooldown
     if not cooldown or not cooldown.SetCountdownMillisecondsThreshold then return end
-    CaptureProperty(cooldown, "GetDrawSwipe", "SetDrawSwipe")
-    CaptureProperty(cooldown, "GetCountdownMillisecondsThreshold", "SetCountdownMillisecondsThreshold")
 
     local mode = GetDimModeForButton(btn)
     if not cooldownInfo and btn.action and C_ActionBar and C_ActionBar.GetActionCooldown then
         cooldownInfo = C_ActionBar.GetActionCooldown(btn.action)
     end
     local drawSwipe = mode == MODE_CLEAR or (cooldownInfo and cooldownInfo.isOnGCD == true) or false
-    cooldown:SetDrawSwipe(drawSwipe)
+    if CaptureProperty(cooldown, "GetDrawSwipe", "SetDrawSwipe") then
+        cooldown:SetDrawSwipe(drawSwipe)
+    end
 
     local threshold = SHOW_COOLDOWN_DECIMALS and 10 or 0
-    cooldown:SetCountdownMillisecondsThreshold(threshold)
+    if CaptureProperty(cooldown, "GetCountdownMillisecondsThreshold", "SetCountdownMillisecondsThreshold") then
+        cooldown:SetCountdownMillisecondsThreshold(threshold)
+    end
 
     if cooldown.GetCountdownFontString then
         local fontString = cooldown:GetCountdownFontString()
-        if fontString and fontString.SetTextColor then
-            CaptureProperty(fontString, "GetTextColor", "SetTextColor")
+        if fontString and fontString.SetTextColor
+            and CaptureProperty(fontString, "GetTextColor", "SetTextColor") then
             local r, g, b, a
             if USE_CLASS_COLOR_COOLDOWN_TEXT then
                 r, g, b, a = GetPlayerClassColor()
@@ -544,7 +548,6 @@ local function InitializeButtonVisuals(btn)
 
     -- Macro name (gold)
     if nameFS then
-        SafeSetNameFont(nameFS, CUSTOM_NAME_FONT, DB.macroFontSize, NAME_FLAGS)
         nameFS:SetTextColor(goldColor.r, goldColor.g, goldColor.b)
         nameFS:ClearAllPoints()
         nameFS:SetPoint("BOTTOM", btn, "BOTTOM", 0, NAME_Y_OFFSET)
@@ -599,7 +602,7 @@ local function ApplyButtonSettings(btn, skipCooldownStyle)
 
     local nameFS = btn.Name
     if nameFS then
-        SafeSetNameFont(nameFS, CUSTOM_NAME_FONT, DB.macroFontSize, NAME_FLAGS)
+        ApplyMacroFont(nameFS)
         local showMacroNames = GetShowMacroNamesForButton(btn)
         nameFS:SetShown(showMacroNames)
     end
@@ -830,14 +833,6 @@ local function SafelyRefreshButtonCooldownVisual(button)
     SafelyCallButton(RefreshButtonCooldownVisual, button)
 end
 
-local function SafelyApplyButtonSettings(button)
-    SafelyCallButton(ApplyButtonSettings, button)
-end
-
-local function HandleButtonCooldownDone(button)
-    SafelyRefreshButtonCooldownVisual(button)
-end
-
 local function RefreshAllCooldownVisuals()
     for _, button in ipairs(GetButtons()) do
         if button.icon and button.action then
@@ -898,7 +893,7 @@ local function QueueNameFontRefresh(fontString)
         pendingNameFonts = {}
         if not runtimeEnabled or generation ~= runtimeGeneration then return end
         for name in pairs(pending) do
-            SafelyCallButton(SafeSetNameFont, name, CUSTOM_NAME_FONT, DB.macroFontSize, NAME_FLAGS)
+            SafelyCallButton(ApplyMacroFont, name)
         end
     end)
 end
@@ -1018,7 +1013,7 @@ local function HookButton(btn)
     if btn.Name then
         -- Font resets can happen after the login refresh, without an action
         -- event. Defer our correction until the caller finishes its layout.
-        for _, method in ipairs({"SetFont", "SetFontObject", "SetFontHeight", "SetTextHeight", "SetTextScale", "SetTextToFit"}) do
+        for _, method in ipairs({"SetFont", "SetFontObject", "SetFontHeight", "SetTextHeight"}) do
             local hookKey = "__WAB_Name" .. method .. "Hooked"
             if not btn.Name[hookKey] and type(btn.Name[method]) == "function" then
                 hooksecurefunc(btn.Name, method, function(fontString)
@@ -1045,7 +1040,7 @@ local function HookButton(btn)
                 updatedButton.__WAB_RangeAction = updatedButton.action
                 SetButtonOutOfRange(updatedButton, false)
             end
-            SafelyApplyButtonSettings(updatedButton)
+            SafelyCallButton(ApplyButtonSettings, updatedButton)
         end)
         btn.__WAB_ActionHooked = true
     end
@@ -1054,7 +1049,7 @@ local function HookButton(btn)
             if not runtimeEnabled then return end
             local owner = cooldown:GetParent()
             if owner then
-                HandleButtonCooldownDone(owner)
+                SafelyRefreshButtonCooldownVisual(owner)
             end
         end)
         btn.cooldown.__WAB_DoneHooked = true
@@ -1067,8 +1062,8 @@ end
 local function InitialSetup()
     EnsureRangeIndicatorHook()
     IterateButtons(function(b)
-        InitializeButtonVisuals(b)
-        HookButton(b)
+        -- Install hooks even if styling fails, and style even if a hook fails.
+        SafelyCallButton(HookButton, b)
         ApplyButtonSettings(b)
     end)
 end
@@ -1078,7 +1073,6 @@ end
 ------------------------------------------------------------
 function core.ActionBarTweaksShared.ApplySettings()
     if not DB then return end
-    SHOW_MACRO_NAMES = (DB.showMacroNames ~= false)
     SHOW_KEYBINDS    = (DB.showKeybinds   ~= false)
     SHOW_BACKDROP    = (DB.showBackdrop   == true)
     SHOW_COOLDOWN_DECIMALS = (DB.showCooldownDecimals == true)
@@ -1117,6 +1111,7 @@ local function HandleEvent(_, evt, ...)
     end
     if evt == "PLAYER_ENTERING_WORLD" then
         InitCurves()
+        wipe(nameFontRetries)
         cachedButtons = nil
         InitialSetup()
         QueueFullButtonRefresh()
@@ -1158,8 +1153,8 @@ function module:OnEnable()
     pendingVisualRestore = false
     runtimeEnabled = true
     runtimeGeneration = runtimeGeneration + 1
+    wipe(nameFontRetries)
 
-    SHOW_MACRO_NAMES = DB.showMacroNames
     SHOW_KEYBINDS = DB.showKeybinds
     SHOW_BACKDROP = DB.showBackdrop
     SHOW_COOLDOWN_DECIMALS = DB.showCooldownDecimals
@@ -1181,13 +1176,14 @@ function module:OnEnable()
     ApplyExtraActionClickThrough()
 
     if type(core.ActionBarTweaksShared.CreateSettings) == "function" then
-        core.ActionBarTweaksShared.CreateSettings()
+        core:TryOptionalRegistration("settings.actionBarTweaks", core.ActionBarTweaksShared.CreateSettings, 20)
     end
 end
 
 function module:OnDisable()
     runtimeEnabled = false
     runtimeGeneration = runtimeGeneration + 1
+    wipe(nameFontRetries)
     eventFrame:UnregisterAllEvents()
     buttonRefreshQueued = false
     buttonRefreshIncludesCooldowns = false
@@ -1206,11 +1202,6 @@ function module:OnDisable()
         UpdateIconBackdrop(button)
         UpdateOutOfRangeTint(button)
         button.__WAB_VisualsInitialized = nil
-        if button.Name then
-            button.Name.__WAB_NameFontFile = nil
-            button.Name.__WAB_NameFontSize = nil
-            button.Name.__WAB_NameFontFlags = nil
-        end
     end)
     RestoreButtonPresentation()
     ApplyExtraActionClickThrough()

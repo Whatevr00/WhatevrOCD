@@ -62,7 +62,7 @@ local function UpdateCircle(parent,circleType,index,force)
 		end
 		circle = parent.CirclesCustom[index];
 	end
-	if parent.curentParent=="Minimap" and lineScale==1 then
+	if parent.currentParent=="Minimap" and lineScale==1 then
 		lineScale=2; -- too small on minimap
 	end
 	circle.info = {}
@@ -83,7 +83,7 @@ end
 
 FarmHudRangeCirclesMixin = {}
 
-function FarmHudRangeCirclesMixin:Update(...)
+function FarmHudRangeCirclesMixin:Update(force)
 	self.currentParent=FarmHud:IsShown() and "FarmHud" or "Minimap";
 	if self:GetParent()~=_G[self.currentParent] then
 		self:SetParent(_G[self.currentParent])
@@ -94,10 +94,8 @@ function FarmHudRangeCirclesMixin:Update(...)
 	local s = min(_G[self.currentParent]:GetSize());
 	self:SetSize(s,s);
 
-	local force = false;
-	if self.lastSize ~= Minimap:GetWidth() then
-		force = true;
-	end
+	force = force or self.lastSize ~= s;
+	self.lastSize = s;
 	if not self.CirclesDefault then
 		self.CirclesDefault = {}
 		self.CirclesCustom = {};
@@ -369,7 +367,8 @@ function module.events.PLAYER_LOGIN()
 	end
 	if not FarmHudDB.defaultCircles[1] then
 		FarmHudDB.defaultCircles[1] = CopyTable(module.dbDefaults[1]) -- gather
-	elseif not FarmHudDB.defaultCircles[2] then
+	end
+	if not FarmHudDB.defaultCircles[2] then
 		FarmHudDB.defaultCircles[2] = CopyTable(module.dbDefaults[2]) -- heal
 	end
 	updateOptions()
@@ -449,8 +448,8 @@ function FarmHudCircleLineMixin:UpdateDraw(force)
 		if line.info.thickness~=self.info.thickness then
 			updateThickness = true;
 		end
-		local c1, c2,hex=line.info.color,self.info.color,"%02x";
-		if hex:format(c1[1]*255,c1[2]*255,c1[3]*255)~=hex:format(c2[1]*255,c2[2]*255,c2[3]*255) then
+		local c1, c2 = line.info.color,self.info.color;
+		if c1[1]~=c2[1] or c1[2]~=c2[2] or c1[3]~=c2[3] or c1[4]~=c2[4] then
 			updateColor = true;
 		end
 	else
@@ -495,7 +494,7 @@ function FarmHudCircleLineMixin:UpdateDraw(force)
 		-- update color of circle
 		if updateColor or forceUpdate then
 			circleLine:SetColorTexture(unpack(self.info.color))
-			circleLine.info.color = self.info.color;
+			circleLine.info.color = CopyTable(self.info.color);
 		end
 		circleLine.dirty=nil;
 	end

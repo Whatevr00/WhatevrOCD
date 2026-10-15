@@ -68,7 +68,6 @@ function Manager:GetItemDisplay(itemID)
   }
   displayCache[itemID] = cached
   if cached.pending and not RequestItemData(itemID) then
-    displayCache[itemID] = nil
     cached.pending = nil
     cached.failed = true
   end
@@ -85,6 +84,7 @@ function Manager:HandleItemDataResult(itemID, succeeded)
   if type(itemID) ~= "number" then return end
   local retryKey = "inventoryManager.itemData." .. itemID
   if succeeded then
+    if not displayCache[itemID] then return end
     core:CancelDeferred(retryKey)
     itemLoadRetries[itemID] = nil
     self:InvalidateItem(itemID)

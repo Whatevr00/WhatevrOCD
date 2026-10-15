@@ -15,7 +15,7 @@ end
 
 function Options:Register()
     if self.registered then
-        return
+        return true
     end
     if not Settings
         or not Settings.RegisterVerticalLayoutSubcategory
@@ -132,4 +132,5 @@ function Options:Register()
 
     Settings.RegisterAddOnCategory(category)
     self.registered = true
+    return true
 end

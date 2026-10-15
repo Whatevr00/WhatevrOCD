@@ -45,6 +45,7 @@ CreateFrame = function()
   local value = { events={}, scripts={}, shown=true }
   function value:RegisterEvent(event) self.events[event]=true end
   function value:UnregisterEvent(event) self.events[event]=nil end
+  function value:UnregisterAllEvents() wipe(self.events) end
   function value:SetScript(event, callback) self.scripts[event]=callback end
   function value:SetText(text) self.text=text end
   function value:SetShown(shown) self.shown=shown end
@@ -145,5 +146,56 @@ freshDomains:RegisterSettings()
 Check(domainCategories.Automation == 1 and domainCategories["Blizzard UI"] == 1
     and domainCategories["HUD Indicators"] == 2 and domainCategories.Map == 1 and domainCategories.Integrations == 1,
   "Feature Domain settings must retry only categories that did not complete")
+
+-- Action Bars must remain pending until Settings and the root category exist.
+local actionDatabase = { macroFontSize=12 }
+core.ActionBarTweaksShared = {
+  barDefinitions={}, modeDark="dark", modeClear="clear", defaultMacroFontSize=12,
+  NormalizeDimMode=function(mode) return mode end,
+  NormalizeMacroFontSize=function(value) return value end,
+  EnsureDatabase=function() return actionDatabase end,
+}
+assert(loadfile("WhatevrActionBarTweaks_options.lua"))("WhatevrOCD", core)
+local settingsAPI, rootCategory = Settings, core.rootCategory
+Settings = nil
+Check(not core:TryOptionalRegistration("settings.actionBarTweaks", core.ActionBarTweaksShared.CreateSettings, 20),
+  "missing Settings must leave Action Bars registration pending")
+Settings = settingsAPI
+core.rootCategory = nil
+core:RetryOptionalRegistrations(true)
+Check(not core.ActionBarTweaksShared.settingsRegistered, "Action Bars must also wait for the root category")
+core.rootCategory = rootCategory
+local actionCategoryCount = 0
+Settings.RegisterAddOnCategory = function(category)
+  if category.name == "Action Bars" then actionCategoryCount = actionCategoryCount + 1 end
+end
+core:RetryOptionalRegistrations(true)
+Check(core.ActionBarTweaksShared.settingsRegistered and actionCategoryCount == 1,
+  "the optional registration scheduler must create Action Bars when Settings becomes ready")
+Check(core.ActionBarTweaksShared.CreateSettings() == true and actionCategoryCount == 1,
+  "completed Action Bars registration must report success without duplicating its category")
+
+core.DamageMeter = {
+  DEFAULTS={texture="blizzard",titleSize=12,hideOutsideInstance=false,windowTweaks=false,autoReset=false},
+  TEXTURES={blizzard={label="Blizzard"}}, TEXTURE_ORDER={"blizzard"}, db={}, Controller={},
+}
+assert(loadfile("WhatevrDamageMeter_options.lua"))("WhatevrOCD", core)
+Settings = nil
+Check(not core:TryOptionalRegistration("settings.damageMeter", function() return core.DamageMeter.Options:Register() end, 20),
+  "Damage Meter must wait for Settings to become available")
+Settings = settingsAPI
+core.rootCategory = nil
+core:RetryOptionalRegistrations(true)
+Check(not core.DamageMeter.Options.registered, "Damage Meter must also wait for the root category")
+core.rootCategory = rootCategory
+local meterCategories = 0
+Settings.RegisterAddOnCategory = function(category)
+  if category.name == "Damage Meter" then meterCategories = meterCategories + 1 end
+end
+core:RetryOptionalRegistrations(true)
+Check(core.DamageMeter.Options.registered and meterCategories == 1,
+  "Damage Meter settings must register once the dependencies are ready")
+Check(core.DamageMeter.Options:Register() == true and meterCategories == 1,
+  "completed Damage Meter settings registration must be idempotent")
 
 print("WhatevrSettings tests passed")

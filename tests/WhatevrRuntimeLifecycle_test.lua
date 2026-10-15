@@ -30,6 +30,11 @@ CreateFrame = function(_, _, _, template)
   local frame = NewRegion()
   frame.events, frame.scripts = {}, {}
   function frame:RegisterEvent(event) self.events[event] = true end
+  function frame:RegisterUnitEvent(event, ...)
+    self.events[event] = true
+    self.unitEvents = self.unitEvents or {}
+    self.unitEvents[event] = { ... }
+  end
   function frame:UnregisterEvent(event) self.events[event] = nil end
   function frame:UnregisterAllEvents() wipe(self.events) end
   function frame:SetScript(event, callback) self.scripts[event] = callback end
@@ -80,6 +85,8 @@ frames = {}
 WhatevrOCDDB = { autoQuest={ enabled=true, x=0, y=-180 } }
 IsLoggedIn = function() return true end
 local questCore = BaseCore()
+local questSetting
+function questCore:RegisterGeneralSetting(definition) questSetting = definition end
 assert(loadfile("WhatevrAutoQuest.lua"))("WhatevrOCD", questCore)
 questCore.module:OnEnable()
 local questEvents, questToggle = frames[1], frames[2]
@@ -94,6 +101,10 @@ questEvents.scripts.OnEvent(questEvents, "GOSSIP_SHOW")
 Check(selectedQuest == 123, "Auto Quest must preserve false isIgnored fields when selecting available quests")
 questCore.module:OnDisable()
 Check(not next(questEvents.events) and not questToggle.shown and WhatevrOCDDB.autoQuest.enabled == true, "Auto Quest disable must preserve settings while stopping runtime UI and events")
+questSetting.set(false)
+questSetting.set(true)
+Check(not next(questEvents.events) and WhatevrOCDDB.autoQuest.enabled,
+  "changing the Auto Quest preference must not bypass the disabled module")
 for _, frame in ipairs(frames) do Check(not next(frame.events), "Auto Quest disable must also stop pending loader events") end
 questCore.module:OnEnable()
 Check(questEvents.events.GOSSIP_SHOW and questToggle.shown, "Auto Quest must re-enable using its existing frames")
@@ -103,9 +114,11 @@ Check(frames[4].events.ADDON_LOADED, "Auto Quest must restore its pending Edit M
 frames = {}
 local potionCore = BaseCore()
 local potionCalls = {}
+local potionUpdates = 0
 potionCore.AutoPotion = {
   InitializeStore=function() end, RegisterSettings=function() end,
-  HaveCatalogCountsChanged=function() return false end, ScheduleMacroUpdate=function() end,
+  HaveCatalogCountsChanged=function() return false end,
+  ScheduleMacroUpdate=function() potionUpdates = potionUpdates + 1 end,
   HasPendingMacroUpdate=function() return false end, InvalidateMacroIndexes=function() end,
   StopMacroUpdates=function() potionCalls[#potionCalls + 1] = "stop" end,
 }
@@ -114,8 +127,12 @@ function potionCore:UnregisterInventoryBatchListener() potionCalls[#potionCalls 
 assert(loadfile("WhatevrAutoPotion.lua"))("WhatevrOCD", potionCore)
 potionCore.module:OnEnable()
 Check(frames[1].events.BAG_UPDATE_DELAYED and potionCore.AutoPotion.enabled, "Auto Potion must enable runtime events")
+Check(potionUpdates == 1, "enabling Auto Potion after login must reconcile macros immediately")
 potionCore.module:OnDisable()
 Check(not next(frames[1].events) and not potionCore.AutoPotion.enabled and table.concat(potionCalls, ",") == "listen,stop,unlisten", "Auto Potion must fully stop and unregister")
+potionCore.module:OnEnable()
+Check(potionUpdates == 2, "re-enabling Auto Potion must reconcile without waiting for a bag change")
+potionCore.module:OnDisable()
 
 -- Pet Reminder: watcher events remain available after an emergency disable/re-enable.
 frames = {}
@@ -129,12 +146,16 @@ petCore.PetReminder = {
 assert(loadfile("WhatevrPetReminder.lua"))("WhatevrOCD", petCore)
 petCore.module:OnEnable()
 Check(frames[1].events.PLAYER_ENTERING_WORLD and petCore.PetReminder.enabled, "Pet Reminder must enable watcher events")
+Check(petCore.deferred["petReminder.evaluation"], "enabling Pet Reminder after login must evaluate immediately")
+Check(table.concat(frames[1].unitEvents.UNIT_HEALTH, ",") == "player,pet",
+  "Pet Reminder must filter health events to the player and pet")
 frames[1].scripts.OnEvent(frames[1], "PLAYER_ENTERING_WORLD")
 Check(next(petCore.deferred) ~= nil, "Pet Reminder must schedule evaluation through its owned queue")
 petCore.module:OnDisable()
 Check(not next(frames[1].events) and not petCore.PetReminder.enabled and not next(petCore.deferred), "Pet Reminder must stop events and owned deferred work")
 petCore.module:OnEnable()
 Check(frames[1].events.PLAYER_ENTERING_WORLD, "Pet Reminder must restore watcher events")
+Check(petCore.deferred["petReminder.evaluation"], "Pet Reminder must evaluate immediately after re-enabling")
 
 -- Currency: event/listener/slash registrations must all be paired on disable.
 frames = {}
@@ -181,5 +202,56 @@ contactsCore.module:OnDisable()
 Check(contactsSlash == nil, "Favorite Contacts must unregister its command on disable")
 contactsCore.module:OnEnable()
 Check(contactsSlash and contactsSlash.command == "contacts", "Favorite Contacts must restore its command on re-enable")
+
+-- An incomplete Contacts initialization must not open a partially built UI.
+do
+  local recoveryCore = BaseCore()
+  local command, failUI, failIntegration, opened, shutdowns = nil, true, false, 0, 0
+  recoveryCore.FavoriteContacts = {
+    Store={ Initialize=function() end, RecordPlayer=function() end },
+    UI={
+      Initialize=function() if failUI then error("unavailable contacts UI") end end,
+      OpenManager=function() opened = opened + 1 end,
+      RefreshAll=function() end, Shutdown=function() end,
+    },
+    Integrations={
+      Initialize=function() if failIntegration then error("incomplete contacts integration") end end,
+      Shutdown=function() shutdowns = shutdowns + 1 end,
+    },
+  }
+  function recoveryCore:RegisterSlashSubcommand(_, handler) command = handler; return true end
+  function recoveryCore:UnregisterSlashSubcommand() return true end
+  assert(loadfile("WhatevrFavoriteContacts.lua"))("WhatevrOCD", recoveryCore)
+  recoveryCore.module:OnEnable()
+  command()
+  Check(opened == 0, "Contacts must not open until UI initialization succeeds")
+  failUI, failIntegration = false, true
+  command()
+  Check(opened == 0, "Contacts must also wait for integration initialization")
+  recoveryCore.module:OnDisable()
+  Check(shutdowns == 1, "disabling Contacts must clean up a partially initialized integration")
+  failIntegration = false
+  recoveryCore.module:OnEnable()
+  command()
+  Check(opened == 1, "Contacts initialization must recover on a later attempt")
+  recoveryCore.module:OnDisable()
+end
+
+-- Stack Tracker must retry initialization and honor its emergency module switch.
+do
+  local stackCore = BaseCore()
+  local createFrame = CreateFrame
+  CreateFrame = function() error("temporary tracker frame failure") end
+  assert(loadfile("WhatevrStackTracker.lua"))("WhatevrOCD", stackCore)
+  Check(not pcall(function() stackCore.StackTracker:Initialize() end), "the initial tracker frame failure must be visible")
+  CreateFrame = createFrame
+  local before = #frames
+  stackCore.StackTracker:Initialize()
+  Check(#frames == before + 1 and frames[#frames].scripts.OnEvent,
+    "Stack Tracker must retry failed initialization instead of retaining a false ready flag")
+  stackCore.StackTracker:SetEnabled(true)
+  Check(stackCore.StackTracker:IsEnabled() and not next(frames[#frames].events),
+    "changing the Stack Tracker preference must not start a disabled module")
+end
 
 print("WhatevrRuntimeLifecycle tests passed")

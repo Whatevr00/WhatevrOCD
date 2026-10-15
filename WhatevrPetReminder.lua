@@ -75,7 +75,15 @@ local function activateRuntime()
     return
   end
   runtimeActive = true
-  for _, event in ipairs(ACTIVE_EVENTS) do eventFrame:RegisterEvent(event) end
+  for _, event in ipairs(ACTIVE_EVENTS) do
+    if event == "UNIT_HEALTH" then
+      eventFrame:RegisterUnitEvent(event, "player", "pet")
+    elseif event == "UNIT_PET" or event == "UNIT_ENTERED_VEHICLE" or event == "UNIT_EXITED_VEHICLE" then
+      eventFrame:RegisterUnitEvent(event, "player")
+    else
+      eventFrame:RegisterEvent(event)
+    end
+  end
   reminder:ScheduleEvaluation()
 end
 
@@ -162,6 +170,7 @@ local function enableModuleRuntime()
   if moduleEnabled then return end
   moduleEnabled = true
   reminder.enabled = true
+  playerReady = IsLoggedIn and IsLoggedIn() == true or false
   eventFrame:SetScript("OnEvent", onEvent)
   for _, event in ipairs(WATCHER_EVENTS) do eventFrame:RegisterEvent(event) end
   refreshRuntime()

@@ -12,7 +12,6 @@ FarmHudWarningMixin = {};
 
 local _G,type,wipe,tinsert,unpack,tostring,C_Map = _G,type,wipe,table.insert,unpack,tostring,C_Map;
 local issecretvalue = issecretvalue or function() return false end;
-local Minimap_OnClick = (MinimapMixin and MinimapMixin.Onclick) or Minimap_OnClick; -- TODO: check it - needed for classic 1.15 / wotlk 3.4.3
 local Minimap_UpdateRotationSetting = Minimap_UpdateRotationSetting or function() end -- TODO: check it - need for classic 1.15 / wotlk 3.4.3
 local isPingLocationForbidden = WOW_PROJECT_ID==WOW_PROJECT_MAINLINE;
 local strata = {
@@ -35,7 +34,7 @@ local playerDot_orig, playerDot_custom = "Interface\\Minimap\\MinimapArrow",nil;
 if WOW_PROJECT_ID==WOW_PROJECT_MAINLINE then
 	playerDot_orig = "minimaparrow" -- blizzard using atlas entry of ObjectIconsAtlas.blp now
 end
-local timeTicker,cardinalTicker,coordsTicker,background_alpha_current;
+local timeTicker,coordsTicker,background_alpha_current;
 local knownProblematicAddOns, knownProblematicAddOnsDetected = {BasicMinimap=true},{};
 local SetPointToken,SetParentToken = {},{};
 local trackingTypes,trackingTypesStates,numTrackingTypes,trackingHookLocked = {},{},0,false;
@@ -734,10 +733,18 @@ end
 
 function FarmHudWarningMixin:OnShow()
 	self.Text:SetText(L["PingLocationForbidden"])
-	C_Timer.After(7,function() self:Hide() end)
+	if self.hideTimer then self.hideTimer:Cancel() end
+	self.hideTimer = C_Timer.NewTimer(7,function()
+		self.hideTimer = nil
+		self:Hide()
+	end)
 end
 
 function FarmHudWarningMixin:OnHide()
+	if self.hideTimer then
+		self.hideTimer:Cancel()
+		self.hideTimer = nil
+	end
 end
 
 function FarmHudMixin:OnShow()

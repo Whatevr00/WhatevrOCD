@@ -113,16 +113,15 @@ end
 
 local function CaptureTexture(region)
     if textureStates[region] then return textureStates[region] end
-    local red, green, blue, alpha = 1, 1, 1, 1
     local colorSucceeded, capturedRed, capturedGreen, capturedBlue, capturedAlpha = SafeCall(region, "GetVertexColor")
-    if colorSucceeded and type(capturedRed) == "number" and type(capturedGreen) == "number"
-        and type(capturedBlue) == "number" and type(capturedAlpha) == "number"
-        and not (IsSecret(capturedRed) or IsSecret(capturedGreen) or IsSecret(capturedBlue) or IsSecret(capturedAlpha)) then
-        red, green, blue, alpha = capturedRed, capturedGreen, capturedBlue, capturedAlpha
+    if not colorSucceeded or type(capturedRed) ~= "number" or type(capturedGreen) ~= "number"
+        or type(capturedBlue) ~= "number" or type(capturedAlpha) ~= "number"
+        or IsSecret(capturedRed) or IsSecret(capturedGreen) or IsSecret(capturedBlue) or IsSecret(capturedAlpha) then
+        return nil
     end
-    local desaturatedSucceeded, capturedDesaturated = SafeCall(region, "IsDesaturated")
-    local desaturated = desaturatedSucceeded and capturedDesaturated == true
-    local state = { red=red or 1, green=green or 1, blue=blue or 1, alpha=alpha or 1, desaturated=desaturated == true }
+    local succeeded, desaturated = SafeCall(region, "IsDesaturated")
+    if not succeeded or IsSecret(desaturated) or type(desaturated) ~= "boolean" then return nil end
+    local state = { red=capturedRed, green=capturedGreen, blue=capturedBlue, alpha=capturedAlpha, desaturated=desaturated }
     textureStates[region] = state
     return state
 end
@@ -143,15 +142,13 @@ local function RestoreTexture(region)
     local state = textureStates[region]
     if not state or not IsUsable(region) then return end
     textureRules[region] = nil
-    SetTexture(region, state.desaturated, state.red, state.alpha)
-    if type(region.SetVertexColor) == "function" then
-        textureApplying[region] = true
-        local succeeded, message = xpcall(function()
-            region:SetVertexColor(state.red, state.green, state.blue, state.alpha)
-        end, Traceback)
-        textureApplying[region] = nil
-        if not succeeded then ReportRuntimeError("restore texture", message) end
-    end
+    textureApplying[region] = true
+    local succeeded, message = xpcall(function()
+        if type(region.SetDesaturated) == "function" then region:SetDesaturated(state.desaturated) end
+        region:SetVertexColor(state.red, state.green, state.blue, state.alpha)
+    end, Traceback)
+    textureApplying[region] = nil
+    if succeeded then textureStates[region] = nil else ReportRuntimeError("restore texture", message) end
 end
 
 local function DesiredBrightness(rule)
@@ -161,9 +158,9 @@ end
 
 local function ApplyRule(region, group, offset, forceDesaturated, installReactiveHook)
     if not IsUsable(region) or type(region.SetVertexColor) ~= "function" then return end
-    CaptureTexture(region)
     local enabled = Controller.active and DarkMode.db and DarkMode.db[group] == true
     if not enabled then RestoreTexture(region); return end
+    if not CaptureTexture(region) then return end
 
     local rule = textureRules[region] or {}
     rule.group, rule.offset, rule.desaturated = group, offset or 0, forceDesaturated ~= false
@@ -319,8 +316,7 @@ local function ApplyTooltips()
             end
             local center = nineSlice.Center
             if IsUsable(center) then
-                CaptureTexture(center)
-                if enabled and type(nineSlice.SetCenterColor) == "function" then
+                if enabled and CaptureTexture(center) and type(nineSlice.SetCenterColor) == "function" then
                     SafeCall(nineSlice, "SetCenterColor", 0, 0, 0, 1)
                 elseif not enabled then
                     RestoreTexture(center)

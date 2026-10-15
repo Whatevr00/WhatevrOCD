@@ -179,6 +179,19 @@ Check(pendingDisplay.pending and not pendingDisplay.failed, "unavailable item me
 C_Item.GetItemInfo = function(itemID) return "Loaded " .. itemID, "item:" .. itemID, 2, nil, nil, nil, nil, nil, nil, 123 end
 managerEventFrame.scripts.OnEvent(managerEventFrame, "ITEM_DATA_LOAD_RESULT", 502, true)
 Check(core.InventoryManager:GetItemDisplay(502).loaded, "loaded item data must replace its pending placeholder")
+local refreshSelected = core.InventoryManager.RefreshSelected
+local unrelatedRefreshes = 0
+core.InventoryManager.RefreshSelected = function() unrelatedRefreshes = unrelatedRefreshes + 1 end
+managerEventFrame.scripts.OnEvent(managerEventFrame, "ITEM_DATA_LOAD_RESULT", 999999, true)
+Check(unrelatedRefreshes == 0, "unrelated item-load events must not refresh Inventory Manager pages")
+core.InventoryManager.RefreshSelected = refreshSelected
+
+C_Item.GetItemInfo = function() return nil end
+local rejectedRequests = 0
+C_Item.RequestLoadItemDataByID = function() rejectedRequests = rejectedRequests + 1; error("item data unavailable") end
+Check(core.InventoryManager:GetItemDisplay(505).failed and core.InventoryManager:GetItemDisplay(505).failed,
+  "rejected load requests must leave an explicit failed display")
+Check(rejectedRequests == 1, "repeated display reads must not keep requesting unavailable item data")
 
 local loads = 0
 C_Item.GetItemInfo = function() return nil end

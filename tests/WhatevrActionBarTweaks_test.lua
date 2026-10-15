@@ -163,7 +163,7 @@ function core:RegisterDatabaseRootKey() end
 function core:RegisterDatabaseMigration() end
 function core:PruneDatabaseTable(t, keys) for key in pairs(t) do if not keys[key] then t[key] = nil end end end
 function core:RegisterModule(_, module) self.module = module end
-WhatevrOCDDB = {actionBarTweaks={showMacroNames=false, showKeybinds=false}}
+WhatevrOCDDB = {actionBarTweaks={showMacroNames=false, showKeybinds=false, macroFontSize=10}}
 assert(loadfile("WhatevrActionBarTweaks.lua"))("WhatevrOCD", core)
 local eventFrame = frames[1]
 local function Event(event, ...) eventFrame.callback(eventFrame, event, ...) end
@@ -180,6 +180,13 @@ failHook = "UpdateAction"
 core.module:OnEnable()
 Flush()
 Check(curveCreates == 9, "retry must rebuild all six curves after a partial failure")
+Check(WhatevrOCDDB.actionBarTweaks.macroFontSize == 12 and b.Name.font[2] == 12,
+    "macro names must default to the custom font at size twelve")
+local savedSize = WhatevrOCDDB.actionBarTweaks.macroFontSize
+WhatevrOCDDB.actionBarTweaks.macroFontSize = 10
+core.ActionBarTweaksShared.EnsureDatabase()
+Check(WhatevrOCDDB.actionBarTweaks.macroFontSize == 10, "the default upgrade must not overwrite later size choices")
+WhatevrOCDDB.actionBarTweaks.macroFontSize = savedSize
 Check(#errors == 1, "the injected hook failure should be reported")
 Check(hookCounts.UpdateCooldown == 2 and hookCounts.UpdateAction == 1, "partial hooks should be installed independently")
 Event("PLAYER_ENTERING_WORLD")
@@ -236,7 +243,7 @@ Check(b.HotKey.text == "2" and b.HotKey.shown, "disable must use the current bin
 Check(not next(eventFrame.events), "disabled module must unregister events")
 core.module:OnEnable()
 Flush()
-Check(b.Name.font[2] == 10 and not b.cooldown.swipe, "re-enable must apply styling again")
+Check(b.Name.font[2] == 12 and not b.cooldown.swipe, "re-enable must apply styling again")
 Check(hookCounts.SetText == 2 and hookCounts.UpdateAction == 2, "re-enable must not duplicate hooks")
 
 -- Restoration during combat waits; a re-enable cancels the pending restore.
@@ -373,7 +380,7 @@ core.module:OnDisable()
 b.Name.SetFont = setFont
 core.module:OnEnable()
 Flush()
-Check(b.Name.font[2] == 10, "re-enabling must invalidate the previous restoration retry")
+Check(b.Name.font[2] == 12, "re-enabling must invalidate the previous restoration retry")
 core.module:OnDisable()
 Flush()
 
@@ -407,7 +414,7 @@ Check(cooldownReads == 2, "macro lookup failures must also trigger the full refr
 local fontRejects = 0
 b.Name.SetFont = function() fontRejects = fontRejects + 1; return false end
 core.module:OnDisable()
-Check(b.Name.font[2] == 10 and b.Name.color[1] == 0.2, "a rejected font restore must not block color restoration")
+Check(b.Name.font[2] == 12 and b.Name.color[1] == 0.2, "a rejected font restore must not block color restoration")
 b.Name.SetFont = setFont
 Flush()
 Check(fontRejects == 1 and b.Name.font[2] == 11, "a false font result must schedule a restoration retry")
@@ -420,16 +427,38 @@ b.Name.SetFont = function(self, file, ...)
     return setFont(self, file, ...)
 end
 core.module:OnEnable()
-Flush()
 Check(#triedFonts == 2 and b.Name.font[1] == "Fonts\\FRIZQT__.TTF", "custom font rejection must apply the fallback")
-Check(b.Name.__WAB_NameFontFile == b.Name.font[1], "font cache must describe the font actually applied")
+Flush()
+Check(#triedFonts == 4, "a rejected font must retry after login")
+Check(b.Name.font[1] == "Fonts\\FRIZQT__.TTF", "pending retries must keep a readable fallback font")
 b.Name.SetFont = setFont
+Flush()
+Check(b.Name.font[1]:find("MyFont.ttf", 1, true) and b.Name.font[2] == 12,
+    "a transient failure must recover the custom font without restarting the game")
+Check(#timers == 0, "a successful font retry must stop scheduling work")
+core.module:OnDisable()
+Flush()
+-- A permanently missing font must use bounded retries without affecting peers.
+triedFonts = {}
+b.Name.SetFont = function(self, file, ...)
+    triedFonts[#triedFonts + 1] = file
+    if file:find("MyFont.ttf", 1, true) then return false end
+    return setFont(self, file, ...)
+end
+core.module:OnEnable()
+for pass = 1, 5 do Flush() end
+Check(#triedFonts == 8 and #timers == 0, "a permanent font failure must stop after three retries")
+Check(ActionButton2.Name.font[1]:find("MyFont.ttf", 1, true), "one failed label must not force other labels onto the fallback")
+b.Name.SetFont = setFont
+Event("PLAYER_ENTERING_WORLD")
+Flush()
+Check(b.Name.font[1]:find("MyFont.ttf", 1, true), "a new world entry must permit font loading after exhausted retries")
 core.module:OnDisable()
 Flush()
 b.Name.SetFont = function() return false end
 core.module:OnEnable()
 Flush()
-Check(b.Name.__WAB_NameFontFile == nil, "failed fallback must never be cached as successful")
+Check(b.Name.font[1] == "original.ttf", "failed font writes must leave the existing font intact")
 b.Name.SetFont = setFont
 core.module:OnDisable()
 Flush()
@@ -468,7 +497,7 @@ Flush()
 -- with one shared size for all bars and normal disable recovery.
 core.module:OnEnable()
 Flush()
-Check(b.Name.font[2] == 10 and secondary.Name.font[2] == 10, "all bars must default to macro font size 10")
+Check(b.Name.font[2] == 12 and secondary.Name.font[2] == 12, "all bars must default to macro font size 12")
 WhatevrOCDDB.actionBarTweaks.macroFontSize = 18
 core.ActionBarTweaksShared.ApplySettings()
 Flush()
@@ -478,7 +507,7 @@ secondary.Name:SetFont("original.ttf", 8, "")
 Event("PLAYER_ENTERING_WORLD")
 Flush()
 Check(b.Name.font[2] == 18 and secondary.Name.font[2] == 18,
-    "login font resets must recover the saved size despite a matching font cache")
+    "login font resets must recover the saved size")
 cooldownReads = 0
 secondary.Name:SetFont("original.ttf", 8, "")
 Flush()
@@ -497,17 +526,12 @@ Check(cooldownReads == 0, "text-height correction must not refresh cooldowns")
 secondary.Name:SetFontHeight(7)
 Flush()
 Check(secondary.Name.font[2] == 18, "font-height changes must recover the saved macro size")
-for login = 1, 4 do
-    secondary.Name:SetTextToFit("Long macro name")
-    Event("PLAYER_ENTERING_WORLD")
-    Flush()
-    Check(secondary.Name.font[2] == 18 and secondary.Name.textScale == 1,
-        "text fitting must not accumulate shrinkage across login/layout updates")
-end
 secondary.Name:SetTextScale(0.5)
 Flush()
-Check(secondary.Name.textScale == 1 and WhatevrOCDDB.actionBarTweaks.macroFontSize == 18,
-    "a separate text scale must reset without changing the user's saved font size")
+Check(secondary.Name.textScale == 0.5 and WhatevrOCDDB.actionBarTweaks.macroFontSize == 18,
+    "font styling must leave unrelated text scaling alone")
+Check(not hookCounts.SetTextScale and not hookCounts.SetTextToFit,
+    "macro font styling must not install speculative text-fitting hooks")
 Check(#timers == 0, "our font correction must not queue itself repeatedly")
 core.module:OnDisable()
 Flush()
@@ -716,4 +740,81 @@ Flush()
 Check(#searchedIDs == 1 and searchedIDs[1] == 300, "base-only events must still perform their lookup")
 core.module:OnDisable()
 Flush()
+-- Unreadable cooldown properties must remain untouched until they can be saved.
+do
+    local probe = Button(6)
+    ActionButton6 = probe
+    cooldownState = {isActive=true, isOnGCD=false}
+    WhatevrOCDDB.actionBarTweaks.barDimMode.bar1 = "dark"
+    WhatevrOCDDB.actionBarTweaks.showCooldownDecimals = true
+    local readSwipe = probe.cooldown.GetDrawSwipe
+    local readThreshold = probe.cooldown.GetCountdownMillisecondsThreshold
+    local readColor = probe.cooldown.text.GetTextColor
+    probe.cooldown.GetDrawSwipe = function() return Restricted() end
+    probe.cooldown.GetCountdownMillisecondsThreshold = function() return Restricted() end
+    probe.cooldown.text.GetTextColor = function() return Restricted(), 0.3, 0.4, 1 end
+    core.module:OnEnable()
+    Flush()
+    Check(probe.cooldown.swipe and probe.cooldown.threshold == 3 and probe.cooldown.text.color[1] == 0.2,
+        "uncaptured cooldown properties must not be overwritten")
+    Check(probe.icon.alpha == 0.10, "unreadable cosmetic properties must not block cooldown dimming")
+    probe.cooldown.GetDrawSwipe = readSwipe
+    probe.cooldown.GetCountdownMillisecondsThreshold = readThreshold
+    probe.cooldown.text.GetTextColor = readColor
+    core.ActionBarTweaksShared.ApplySettings()
+    Flush()
+    Check(not probe.cooldown.swipe and probe.cooldown.threshold == 10 and probe.cooldown.text.color[1] == 0.4,
+        "cooldown styling must resume after the original properties become readable")
+    core.module:OnDisable()
+    Flush()
+    Check(probe.cooldown.swipe and probe.cooldown.threshold == 3 and probe.cooldown.text.color[1] == 0.2,
+        "disable must restore the complete original cooldown presentation")
+end
+
+-- A styling error must not prevent this button's independent hooks from loading.
+do
+    local probe = Button(7)
+    ActionButton7 = probe
+    local updateHotkeys, failed = probe.UpdateHotkeys, false
+    probe.UpdateHotkeys = function(self, ...)
+        if not failed then failed = true; error("temporary hotkey styling failure") end
+        return updateHotkeys(self, ...)
+    end
+    core.module:OnEnable()
+    Flush()
+    Check(probe.__WAB_ActionHooked and probe.Name.__WAB_NameSetFontHooked,
+        "styling recovery must retain the action and font hooks without another world entry")
+    probe.Name:SetFont("original.ttf", 7, "")
+    Flush()
+    Check(probe.Name.font[2] == WhatevrOCDDB.actionBarTweaks.macroFontSize,
+        "font corrections must still work after a transient initialization failure")
+    probe:UpdateAction()
+    Check(probe.Name.shown == (WhatevrOCDDB.actionBarTweaks.showMacroNames ~= false),
+        "action callbacks must still reapply settings after initialization recovers")
+    core.module:OnDisable()
+    Flush()
+end
+
+-- Module startup must leave late Settings registration with the core scheduler.
+do
+    local pending, ready, registered = nil, false, false
+    function core:TryOptionalRegistration(id, callback, priority)
+        Check(id == "settings.actionBarTweaks" and priority == 20, "action-bar settings must use their own optional registration")
+        pending = callback
+        return callback()
+    end
+    core.ActionBarTweaksShared.CreateSettings = function()
+        if not ready then return nil end
+        registered = true
+        return true
+    end
+    core.module:OnEnable()
+    Flush()
+    Check(pending and not registered, "unavailable Settings must leave a retry callback registered")
+    ready = true
+    Check(pending() and registered, "Settings must register later without re-enabling the module")
+    core.module:OnDisable()
+    Flush()
+end
+
 print("Action-bar regression tests passed")

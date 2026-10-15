@@ -77,7 +77,7 @@ function DamageMeterModule:InitializeDatabase()
     if not self.TEXTURES[db.texture] then
         db.texture = self.DEFAULTS.texture
     end
-    if type(db.titleSize) ~= "number" or db.titleSize < 8 or db.titleSize > 20 then
+    if type(db.titleSize) ~= "number" or db.titleSize ~= db.titleSize or db.titleSize < 8 or db.titleSize > 20 then
         db.titleSize = self.DEFAULTS.titleSize
     end
     if type(db.hideOutsideInstance) ~= "boolean" then
@@ -98,7 +98,6 @@ end
 local Controller = {
     active = false,
     eventsRegistered = false,
-    scheduled = false,
     refreshGeneration = 0,
     refreshTimers = {},
     idleFadeTimer = nil,
@@ -306,9 +305,9 @@ function Controller:MaybeResetForInstanceEntry()
 end
 
 function Controller:ScheduleResetCheck()
-    C_Timer.After(0.25, function()
+    core:Defer("damageMeter.resetCheck", 0.25, function()
         if self.active then self:MaybeResetForInstanceEntry() end
-    end)
+    end, "damageMeter")
 end
 
 function Controller:ApplyWindowTweaks(forceDisabled)
@@ -502,20 +501,11 @@ function Controller:RefreshVisibility()
 end
 
 function Controller:Request(style, visibility)
+    if not self.active then return end
     self.stylePending = self.stylePending or style == true
     self.visibilityPending = self.visibilityPending or visibility == true
-    if not self.active or self.scheduled then
-        return
-    end
-
-    self.scheduled = true
-    C_Timer.After(0, function()
-        self.scheduled = false
-        if not self.active then
-            self.stylePending = false
-            self.visibilityPending = false
-            return
-        end
+    core:Defer("damageMeter.refresh", 0, function()
+        if not self.active then return end
 
         local applyStyle = self.stylePending
         local applyVisibility = self.visibilityPending
@@ -523,12 +513,12 @@ function Controller:Request(style, visibility)
         self.visibilityPending = false
 
         if applyStyle then
-            self:ApplyStyles()
+            core:RunProtected("damageMeter.style", "Damage Meter styling", function() self:ApplyStyles() end)
         end
         if applyVisibility then
-            self:RefreshVisibility()
+            core:RunProtected("damageMeter.visibility", "Damage Meter visibility", function() self:RefreshVisibility() end)
         end
-    end)
+    end, "damageMeter")
 end
 
 function Controller:RequestStyle()
@@ -647,7 +637,7 @@ function module:OnEnable()
     wasInInstance = IsInInstance()
     Controller:RegisterEvents()
     if DamageMeterModule.Options then
-        DamageMeterModule.Options:Register()
+        core:TryOptionalRegistration("settings.damageMeter", function() return DamageMeterModule.Options:Register() end, 20)
     end
     if Controller:InitializeBlizzardDamageMeter() then
         eventFrame:UnregisterEvent("ADDON_LOADED")
@@ -656,6 +646,7 @@ end
 
 function module:OnDisable()
     Controller.active = false
+    core:CancelDeferredOwner("damageMeter")
     Controller:CancelMouseLeaveTimer()
     Controller:CancelIdleFade()
     Controller:RestoreRaidWindowVisibility()

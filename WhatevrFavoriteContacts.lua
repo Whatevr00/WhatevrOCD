@@ -34,7 +34,7 @@ end
 
 local function OpenContacts()
   if not enabled then return end
-  Initialize()
+  if not Initialize() then return end
   FavoriteContacts.UI:OpenManager()
 end
 
@@ -89,7 +89,8 @@ function module:OnDisable()
   if slashRegistered and core.UnregisterSlashSubcommand then
     slashRegistered = not core:UnregisterSlashSubcommand("contacts", OpenContacts)
   end
-  if stages.integrations then FavoriteContacts.Integrations:Shutdown(); stages.integrations = false end
+  FavoriteContacts.Integrations:Shutdown()
+  stages.integrations = false
   if stages.ui then FavoriteContacts.UI:Shutdown() end
 end
 
