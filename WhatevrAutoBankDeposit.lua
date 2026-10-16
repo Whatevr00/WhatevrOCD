@@ -115,6 +115,35 @@ local function report(stats)
   core:Print("Bank deposits " .. table.concat(parts, "; ") .. ".")
 end
 
+local function buildDepositAction(task, entry, stats)
+  -- The manager can change ownership or destinations while a transfer waits.
+  if not bankDeposit:IsDestinationEnabled(task.destination)
+    or not bankDeposit:GetItemSet(task.destination)[entry.itemID] then return end
+  local readInfo, info = safeCall(C_Container and C_Container.GetContainerItemInfo, entry.bag, entry.slot)
+  if not readInfo then stats.failed = stats.failed + 1; return end
+  if not info then return end
+  local readItem, itemID = safeField(info, "itemID")
+  local readCount, stackCount = safeField(info, "stackCount")
+  if not readItem or not readCount then stats.failed = stats.failed + 1; return end
+  if itemID ~= entry.itemID then return end
+  stackCount = tonumber(stackCount)
+  if not stackCount or stackCount < 1 then stats.failed = stats.failed + 1; return end
+  local location = locationFor(entry.bag, entry.slot)
+  if not allowedInBank(task.bankType, location) then
+    stats.ineligible = stats.ineligible + 1
+    return
+  end
+  if task.destination == "warband" then
+    local value = refundable(location)
+    if value == true then stats.refundable = stats.refundable + 1; return
+    elseif value == nil then stats.failed = stats.failed + 1; return end
+  end
+  return {
+    sourceBag = entry.bag, sourceSlot = entry.slot, itemID = entry.itemID,
+    amount = stackCount, bankType = task.bankType,
+  }
+end
+
 local function runDepositPhase(serial, done)
   if not runtimeEnabled then done() return end
   local tasks = {}
@@ -145,67 +174,34 @@ local function runDepositPhase(serial, done)
   end
 
   process = function()
-    if not coordinator:IsCycleActive(serial) then return end
-    local task = tasks[taskIndex]
-    if not task then finish() return end
-    if queueIndex == 1 then
-      queueIndex = 1
-      if not canUseBank(task.bankType) then
+    -- Skip entries iteratively; a bag full of ineligible items must not grow
+    -- the Lua call stack. Confirmed transfers resume through the owned queue.
+    while coordinator:IsCycleActive(serial) do
+      if not runtimeEnabled then done(); return end
+      local task = tasks[taskIndex]
+      if not task then finish(); return end
+      if queueIndex == 1 and not canUseBank(task.bankType) then
         stats.unavailable = stats.unavailable + #task.queue
         taskIndex = taskIndex + 1
-        process()
-        return
-      end
-    end
-
-    local entry = task.queue[queueIndex]
-    if not entry then
-      taskIndex = taskIndex + 1
-      queueIndex = 1
-      process()
-      return
-    end
-    queueIndex = queueIndex + 1
-    local readInfo, info = safeCall(C_Container and C_Container.GetContainerItemInfo, entry.bag, entry.slot)
-    if not readInfo then stats.failed = stats.failed + 1; process(); return end
-    if not info then process(); return end
-    local readItem, itemID = safeField(info, "itemID")
-    local readCount, stackCount = safeField(info, "stackCount")
-    if not readItem or not readCount then stats.failed = stats.failed + 1; process(); return end
-    if itemID ~= entry.itemID or not task.itemSet[entry.itemID] then process() return end
-    stackCount = tonumber(stackCount)
-    if not stackCount or stackCount < 1 then stats.failed = stats.failed + 1; process(); return end
-    local location = locationFor(entry.bag, entry.slot)
-    if not allowedInBank(task.bankType, location) then
-      stats.ineligible = stats.ineligible + 1
-      process()
-      return
-    end
-    if task.destination == "warband" then
-      local value = refundable(location)
-      if value == true then
-        stats.refundable = stats.refundable + 1
-        process()
-        return
-      elseif value == nil then
-        stats.failed = stats.failed + 1
-        process()
-        return
-      end
-    end
-
-    coordinator:ExecuteTransfer({
-      sourceBag = entry.bag, sourceSlot = entry.slot, itemID = entry.itemID,
-      amount = stackCount, bankType = task.bankType,
-    }, function(succeeded)
-      if not coordinator:IsCycleActive(serial) then return end
-      if succeeded then
-        stats[task.destination] = stats[task.destination] + 1
       else
-        stats.failed = stats.failed + 1
+        local entry = task.queue[queueIndex]
+        if not entry then
+          taskIndex, queueIndex = taskIndex + 1, 1
+        else
+          queueIndex = queueIndex + 1
+          local action = buildDepositAction(task, entry, stats)
+          if action then
+            coordinator:ExecuteTransfer(action, function(succeeded)
+              if not coordinator:IsCycleActive(serial) then return end
+              if succeeded then stats[task.destination] = stats[task.destination] + 1
+              else stats.failed = stats.failed + 1 end
+              scheduleContinuation(serial, process)
+            end, serial)
+            return
+          end
+        end
       end
-      scheduleContinuation(serial, process)
-    end, serial)
+    end
   end
   process()
 end

@@ -105,6 +105,8 @@ function coordinator:IsCycleActive(serial)
   return activeCycle ~= nil and activeCycle.serial == serial and cycleSerial == serial
 end
 
+function coordinator:IsBankOpen() return bankOpen end
+
 function coordinator:CancelCycle(reason)
   local cycle = activeCycle
   cycleSerial = cycleSerial + 1

@@ -12,10 +12,6 @@ local restockingItems = {}
 local restockingCacheSynced = false
 local VALID_DESTINATIONS = { personal=true, warband=true }
 
-local function withOwnershipTransaction(callback)
-  return core.ItemOwnership:WithTransaction(callback)
-end
-
 local function updateManagedItem(itemID)
   managedItems[itemID] = accountDB and accountDB.warbandItems[itemID] == true
     or characterDB and characterDB.personalItems[itemID] == true
@@ -188,52 +184,3 @@ function bankDeposit:ExportItems(destination)
   return table.concat(itemIDs, "\n")
 end
 
-function bankDeposit:ImportItems(text, destination)
-  if not VALID_DESTINATIONS[destination] then
-    return { added=0, duplicate=0, conflict=0, invalid=1, changed={} }
-  end
-  local itemSet = self:GetItemSet(destination)
-  local otherSet = self:GetOtherItemSet(destination)
-  local parsed = {}
-  local invalid = 0
-
-  for line in tostring(text or ""):gmatch("[^\r\n]+") do
-    local itemID = core:ParseItemID(line)
-    if itemID then
-      parsed[itemID] = true
-    elseif line:match("%S") then
-      invalid = invalid + 1
-    end
-  end
-
-  local added, duplicate, conflict = 0, 0, 0
-  local changed = {}
-  withOwnershipTransaction(function()
-    for itemID in pairs(parsed) do
-      local allowed = core.ItemOwnership:CanClaim(itemID, core.ItemOwnership.Owner.BANK)
-      if not allowed then
-        conflict = conflict + 1
-      elseif itemSet[itemID] then
-        duplicate = duplicate + 1
-      else
-        added = added + 1
-        changed[#changed + 1] = itemID
-      end
-      if allowed then
-        core.ItemOwnership:Claim(itemID, core.ItemOwnership.Owner.BANK, function()
-          otherSet[itemID] = nil
-          itemSet[itemID] = true
-          updateManagedItem(itemID)
-        end)
-      end
-    end
-  end)
-
-  return {
-    added = added,
-    duplicate = duplicate,
-    conflict = conflict,
-    invalid = invalid,
-    changed = changed,
-  }
-end

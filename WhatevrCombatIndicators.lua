@@ -370,6 +370,7 @@ local function ShowAlert(text, sound)
   alertFrame.text:SetText(text); alertFrame:Show(); PlayConfiguredSound(sound)
   alertToken = alertToken + 1
   local token = alertToken
+  core:CancelDeferred("combatIndicators.alertFade")
   core:Defer("combatIndicators.alertFade", 2, function()
     if alertToken == token and alertFrame and alertFrame:IsShown() and not editMode.active then alertFrame.fade:Play() end
   end, "combatIndicators")

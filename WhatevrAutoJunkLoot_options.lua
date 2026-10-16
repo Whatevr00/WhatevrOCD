@@ -87,6 +87,10 @@ function junk:RegisterSettings()
   end
 
   core.SettingsHelpers:AddHeader(category, "General")
+  addCheckbox("WHATEVROCD_MERCHANT_REPAIR", "Automatically Repair", "autoRepair", true,
+    "Repairs once per merchant visit and combines the result with the junk-sale summary.")
+  addCheckbox("WHATEVROCD_MERCHANT_GUILD_REPAIR", "Prefer Guild Repair Funds", "repairGuildFunds", true,
+    "Uses guild funds when the balance and allowance cover the repair; otherwise uses personal gold.")
   addCheckbox(
     "WHATEVROCD_JUNK_AUTO_SELL", "Auto Sell Marked Junk", "autoSell", true,
     "Automatically sells items selected by these rules when you visit a merchant."
@@ -146,14 +150,8 @@ function junk:RegisterSettings()
   addButtonRow(category, {
     leftText = "Export Warband List",
     leftCallback = function() junk:ShowExport("warband") end,
-    rightText = "Import Warband List",
-    rightCallback = function() junk:ShowImport("warband") end,
-  })
-  addButtonRow(category, {
-    leftText = "Export Character List",
-    leftCallback = function() junk:ShowExport("character") end,
-    rightText = "Import Character List",
-    rightCallback = function() junk:ShowImport("character") end,
+    rightText = "Export Character List",
+    rightCallback = function() junk:ShowExport("character") end,
   })
   Settings.RegisterAddOnCategory(category)
   settingsRegistered = true

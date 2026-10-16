@@ -84,7 +84,10 @@ local function report(run)
   local stats = run.stats
   local skipped = stats.failed
   for _, count in pairs(stats.protected) do skipped = skipped + count end
-  if stats.sold == 0 and skipped == 0 then return end
+  if stats.sold == 0 and skipped == 0 then
+    if core.MerchantRepair then core.MerchantRepair:PublishSales("") end
+    return
+  end
 
   local parts = {}
   if stats.sold > 0 then
@@ -110,11 +113,17 @@ local function report(run)
     if stats.failed > 0 then reasons[#reasons + 1] = stats.failed .. " failed or unresolved" end
     parts[#parts + 1] = ("skipped %d (%s)"):format(skipped, table.concat(reasons, ", "))
   end
-  core:Print(table.concat(parts, "; ") .. ".", "Auto Junk Loot")
+  local text=table.concat(parts,"; ")
+  if core.MerchantRepair and core.MerchantRepair:PublishSales(text) then return end
+  core:Print(text .. ".", "Auto Junk Loot")
 end
 
 local finishRun
 local processNext
+
+local function queueProcess(run)
+  core:Defer("autoJunkSeller.process", 0, function() processNext(run) end, DEFER_OWNER)
+end
 
 local function scanBags(run)
   run.stats = newStats()
@@ -189,6 +198,7 @@ local function rescan(run)
 end
 
 local function advance(run, sold)
+  core:CancelDeferred("autoJunkSeller.pending")
   local pending = run.pending
   if sold and pending then
     run.stats.sold = run.stats.sold + 1
@@ -196,7 +206,8 @@ local function advance(run, sold)
   end
   run.pending = nil
   run.queueIndex = run.queueIndex + 1
-  processNext(run)
+  -- Yield between confirmed sales, including immediately acknowledged moves.
+  queueProcess(run)
 end
 
 local function pendingChanged(pending)
@@ -220,8 +231,9 @@ function seller:CheckPending()
     if not entryStillMatches(pending, info) then
       advance(run, false)
     elseif safeField(info, "isLocked") ~= true then
+      core:CancelDeferred("autoJunkSeller.pending")
       run.pending = nil
-      processNext(run)
+      queueProcess(run)
     end
     return
   end

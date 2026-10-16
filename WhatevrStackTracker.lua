@@ -30,11 +30,13 @@ local initialized = false
 local enabled = false
 local inventoryUpdatePending = false
 local inventoryListenerRegistered = false
+local database
 
 local SafeCall = assert(core.SafeCall, "WhatevrOCD safe call helper must load first")
 local SafeMethod = assert(core.SafeMethod, "WhatevrOCD safe method helper must load first")
 
 local function GetDatabase()
+  if database then return database end
   WhatevrOCDDB = WhatevrOCDDB or {}
   WhatevrOCDDB.stackTracker = type(WhatevrOCDDB.stackTracker) == "table" and WhatevrOCDDB.stackTracker or {}
   local db = WhatevrOCDDB.stackTracker
@@ -45,7 +47,7 @@ local function GetDatabase()
     db.countScope = DEFAULT_COUNT_SCOPE
   end
   local itemID = tonumber(db.trackedItemID)
-  db.trackedItemID = itemID and itemID > 0 and itemID == math.floor(itemID) and itemID or nil
+  db.trackedItemID = itemID and itemID > 0 and itemID < math.huge and itemID == math.floor(itemID) and itemID or nil
   if type(db.buttonPos) == "table"
     and VALID_POINTS[db.buttonPos.point]
     and VALID_POINTS[db.buttonPos.relativePoint] then
@@ -66,6 +68,7 @@ local function GetDatabase()
     trackedItemID=true,
     buttonPos=true,
   })
+  database = db
   return db
 end
 
@@ -278,6 +281,12 @@ local function UpdateCooldown()
   end
 end
 
+-- GetItemInfo's icon is its tenth result; SafeCall intentionally returns eight.
+local function ReadItemMetadata(itemID)
+  local name, link, quality, _, _, _, _, _, _, icon = C_Item.GetItemInfo(itemID)
+  return name, link, quality, icon
+end
+
 local function RefreshItemMetadata(requestLoad)
   itemLoadFailed = false
   if not trackedItemID then
@@ -285,9 +294,17 @@ local function RefreshItemMetadata(requestLoad)
     UpdateIcon()
     return
   end
-  local instantOK, resolvedID, _, _, _, instantIcon = SafeCall(C_Item and C_Item.GetItemInfoInstant, trackedItemID)
-  local infoOK, name, link, quality, _, _, _, _, _, _, infoIcon = SafeCall(C_Item and C_Item.GetItemInfo, trackedItemID)
-  local iconOK, fallbackIcon = SafeCall(C_Item and C_Item.GetItemIconByID, trackedItemID)
+  local getInfo = C_Item and C_Item.GetItemInfo
+  local infoOK, name, link, quality, infoIcon = SafeCall(type(getInfo) == "function" and ReadItemMetadata or nil, trackedItemID)
+  if not infoOK then name, link, quality, infoIcon = nil, nil, nil, nil end
+  local instantOK, resolvedID, instantIcon, iconOK, fallbackIcon
+  if not infoIcon then
+    local read, itemID, _, _, _, icon = SafeCall(C_Item and C_Item.GetItemInfoInstant, trackedItemID)
+    instantOK, resolvedID, instantIcon = read, itemID, icon
+    if not instantOK then resolvedID, instantIcon = nil, nil end
+    if not instantIcon then iconOK, fallbackIcon = SafeCall(C_Item and C_Item.GetItemIconByID, trackedItemID) end
+    if not iconOK then fallbackIcon = nil end
+  end
   if not instantOK and not infoOK and not iconOK then itemLoadFailed = true; return end
   trackedItemName, trackedItemLink, trackedItemQuality = name, link, quality
   trackedItemIcon = infoIcon or (resolvedID and instantIcon) or fallbackIcon

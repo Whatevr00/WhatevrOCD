@@ -21,6 +21,16 @@ local candidateMaps = {}
 local preloadRequested = {}
 local itemLevels = {}
 local pendingItems = {}
+local policies={}
+if core.CachePolicies then
+  policies.maps=core.CachePolicies:Register("quests.maps",candidateMaps,128)
+  policies.preloads=core.CachePolicies:Register("quests.preloads",preloadRequested,2048)
+  policies.levels=core.CachePolicies:Register("quests.itemLevels",itemLevels,2048)
+  policies.pending=core.CachePolicies:Register("quests.pendingItems",pendingItems,256,function() return true end)
+end
+local function ReadCache(policy,entries,key) if policy then return policy:Get(key) end return entries[key] end
+local function StoreCache(policy,entries,key,value) if policy then return policy:Set(key,value) end entries[key]=value; return true end
+local function RemoveCached(policy,entries,key) if policy then policy:Remove(key) else entries[key]=nil end end
 
 local SafeCall = assert(core.SafeCallValues, "WhatevrOCD safe value helpers must load first")
 
@@ -40,7 +50,8 @@ end
 
 function Model:GetCandidateMaps(displayMapID)
   if not displayMapID then return {} end
-  if candidateMaps[displayMapID] then return candidateMaps[displayMapID] end
+  local cached=ReadCache(policies.maps,candidateMaps,displayMapID)
+  if cached then return cached end
 
   local result = { displayMapID }
   local added = { [displayMapID] = true }
@@ -61,7 +72,7 @@ function Model:GetCandidateMaps(displayMapID)
   end
 
   table.sort(result)
-  candidateMaps[displayMapID] = result
+  StoreCache(policies.maps,candidateMaps,displayMapID,result)
   return result
 end
 
@@ -77,7 +88,7 @@ local function RequestRewardData(questID)
   if InCombatLockdown and InCombatLockdown() then return end
   if C_TaskQuest and C_TaskQuest.RequestPreloadRewardData then
     local succeeded = pcall(C_TaskQuest.RequestPreloadRewardData, questID)
-    if succeeded then preloadRequested[questID] = true end
+    if succeeded then StoreCache(policies.preloads,preloadRequested,questID,true) end
   end
 end
 
@@ -92,18 +103,26 @@ local function IsEquippableReward(itemID)
   return classID == Enum.ItemClass.Gem and subclassID == Enum.ItemGemSubclass.Artifactrelic
 end
 
-local function GetRewardItemLevel(questID, rewardIndex, itemID)
-  if not IsEquippableReward(itemID) then return nil end
+local function RequestItemData(itemID)
+  if not itemID or pendingItems[itemID] then return end
+  if C_Item and type(C_Item.RequestLoadItemDataByID) == "function" then
+    if not StoreCache(policies.pending,pendingItems,itemID,true) then return end
+    if not pcall(C_Item.RequestLoadItemDataByID, itemID) then RemoveCached(policies.pending,pendingItems,itemID) end
+  end
+end
+
+local function GetRewardItemLevel(questID, rewardIndex, itemID, equippable)
+  if not equippable then return nil end
   local key = string.format("%d:%d:%d", questID, rewardIndex, itemID)
-  if itemLevels[key] ~= nil then return itemLevels[key] or nil end
+  local cached=ReadCache(policies.levels,itemLevels,key)
+  if cached~=nil then return cached or nil end
 
   local link = SafeCall(GetQuestLogItemLink, "reward", rewardIndex, questID)
   local level = link and SafeCall(C_Item.GetDetailedItemLevelInfo, link)
   if level then
-    itemLevels[key] = level
+    StoreCache(policies.levels,itemLevels,key,level)
   else
-    pendingItems[itemID] = true
-    if C_Item.RequestLoadItemDataByID then SafeCall(C_Item.RequestLoadItemDataByID, itemID) end
+    RequestItemData(itemID)
   end
   return level
 end
@@ -121,7 +140,7 @@ local function AddItemRewards(rewards, questID)
     local name, texture, quantity, quality, _, itemID = SafeCall(GetQuestLogRewardInfo, index, questID)
     if name and texture then
       local equippable = IsEquippableReward(itemID)
-      local itemLevel = GetRewardItemLevel(questID, index, itemID)
+      local itemLevel = GetRewardItemLevel(questID, index, itemID, equippable)
       local r, g, b = GetQualityColor(quality)
       rewards[#rewards + 1] = {
         kind = "item",
@@ -136,10 +155,7 @@ local function AddItemRewards(rewards, questID)
       }
     else
       pending = true
-      if itemID and C_Item and C_Item.RequestLoadItemDataByID then
-        pendingItems[itemID] = true
-        SafeCall(C_Item.RequestLoadItemDataByID, itemID)
-      end
+      RequestItemData(itemID)
     end
   end
   return pending
@@ -279,12 +295,14 @@ function Model:Collect(displayMapID, searchText, adapter)
   searchText = string.lower(searchText or "")
   local entries = {}
   local byQuestID = {}
+  local seenQuestIDs = {}
 
   for _, queryMapID in ipairs(self:GetCandidateMaps(displayMapID)) do
     local quests = SafeCall(C_TaskQuest.GetQuestsOnMap, queryMapID) or {}
     for _, info in ipairs(quests) do
       local questID = SafeField(info, "questID")
-      if questID and not byQuestID[questID] then
+      if questID and not seenQuestIDs[questID] then
+        seenQuestIDs[questID] = true
         local entry = BuildEntry(info, queryMapID, searchText, adapter)
         if entry then
           byQuestID[questID] = entry
@@ -335,23 +353,27 @@ end
 
 function Model:InvalidateQuest(questID)
   if questID then
-    preloadRequested[questID] = nil
+    RemoveCached(policies.preloads,preloadRequested,questID)
     for key in pairs(itemLevels) do
-      if string.find(key, "^" .. questID .. ":") then itemLevels[key] = nil end
+      if string.find(key, "^" .. questID .. ":") then RemoveCached(policies.levels,itemLevels,key) end
     end
   end
 end
 
 function Model:ConsumePendingItem(itemID)
   if not itemID or not pendingItems[itemID] then return false end
-  pendingItems[itemID] = nil
+  RemoveCached(policies.pending,pendingItems,itemID)
   for key in pairs(itemLevels) do
-    if string.find(key, ":" .. itemID .. "$") then itemLevels[key] = nil end
+    if string.find(key, ":" .. itemID .. "$") then RemoveCached(policies.levels,itemLevels,key) end
   end
   return true
 end
 
 function Model:ClearVolatileCaches()
+  if policies.maps then
+    for _,policy in pairs(policies) do policy:Clear() end
+    return
+  end
   wipe(candidateMaps)
   wipe(preloadRequested)
   wipe(itemLevels)

@@ -35,6 +35,7 @@ local notificationRetryScheduled = false
 local notificationRetryAttempts = 0
 local notificationFirstError
 local notificationLastError
+local notificationsDispatching = false
 
 local function Pack(...)
   return { n=select("#", ...), ... }
@@ -80,6 +81,31 @@ function Ownership:GetOwner(itemID)
   if junk and junk.IsManualJunk and junk:IsManualJunk(itemID) then
     return self.Owner.JUNK
   end
+end
+
+function Ownership:GetExplanation(value)
+  local itemID=core:ParseItemID(value)
+  if not itemID then return nil end
+  local owner=self:GetOwner(itemID)
+  local detail={itemID=itemID,owner=owner,label="Unassigned",text="No saved assignment. Automatic junk rules are evaluated at the item's bag slot."}
+  if owner==self.Owner.RESTOCKING then
+    local rule=core.Restocking:GetRules()[itemID]
+    detail.label,detail.tab="Restocking","restocking"
+    detail.text=("Keep %d carried; use %s bank. Protected from junk sales and deposit-list reassignment."):format(rule.target,rule.bank=="personal" and "personal" or "Warband")
+  elseif owner==self.Owner.BANK then
+    local bank=core.AutoBankDeposit:GetItemSet("warband")[itemID] and "warband" or "personal"
+    detail.label,detail.tab="Deposits","deposits"
+    detail.text=(bank=="warband" and "Warband" or "Personal").." deposit list. Protected from junk sales."
+    if not core.AutoBankDeposit:IsDestinationEnabled(bank) then detail.text=detail.text.." This destination is paused." end
+  elseif owner==self.Owner.JUNK then
+    local scope=core.AutoJunkLoot:GetList("warband")[itemID] and "Warband" or "Character"
+    detail.label,detail.tab="Junk","junk"
+    detail.text=scope.." manual junk list. Refund, bag-exclusion, and equipment-set protections still apply."
+  end
+  if owner and core.InventoryManager and not core.InventoryManager:IsEnabled() then
+    detail.text=detail.text.." Inventory automation is paused; the saved assignment still takes priority."
+  end
+  return detail
 end
 
 function Ownership:Release(itemID, owner)
@@ -195,6 +221,7 @@ function Ownership:UnregisterListener(key, callback)
   if callback ~= nil and listeners[key] ~= callback then return false end
   if listeners[key] == nil then return false end
   listeners[key] = nil
+  failedNotifications[key] = nil
   return true
 end
 
@@ -217,7 +244,7 @@ local function ScheduleNotificationRetry()
   end, "itemOwnership")
 end
 
-DispatchNotifications = function(affectedItems, retryNotifications)
+local function DispatchNotificationBatch(affectedItems, retryNotifications)
   local snapshot = {}
   if retryNotifications then
     for key, notificationItems in pairs(retryNotifications) do
@@ -232,13 +259,19 @@ DispatchNotifications = function(affectedItems, retryNotifications)
   end
   table.sort(snapshot, function(left, right) return left.key < right.key end)
   for _, listener in ipairs(snapshot) do
-    local succeeded, message = xpcall(function() listener.callback(listener.items) end, Traceback)
-    if not succeeded then
-      notificationLastError = tostring(message)
-      if not notificationFirstError then notificationFirstError = notificationLastError; ReportError(notificationFirstError) end
-      local queuedItems = failedNotifications[listener.key] or {}
-      for itemID, owner in pairs(listener.items) do queuedItems[itemID] = owner end
-      failedNotifications[listener.key] = queuedItems
+    -- A fresh notification supersedes older failures for the same items, but
+    -- must retain failed changes to other items until they are delivered.
+    if listeners[listener.key] == listener.callback then
+      local items = {}
+      for itemID, owner in pairs(failedNotifications[listener.key] or {}) do items[itemID] = owner end
+      for itemID, owner in pairs(listener.items) do items[itemID] = owner end
+      failedNotifications[listener.key] = nil
+      local succeeded, message = xpcall(function() listener.callback(items) end, Traceback)
+      if not succeeded and listeners[listener.key] == listener.callback then
+        notificationLastError = tostring(message)
+        if not notificationFirstError then notificationFirstError = notificationLastError; ReportError(notificationFirstError) end
+        failedNotifications[listener.key] = items
+      end
     end
   end
   if next(failedNotifications) then
@@ -248,9 +281,22 @@ DispatchNotifications = function(affectedItems, retryNotifications)
   end
 end
 
+DispatchNotifications = function(affectedItems, retryNotifications)
+  notificationsDispatching = true
+  DispatchNotificationBatch(affectedItems, retryNotifications)
+  -- Deliver reentrant changes after the current batch reaches every listener,
+  -- so a later listener never sees old ownership after receiving newer state.
+  while transactionDepth == 0 and next(pendingNotifications) do
+    local items = pendingNotifications
+    pendingNotifications = {}
+    DispatchNotificationBatch(items)
+  end
+  notificationsDispatching = false
+end
+
 function Ownership:NotifyReconciled(affectedItems)
   if not next(affectedItems or {}) then return end
-  if transactionDepth > 0 then
+  if transactionDepth > 0 or notificationsDispatching then
     for itemID, owner in pairs(affectedItems) do pendingNotifications[itemID] = owner end
     return
   end

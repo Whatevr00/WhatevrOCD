@@ -6,10 +6,6 @@ core.Restocking = restocking
 
 local characterDB
 
-local function withOwnershipTransaction(callback)
-  return core.ItemOwnership:WithTransaction(callback)
-end
-
 local function validateRule(itemID, rule)
   if type(itemID) ~= "number" or itemID < 1 or itemID % 1 ~= 0 or type(rule) ~= "table" then return nil end
   local target = math.floor(tonumber(rule.target) or 0)
@@ -87,7 +83,9 @@ function restocking:SetTarget(value, target)
   target = math.floor(tonumber(target) or 0)
   local rule = itemID and self:GetRules()[itemID]
   if not rule or target < 1 then return false end
+  if rule.target==target then return true end
   rule.target = target
+  if core.ItemOwnership.NotifyReconciled then core.ItemOwnership:NotifyReconciled({[itemID]="restocking"}) end
   return true
 end
 
@@ -95,50 +93,8 @@ function restocking:SetBank(value, bank)
   local itemID = core:ParseItemID(value)
   local rule = itemID and self:GetRules()[itemID]
   if not rule or (bank ~= "personal" and bank ~= "warband") then return false end
+  if rule.bank==bank then return true end
   rule.bank = bank
+  if core.ItemOwnership.NotifyReconciled then core.ItemOwnership:NotifyReconciled({[itemID]="restocking"}) end
   return true
-end
-
-function restocking:ExportRules()
-  local itemIDs = {}
-  for itemID in pairs(self:GetRules()) do itemIDs[#itemIDs + 1] = itemID end
-  table.sort(itemIDs)
-  local lines = {}
-  for _, itemID in ipairs(itemIDs) do
-    local rule = self:GetRules()[itemID]
-    lines[#lines + 1] = ("%d,%d,%s"):format(itemID, rule.target, rule.bank)
-  end
-  return table.concat(lines, "\n")
-end
-
-function restocking:ImportRules(text)
-  local parsed, invalid = {}, 0
-  for line in tostring(text or ""):gmatch("[^\r\n]+") do
-    local itemText, targetText, bank = line:match("^%s*([^,]+)%s*,%s*(%d+)%s*,%s*(%a+)%s*$")
-    local itemID, target = core:ParseItemID(itemText), tonumber(targetText)
-    bank = bank and bank:lower()
-    if itemID and target and target >= 1 and (bank == "personal" or bank == "warband") then
-      parsed[itemID] = { target = math.floor(target), bank = bank }
-    elseif line:match("%S") then
-      invalid = invalid + 1
-    end
-  end
-
-  local result = { added = 0, updated = 0, duplicate = 0, invalid = invalid, changed = {} }
-  local rules = self:GetRules()
-  withOwnershipTransaction(function()
-    for itemID, imported in pairs(parsed) do
-      local current = rules[itemID]
-      if not current then
-        result.added = result.added + 1
-      elseif current.target == imported.target and current.bank == imported.bank then
-        result.duplicate = result.duplicate + 1
-      else
-        result.updated = result.updated + 1
-      end
-      self:AddRule(itemID, imported.target, imported.bank)
-      result.changed[#result.changed + 1] = itemID
-    end
-  end)
-  return result
 end

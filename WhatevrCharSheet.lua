@@ -51,15 +51,17 @@ function Controller:Flush()
         return
     end
 
-    local dirty = self.dirty
-    if dirty.all then
+    -- Detach this batch before refreshing: hooks can request another refresh.
+    local dirty, equipmentSlots = self.dirty, self.dirtyEquipmentSlots
+    self.dirty, self.dirtyEquipmentSlots = {}, {}
+    if dirty.settings then CharacterSheet.UI:ClearAllSignatures() end
+    if dirty.all or dirty.settings then
         CharacterSheet.Integrations:RefreshAllVisible()
-        ResetDirtyState(self)
         return
     end
 
     if dirty.character then
-        local slots = next(self.dirtyEquipmentSlots) and self.dirtyEquipmentSlots or nil
+        local slots = next(equipmentSlots) and equipmentSlots or nil
         CharacterSheet.UI:RefreshCharacterSlots(slots)
     end
     if dirty.bags then
@@ -74,15 +76,10 @@ function Controller:Flush()
     if dirty.baganator then
         CharacterSheet.Integrations:RefreshBaganator()
     end
-    if dirty.settings then
-        CharacterSheet.UI:ClearAllSignatures()
-        CharacterSheet.Integrations:RefreshAllVisible()
-    end
     if dirty.background then
         CharacterSheet.UI:HideBackground()
     end
 
-    ResetDirtyState(self)
 end
 
 local eventFrame = CreateFrame("Frame")
@@ -113,7 +110,8 @@ local function DispatchEvent(_, event, ...)
         Controller:InvalidateDisplayCache()
         CharacterSheet.Integrations:InitializeAvailable()
         Controller:Request("all")
-    elseif event == "PLAYER_EQUIPMENT_CHANGED" then
+    elseif event == "PLAYER_EQUIPMENT_CHANGED" or event == "SOCKET_INFO_UPDATE" or event == "PLAYER_LEVEL_UP"
+        or (event == "UNIT_INVENTORY_CHANGED" and (...) == "player") then
         Controller:InvalidateDisplayCache()
         Controller:Request("character")
         Controller:Request("flyout")
@@ -155,6 +153,8 @@ local function RegisterEvents()
     local events = {
         "PLAYER_ENTERING_WORLD",
         "PLAYER_EQUIPMENT_CHANGED",
+        "SOCKET_INFO_UPDATE",
+        "PLAYER_LEVEL_UP",
         "BAG_UPDATE_DELAYED",
         "LOOT_OPENED",
         "LOOT_SLOT_CLEARED",
@@ -168,6 +168,7 @@ local function RegisterEvents()
     for _, event in ipairs(events) do
         eventFrame:RegisterEvent(event)
     end
+    eventFrame:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player")
     Controller.eventsRegistered = true
 end
 

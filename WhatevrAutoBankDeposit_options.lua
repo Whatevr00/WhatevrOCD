@@ -42,14 +42,8 @@ function bankDeposit:RegisterSettings()
   addButtonRow(category, {
     leftText = "Export Warband List",
     leftCallback = function() bankDeposit:ShowExport("warband") end,
-    rightText = "Import Warband List",
-    rightCallback = function() bankDeposit:ShowImport("warband") end,
-  })
-  addButtonRow(category, {
-    leftText = "Export Personal List",
-    leftCallback = function() bankDeposit:ShowExport("personal") end,
-    rightText = "Import Personal List",
-    rightCallback = function() bankDeposit:ShowImport("personal") end,
+    rightText = "Export Personal List",
+    rightCallback = function() bankDeposit:ShowExport("personal") end,
   })
   Settings.RegisterAddOnCategory(category)
   settingsRegistered = true

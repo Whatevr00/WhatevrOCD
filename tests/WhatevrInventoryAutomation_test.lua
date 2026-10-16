@@ -104,7 +104,7 @@ local function Frame(name)
   function value:SetText(text) self.text = text end
   function value:GetText() return self.text or "" end
   function value:CreateFontString() return Frame() end
-  for _, method in ipairs({ "SetJustifyH", "SetAutoFocus", "SetMultiLine", "SetFontObject", "SetFocus", "HighlightText", "HideCharCount" }) do
+  for _, method in ipairs({ "SetJustifyH", "SetAutoFocus", "SetMaxLetters", "SetMultiLine", "SetFontObject", "SetFocus", "HighlightText", "HideCharCount" }) do
     value[method] = function() end
   end
   return value
@@ -221,22 +221,6 @@ core.AutoJunkLoot.Rules = { RefreshAll=function() error("ownership must not disc
 ownershipListener({ [503]="restocking" })
 Check(junkRefreshes == 1, "ownership changes must refresh classification without clearing metadata")
 
-local importAttempts = 0
-core.InventoryManager:ShowImport({
-  title="Import", instructions="Paste data", actionText="Import",
-  import=function()
-    importAttempts = importAttempts + 1
-    if importAttempts == 1 then error("simulated import failure") end
-    return { imported=2 }
-  end,
-  summary=function(result) return ("Imported %d entries."):format(result.imported) end,
-})
-local transfer = createdFrames.WhatevrOCD_InventoryTransfer
-Check(pcall(transfer.action.scripts.OnClick), "an import exception must be contained by the dialog")
-Check(transfer.instructions.text:find("Import failed", 1, true), "an import failure must leave actionable feedback in the dialog")
-transfer.action.scripts.OnClick()
-Check(transfer.instructions.text == "Imported 2 entries.", "a failed import must remain retryable in the same dialog")
-
 C_Item.GetItemInfo = function() return nil end
 core.InventoryManager:GetItemDisplay(504)
 managerEventFrame.scripts.OnEvent(managerEventFrame, "ITEM_DATA_LOAD_RESULT", 504, false)
@@ -267,6 +251,11 @@ registeredModule:OnDisable()
 failSlash = nil
 
 Check(core.InventoryManager:GetItemDisplay("not-an-item") == nil, "the shared display cache must reject invalid item IDs")
+
+local stableDisplay = core.InventoryManager:GetItemDisplay(503)
+core.InventoryManager:HandleItemDataResult(503, true)
+Check(core.InventoryManager:GetItemDisplay(503) == stableDisplay,
+  "tooltip item-data events must preserve completed display cache entries")
 
 Enum = { ItemQuality={ Uncommon=2 } }
 WhatevrOCDDB = { junkSeller={ neverSell={ [999]=true }, warbandJunk={} } }

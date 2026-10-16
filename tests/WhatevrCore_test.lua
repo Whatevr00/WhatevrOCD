@@ -24,6 +24,9 @@ end
 local core = {}
 assert(loadfile("WhatevrOCD.lua"))("WhatevrOCDTest", core)
 Check(core:ParseItemID("|Hitem:321:0|h[Test]|h") == 321, "core item parsing must accept links")
+Check(core:ParseItemID(math.huge) == nil and core:ParseItemID(-math.huge) == nil
+  and core:ParseItemID(0/0) == nil and core:ParseItemID(string.rep("9", 400)) == nil,
+  "item IDs must reject non-finite numbers and overflowing numeric strings")
 local safeObject={ Read=function() return "visible",nil,{ secret=true } end }
 Check(core.SafeMethod(safeObject,"Read") == false,"safe object calls must reject secret values in any return position")
 Check(core.SafeField({ value={ secret=true } },"value") == false,"safe field reads must reject secret values")

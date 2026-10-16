@@ -92,11 +92,24 @@ core.generalSettings.DISCOVERED = {
   settingsCategory="automation", settingsSection="Quests and NPC Interaction", order=1,
   get=function() return true end, set=function() end,
 }
+function domains:RegisterDomain(id, _, values) self.definitions[id]={defaults=values} end
+function domains:RegisterController() end
+for _, file in ipairs({"WhatevrLeatrix_data.lua", "WhatevrQualityOfLife.lua", "WhatevrAudio.lua", "WhatevrAppearance.lua", "WhatevrDressingRoom.lua", "WhatevrQueueTimers.lua"}) do
+  assert(loadfile(file))("WhatevrOCD", core)
+end
 assert(loadfile("WhatevrFeatureDomains_options.lua"))("WhatevrOCD", core)
 domains:RegisterSettings()
 local found
 for _, entry in ipairs(checkboxes) do if entry.label == "Automatically Discovered" and entry.category == "Automation" then found=true end end
 Check(found, "settings metadata must automatically place registered settings in the declared section")
+local migrated={}
+for _, entry in ipairs(checkboxes) do migrated[entry.category .. ":" .. entry.label]=true end
+Check(migrated["Blizzard UI:Maximum Camera Zoom"] and migrated["Blizzard UI:Set Weather Density"]
+  and migrated["Blizzard UI:Disable Preview Combat Animation"] and migrated["HUD Indicators:Queue Entry Countdowns"]
+  and migrated["Audio:Follow System Audio Output"] and migrated["Appearance:Remove Selected Transformations"]
+  and migrated["Dressing Room:Enhance Dressing Room"], "All migrated features must expose settings in their intended categories")
+for _, group in ipairs(core.LeatrixPreset.sounds) do Check(migrated["Audio:" .. group.label], "Every selected sound group must be configurable") end
+for _, group in ipairs(core.LeatrixPreset.transforms) do Check(migrated["Appearance:" .. group.label], "Every selected transform group must be configurable") end
 
 local attempts = 0
 Settings.RegisterAddOnCategory = function() attempts = attempts + 1; if attempts == 1 then error("simulated currency settings failure") end end

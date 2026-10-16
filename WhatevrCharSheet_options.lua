@@ -33,6 +33,12 @@ function Options:Register()
     end
 
     local category = Settings.RegisterVerticalLayoutSubcategory(root, "Character Sheet")
+    SettingsHelpers:AddCheckbox(category,"WHATEVROCD_EQUIPMENT_WARNINGS","Missing Enchant and Socket Warnings",true,
+        function() return CharacterSheet.db.equipmentWarnings~=false end,
+        function(value)
+            CharacterSheet.db.equipmentWarnings=value==true
+            if CharacterSheet.Controller then CharacterSheet.Controller:Request("settings") end
+        end,"Marks current-expansion equipped items at maximum level. Hover the marker for details.")
     SettingsHelpers:AddHeader(category, "Rarity Icons")
 
     local function RegisterTrackSetting(track)

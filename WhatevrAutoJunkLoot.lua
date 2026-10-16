@@ -16,9 +16,11 @@ local function onEventUnsafe(self, event, ...)
   end
 
   if event == "MERCHANT_SHOW" then
+    if core.MerchantRepair then core.MerchantRepair:StartVisit() end
     junk:UpdateMerchantButton()
     if not InCombatLockdown() then junk.Seller:ScheduleStart() end
   elseif event == "MERCHANT_CLOSED" or event == "PLAYER_REGEN_DISABLED" then
+    if core.MerchantRepair then core.MerchantRepair:EndVisit() end
     junk.Seller:Cancel()
   elseif event == "BAG_UPDATE_DELAYED" or event == "ITEM_UNLOCKED" then
     junk.Seller:CheckPending()
@@ -67,6 +69,7 @@ local function disableRuntime()
   if not runtimeEnabled then return end
   runtimeEnabled = false
   junk.enabled = false
+  if core.MerchantRepair then core.MerchantRepair:EndVisit() end
   junk.Seller:Cancel()
   eventFrame:UnregisterAllEvents()
   eventFrame:SetScript("OnEvent", nil)

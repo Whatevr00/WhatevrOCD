@@ -277,12 +277,13 @@ end
 
 function core:ParseItemID(value)
   if type(value) == "number" then
+    if IsSecretValue(value) or value ~= value or value == math.huge or value == -math.huge then return nil end
     value = math.floor(value)
     return value > 0 and value or nil
   end
-  if type(value) ~= "string" then return nil end
+  if type(value) ~= "string" or IsSecretValue(value) then return nil end
   local itemID = tonumber(value:match("|Hitem:(%d+):") or value:match("item:(%d+)") or value:match("^%s*(%d+)%s*$"))
-  return itemID and itemID > 0 and math.floor(itemID) or nil
+  return itemID and itemID > 0 and itemID < math.huge and math.floor(itemID) or nil
 end
 
 function core:RegisterInventoryBatchListener(id, handler)

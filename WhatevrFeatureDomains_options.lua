@@ -108,6 +108,15 @@ local function RegisterBlizzardUI(root)
   RegisteredSettings(category,"blizzardUI","Social")
   Header(category,"Mouse and Camera")
   RegisteredSettings(category,"blizzardUI","Mouse and Camera")
+  if domains.definitions.qualityOfLife then
+    Checkbox(category,"qualityOfLife","maxCameraZoom","Maximum Camera Zoom","Allows the camera to zoom out to a distance factor of 2.6.")
+    Header(category,"Environment")
+    local weather=Checkbox(category,"qualityOfLife","weather","Set Weather Density","Controls weather density in the world and raids.")
+    local density=Slider(category,"qualityOfLife","weatherDensity","Weather Density",0,3,1,"0: Off; 1: Low; 2: Medium; 3: High.")
+    Link(density,weather,function() return domains:Get("qualityOfLife","weather") end)
+    Header(category,"Trading Post")
+    Checkbox(category,"qualityOfLife","tradingPost","Disable Preview Combat Animation","Keeps the Trading Post combat-animation checkbox unchecked by default.")
+  end
   Header(category,"Auction House")
   RegisteredSettings(category,"blizzardUI","Auction House")
   Header(category,"Unit Frames")
@@ -169,6 +178,7 @@ local function RegisterCombatIndicators(root)
   local border=Slider(category,"combatIndicators","spellCooldownBorder","Border Size",1,6,1,"Square icon border thickness.")
   for _,child in ipairs({zoom,square,border}) do Link(child,cooldown,function() return domains:Get("combatIndicators","spellCooldownIndicator") end) end
   Header(category,"Utility Indicators")
+  RegisteredSettings(category,"combatIndicators","Utility Indicators")
   local mount=Checkbox(category,"combatIndicators","mountableIndicator","Mountable Area Indicator","Shows an icon when the general mount ability is usable.")
   local hideMounted=Checkbox(category,"combatIndicators","mountHideWhenMounted","Hide When Mounted","Hides the indicator while mounted or in a travel form.")
   local hideCombat=Checkbox(category,"combatIndicators","mountHideInCombat","Hide in Combat","Hides the indicator while in combat.")
@@ -204,6 +214,55 @@ local function RegisterIntegrations(root)
   return true
 end
 
+local function RegisterAudio(root)
+  if registeredCategories.audio or not domains.definitions.audio then return true end
+  local category=NewCategory(root,"Audio")
+  Header(category,"Output and Emotes")
+  Checkbox(category,"audio","syncOutput","Follow System Audio Output","Follows changes to your system's default output device. Sound restarts are deferred during movies and cinematics.")
+  Checkbox(category,"audio","restedEmotes","Silence Rested Emotes","Silences emotes while resting, in pet battles, and in selected social areas.")
+  for _, kind in ipairs({"game", "mount"}) do
+    local key=kind=="game" and "gameSounds" or "mountSounds"
+    local label=kind=="game" and "Game Sounds" or "Mount Sounds"
+    Header(category,label)
+    local parent=Checkbox(category,"audio",key,"Mute " .. label,"Mutes the selected sound categories below.")
+    for _, group in ipairs(core.LeatrixPreset.sounds) do
+      if group.kind==kind then
+        local child=Checkbox(category,"audio",group.key,group.label,"Mutes this category's sound files.")
+        Link(child,parent,function() return domains:Get("audio",key) end)
+      end
+    end
+  end
+  Settings.RegisterAddOnCategory(category)
+  registeredCategories.audio=true
+  return true
+end
+
+local function RegisterAppearance(root)
+  if registeredCategories.appearance or not domains.definitions.appearance then return true end
+  local category=NewCategory(root,"Appearance")
+  local parent=Checkbox(category,"appearance","removeTransforms","Remove Selected Transformations","Removes selected profession appearances and toy/holiday transformations outside combat. Fishing equipment remains visible while fishing.")
+  for _, group in ipairs(core.LeatrixPreset.transforms) do
+    local child=Checkbox(category,"appearance",group.key,group.label,"Removes this transformation when it is applied.")
+    Link(child,parent,function() return domains:Get("appearance","removeTransforms") end)
+  end
+  Settings.RegisterAddOnCategory(category)
+  registeredCategories.appearance=true
+  return true
+end
+
+local function RegisterDressingRoom(root)
+  if registeredCategories.dressingRoom or not domains.definitions.dressingRoom then return true end
+  local category=NewCategory(root,"Dressing Room")
+  local parent=Checkbox(category,"dressingRoom","enabled","Enhance Dressing Room","Adds item controls and adjusts model zoom speed in supported previews.")
+  local buttons=Checkbox(category,"dressingRoom","itemButtons","Individual Item Buttons","Click a slot to remove that item from the dressing-room preview.")
+  local zoom=Slider(category,"dressingRoom","zoomSpeed","Model Zoom Speed",1,10,1,"Model zoom multiplier; 3 matches the migrated 300% setting.")
+  Link(buttons,parent,function() return domains:Get("dressingRoom","enabled") end)
+  Link(zoom,parent,function() return domains:Get("dressingRoom","enabled") end)
+  Settings.RegisterAddOnCategory(category)
+  registeredCategories.dressingRoom=true
+  return true
+end
+
 function domains:RegisterSettings()
   if self.settingsRegistered then return true end
   if not SettingsHelpers:CanRegister(
@@ -212,6 +271,7 @@ function domains:RegisterSettings()
   local root=core.GetRootCategory and core:GetRootCategory()
   if not root then return false end
   RegisterAutomation(root); RegisterBlizzardUI(root); RegisterCombatIndicators(root); RegisterMap(root); RegisterIntegrations(root)
+  RegisterAudio(root); RegisterAppearance(root); RegisterDressingRoom(root)
   self.settingsRegistered=registeredCategories.automation and registeredCategories.blizzardUI
     and registeredCategories.combatIndicators and registeredCategories.map and registeredCategories.integrations
   return self.settingsRegistered == true

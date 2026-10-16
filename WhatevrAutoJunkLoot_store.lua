@@ -12,6 +12,8 @@ local VALID_LIST_SCOPES = { warband=true, character=true }
 local function newAccountDB()
   return {
     autoSell = true,
+    autoRepair = true,
+    repairGuildFunds = true,
     showSummary = true,
     includeArtifactRelics = true,
     includeGreyItems = true,
@@ -68,6 +70,8 @@ function junk:InitializeStore()
   characterDB.characterJunk = validateItemSet(characterDB.characterJunk)
   core:PruneDatabaseTable(accountDB, {
     autoSell=true,
+    autoRepair=true,
+    repairGuildFunds=true,
     showSummary=true,
     includeArtifactRelics=true,
     includeGreyItems=true,
@@ -152,44 +156,6 @@ function junk:ExportItems(scope)
   for itemID in pairs(self:GetList(scope)) do itemIDs[#itemIDs + 1] = itemID end
   table.sort(itemIDs)
   return table.concat(itemIDs, "\n")
-end
-
-function junk:ImportItems(text, scope)
-  if not VALID_LIST_SCOPES[scope] then
-    return { added=0, duplicate=0, conflict=0, invalid=1, changedItems={}, changedScopes={} }
-  end
-  local parsed, invalid = {}, 0
-  for line in tostring(text or ""):gmatch("[^\r\n]+") do
-    local itemID = core:ParseItemID(line)
-    if itemID then
-      parsed[itemID] = true
-    elseif line:match("%S") then
-      invalid = invalid + 1
-    end
-  end
-
-  local added, duplicate, conflict = 0, 0, 0
-  local changedItems, changedScopes = {}, {}
-  core.ItemOwnership:WithTransaction(function()
-    for itemID in pairs(parsed) do
-      local _, wasPresent, scopes, reason = self:AddItem(itemID, scope)
-      if reason == "bank-managed" then
-        conflict = conflict + 1
-      else
-        if wasPresent then duplicate = duplicate + 1 else added = added + 1 end
-        changedItems[#changedItems + 1] = itemID
-        for changedScope in pairs(scopes) do changedScopes[changedScope] = true end
-      end
-    end
-  end)
-  return {
-    added = added,
-    duplicate = duplicate,
-    conflict = conflict,
-    invalid = invalid,
-    changedItems = changedItems,
-    changedScopes = changedScopes,
-  }
 end
 
 function junk:GetSetting(key)

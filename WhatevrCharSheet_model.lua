@@ -15,6 +15,7 @@ local cacheByItemID = {}
 local buildingSnapshots = {}
 local cacheCount = 0
 local accessSerial = 0
+local hits,misses,peak,evictions=0,0,0,0
 local IsSecretValue = issecretvalue or function() return false end
 local TryCall = assert(core.SafeCall, "WhatevrOCD safe call helper must load first")
 
@@ -119,7 +120,7 @@ end
 local function EvictOldEntries()
     local entries = {}
     for itemLink, entry in pairs(cache) do
-        entries[#entries + 1] = { itemLink = itemLink, lastAccess = entry.lastAccess }
+        if not entry.snapshot.pending and not entry.snapshot.equipmentPending then entries[#entries + 1] = { itemLink = itemLink, lastAccess = entry.lastAccess } end
     end
     table.sort(entries, function(left, right)
         return left.lastAccess < right.lastAccess
@@ -128,6 +129,7 @@ local function EvictOldEntries()
     local removeCount = math.min(EVICTION_BATCH, #entries)
     for index = 1, removeCount do
         RemoveCacheEntry(entries[index].itemLink)
+        evictions=evictions+1
     end
 end
 
@@ -222,7 +224,8 @@ function Model:InitializeDatabase()
         end
     end
     core:PruneDatabaseTable(db.themes, trackKeys)
-    core:PruneDatabaseTable(db, { themes=true })
+    if type(db.equipmentWarnings)~="boolean" then db.equipmentWarnings=true end
+    core:PruneDatabaseTable(db, { themes=true, equipmentWarnings=true })
     CharacterSheet.db = db
     return db
 end
@@ -235,10 +238,12 @@ function Model:GetSnapshot(itemLink)
     accessSerial = accessSerial + 1
     local entry = cache[itemLink]
     if entry then
+        hits=hits+1
         entry.lastAccess = accessSerial
         return entry.snapshot
     end
     if buildingSnapshots[itemLink] then return nil end
+    misses=misses+1
 
     if cacheCount >= CACHE_LIMIT then
         EvictOldEntries()
@@ -248,8 +253,10 @@ function Model:GetSnapshot(itemLink)
     local succeeded, snapshot = pcall(BuildSnapshot, itemLink)
     buildingSnapshots[itemLink] = nil
     if not succeeded then error(snapshot, 0) end
+    if cacheCount>=CACHE_LIMIT then return snapshot end -- All retained entries are pending.
     cache[itemLink] = { snapshot = snapshot, lastAccess = accessSerial }
     cacheCount = cacheCount + 1
+    peak=math.max(peak,cacheCount)
     if snapshot.itemID then
         cacheByItemID[snapshot.itemID] = cacheByItemID[snapshot.itemID] or {}
         cacheByItemID[snapshot.itemID][itemLink] = true
@@ -260,7 +267,15 @@ end
 function Model:GetCachedSnapshot(itemLink)
     if type(itemLink) ~= "string" or itemLink == "" then return nil end
     local entry = cache[itemLink]
+    if entry then accessSerial=accessSerial+1; entry.lastAccess=accessSerial; hits=hits+1 end
     return entry and entry.snapshot or nil
+end
+
+if core.CachePolicies then
+    core.CachePolicies.providers["character.itemLinks"]=function()
+        local pending=0; for _,entry in pairs(cache) do if entry.snapshot.pending or entry.snapshot.equipmentPending then pending=pending+1 end end
+        return {id="character.itemLinks",entries=cacheCount,limit=CACHE_LIMIT,peak=peak,pending=pending,hits=hits,misses=misses,evictions=evictions}
+    end
 end
 
 function Model:InvalidateAll()
@@ -290,7 +305,7 @@ function Model:InvalidatePendingItemID(itemID)
     local pendingLinks = {}
     for itemLink in pairs(itemLinks) do
         local entry = cache[itemLink]
-        if entry and entry.snapshot and entry.snapshot.pending then
+        if entry and entry.snapshot and (entry.snapshot.pending or entry.snapshot.equipmentPending) then
             pendingLinks[#pendingLinks + 1] = itemLink
         end
     end

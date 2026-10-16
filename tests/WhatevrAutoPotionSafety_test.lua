@@ -84,4 +84,24 @@ potion:ReconcileMacros()
 Check(statuses.Working.state == "conflict" and edits == 2,
   "items outside the catalogue must not be adopted")
 
+local countReads, selectedBody = {}, nil
+potion.Catalog = {{ name="Efficient", sequenceGroups={"first", "second"}, items={
+  {id=301, name="Disabled", group="first"},
+  {id=302, name="First", group="first"},
+  {id=303, name="Second", group="second"},
+}}}
+potion.IsItemEnabled = function(_, id) return id ~= 301 end
+C_Item.GetItemCount = function(id) countReads[id] = (countReads[id] or 0) + 1; return 1 end
+GetMacroIndexByName = function() return 0 end
+CreateMacro = function(_, _, body) selectedBody = body; return 10 end
+potion:ReconcileMacros()
+Check(selectedBody == "#showtooltip\n/castsequence reset=combat item:302, item:303",
+  "filtering count lookups must preserve sequence selection and priority")
+Check(not countReads[301] and countReads[302] == 1 and countReads[303] == 1,
+  "macro selection must only read counts for enabled items in the requested group")
+countReads = {}
+C_Item.GetItemCount = function(id) countReads[id] = (countReads[id] or 0) + 1; return 0 end
+potion:ReconcileMacros()
+Check(countReads[302] == 1 and countReads[303] == 1,
+  "unowned fallback selection must reuse eligibility without additional count lookups")
 print("WhatevrAutoPotionSafety tests passed")

@@ -84,6 +84,8 @@ local function CreateSlotView(slotName, button)
         button = button,
         itemLevel = itemLevel,
         rank = rank,
+        warningBeforeRank = slotName == "MainHandSlot"
+            or (slotName ~= "SecondaryHandSlot" and not RIGHT_SIDE[slotName]),
         lastSignature = nil,
         lastColor = nil,
     }
@@ -160,6 +162,7 @@ function UI:RefreshCharacterSlot(slotName)
     local location = CharacterSheet.Model:CreateEquipmentLocation(slotID)
     local snapshot = CharacterSheet.Model:GetSnapshotForSource(location)
     self:ApplyCharacterUpgradeIcon(view.button, location)
+    if self.ApplyEquipmentWarnings then self:ApplyEquipmentWarnings(view,snapshot,slotID) end
     local signature = snapshot and snapshot.signature or "empty"
     if view.lastSignature == signature then
         return
@@ -338,6 +341,7 @@ function UI:ClearCharacterSlots()
         view.lastColor = nil
         view.itemLevel:Hide()
         view.rank:Hide()
+        if view.warningMarker then view.warningMarker:Hide() end
         self:ApplyUpgradeIcon(view.button, nil, ICON_SIZE)
     end
     self:RestoreEquipmentFlyoutButtonStyle()

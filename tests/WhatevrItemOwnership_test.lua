@@ -160,4 +160,45 @@ failJunkCleanup = false
 ownership:Reconcile()
 Check(state.junk[110] == nil, "an explicit later reconciliation must recover after retry exhaustion")
 
+-- New ownership must supersede failed notifications before a retry fires.
+local failNotification, delivered, latestCalls = true, nil, 0
+ownership:RegisterListener("latest", function(items)
+  latestCalls = latestCalls + 1
+  if failNotification then error("temporary display failure") end
+  delivered = items
+end)
+ownership:NotifyReconciled({ [111]=owner.BANK, [112]=owner.BANK })
+failNotification = false
+ownership:NotifyReconciled({ [111]=owner.JUNK })
+Check(delivered[111] == owner.JUNK and delivered[112] == owner.BANK,
+  "fresh notifications must merge undelivered items and supersede stale ownership")
+local callsBeforeRetry = latestCalls
+table.remove(scheduled, 1)()
+Check(latestCalls == callsBeforeRetry, "a successful fresh notification must cancel stale retry delivery")
+ownership:UnregisterListener("latest")
+
+ownership:RegisterListener("replaced", function() error("old listener failed") end)
+ownership:NotifyReconciled({ [113]=owner.BANK })
+ownership:UnregisterListener("replaced")
+local replacementCalls = 0
+ownership:RegisterListener("replaced", function() replacementCalls = replacementCalls + 1 end)
+table.remove(scheduled, 1)()
+Check(replacementCalls == 0, "a replacement listener must not inherit the previous listener's retry queue")
+ownership:UnregisterListener("replaced")
+
+local reentrantCalls = 0
+ownership:RegisterListener("reentrant", function(items)
+  reentrantCalls = reentrantCalls + 1
+  if items[114] == owner.BANK then
+    ownership:NotifyReconciled({ [114]=owner.JUNK })
+    error("outer notification failed after newer success")
+  end
+end)
+ownership:NotifyReconciled({ [114]=owner.BANK })
+Check(reentrantCalls == 2 and lastNotification[114] == owner.JUNK,
+  "a failed outer callback must not requeue ownership already superseded by a reentrant callback")
+table.remove(scheduled, 1)()
+Check(reentrantCalls == 2 and lastNotification[114] == owner.JUNK,
+  "successful reentrant delivery must leave no stale notifications to retry")
+ownership:UnregisterListener("reentrant")
 print("WhatevrItemOwnership tests passed")

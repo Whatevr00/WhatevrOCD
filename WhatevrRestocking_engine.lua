@@ -88,6 +88,7 @@ local function runDepositPhase(serial, done)
   runs[serial] = stats
   if not runtimeEnabled then runs[serial] = nil done() return end
   local itemIDs, index, processRule = restocking:GetSortedRuleIDs(), 1
+  if #itemIDs == 0 then runs[serial] = nil; report(stats); done(); return end
   local carriedSnapshot = restocking:BuildInventorySnapshot(restocking:GetCarriedBags())
   local bankSnapshots = {}
   local function getBankSnapshot(bank)
@@ -176,7 +177,9 @@ local function runDepositPhase(serial, done)
         stats.deposited = stats.deposited + amount
         stats.depositedItems[itemID] = true
         carriedSnapshot = restocking:BuildInventorySnapshot(restocking:GetCarriedBags())
-        bankSnapshots[rule.bank] = restocking:BuildInventorySnapshot(restocking:GetBankBags(rule.bank))
+        -- Only partial-stack placement needs a bank snapshot. Invalidate it
+        -- after a move and rebuild on demand instead of scanning every tab.
+        bankSnapshots[rule.bank] = nil
         scheduleContinuation(serial, "deposit", processRule)
       else
         carriedSnapshot = restocking:BuildInventorySnapshot(restocking:GetCarriedBags())
@@ -189,22 +192,11 @@ local function runDepositPhase(serial, done)
   processRule()
 end
 
-local function runWithdrawalPhase(serial, done)
-  for oldSerial in pairs(runs) do
-    if oldSerial ~= serial then runs[oldSerial] = nil end
-  end
-  local stats = newStats()
-  runs[serial] = stats
-  if not runtimeEnabled then runs[serial] = nil done() return end
-  local actions = {}
-  local reservedDestinations = {}
-  local itemIDs = restocking:GetSortedRuleIDs()
-  local carriedSnapshot = restocking:BuildInventorySnapshot(restocking:GetCarriedBags())
+local function buildWithdrawalPlan(itemIDs, stats, carriedSnapshot)
+  local actions, reservedDestinations = {}, {}
   local bankSnapshots = {}
   local function getBankSnapshot(bank)
-    if not bankSnapshots[bank] then
-      bankSnapshots[bank] = restocking:BuildInventorySnapshot(restocking:GetBankBags(bank))
-    end
+    if not bankSnapshots[bank] then bankSnapshots[bank] = restocking:BuildInventorySnapshot(restocking:GetBankBags(bank)) end
     return bankSnapshots[bank]
   end
 
@@ -245,6 +237,8 @@ local function runWithdrawalPhase(serial, done)
               itemID = itemID,
               amount = amount,
               bankType = restocking:GetBankType(rule.bank),
+              ruleBank = rule.bank,
+              ruleTarget = rule.target,
             }
             remaining = remaining - amount
           end
@@ -255,6 +249,21 @@ local function runWithdrawalPhase(serial, done)
       end
     end
   end
+
+  return actions
+end
+
+local function runWithdrawalPhase(serial, done)
+  for oldSerial in pairs(runs) do
+    if oldSerial ~= serial then runs[oldSerial] = nil end
+  end
+  local stats = newStats()
+  runs[serial] = stats
+  if not runtimeEnabled then runs[serial] = nil done() return end
+  local itemIDs = restocking:GetSortedRuleIDs()
+  if #itemIDs == 0 then done(); return end
+  local carriedSnapshot = restocking:BuildInventorySnapshot(restocking:GetCarriedBags())
+  local actions = buildWithdrawalPlan(itemIDs, stats, carriedSnapshot)
 
   local actionIndex = 1
   local function finishPhase()
@@ -272,6 +281,12 @@ local function runWithdrawalPhase(serial, done)
     if not runtimeEnabled then runs[serial] = nil done() return end
     local action = actions[actionIndex]
     if not action then finishPhase() return end
+    local rule = currentRule(action.itemID)
+    if not rule or rule.bank ~= action.ruleBank or rule.target ~= action.ruleTarget then
+      actionIndex = actionIndex + 1
+      scheduleContinuation(serial, "withdrawal", processAction)
+      return
+    end
     coordinator:ExecuteTransfer(action, function(succeeded, reason)
       if not coordinator:IsCycleActive(serial) then return end
       if succeeded then

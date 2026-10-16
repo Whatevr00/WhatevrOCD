@@ -7,6 +7,14 @@ local pages = {}
 local pageOrder = {}
 local displayCache = {}
 local itemLoadRetries = {}
+local displayPolicy=core.CachePolicies and core.CachePolicies:Register("inventory.display",displayCache,1024,
+  function(value) return value.pending==true end,function(itemID)
+    itemLoadRetries[itemID]=nil
+    core:CancelDeferred("inventoryManager.itemData."..itemID)
+  end)
+local function RemoveDisplay(itemID)
+  if displayPolicy then displayPolicy:Remove(itemID) else displayCache[itemID]=nil end
+end
 local frame
 local transferDialog
 local selectedTab = "junk"
@@ -14,6 +22,13 @@ local enabled = false
 local ownershipListenerRegistered = false
 local slashHandlers = {}
 local settingsCategory
+function Manager:HandleItemClick(itemID,itemLink)
+  if IsAltKeyDown and IsAltKeyDown() and core.ItemOwnership.GetExplanation then
+    local explanation=core.ItemOwnership:GetExplanation(itemID)
+    if explanation and explanation.tab then self:Show(explanation.tab) end
+  elseif IsShiftKeyDown and IsShiftKeyDown() and itemLink and ChatEdit_InsertLink then ChatEdit_InsertLink(itemLink)
+  end
+end
 local itemDataFrame
 local REFRESH_KEY = "inventoryManager.refresh"
 local ITEM_RETRY_OWNER = "inventoryManager.itemData"
@@ -28,6 +43,7 @@ local components = {
   { id="bank", get=function() return core.AutoBankDeposit end, settings=true },
   { id="restocking", get=function() return core.Restocking end },
   { id="junk", get=function() return core.AutoJunkLoot end, settings=true },
+  { id="gold", get=function() return core.Gold end, optional=true },
 }
 local enabledComponents = {}
 
@@ -44,7 +60,7 @@ end
 function Manager:GetItemDisplay(itemID)
   itemID = core:ParseItemID(itemID)
   if not itemID then return nil end
-  local cached = displayCache[itemID]
+  local cached = displayPolicy and displayPolicy:Get(itemID) or displayCache[itemID]
   if cached then return cached end
   local getInfo = C_Item and C_Item.GetItemInfo
   if type(getInfo) ~= "function" then
@@ -66,7 +82,9 @@ function Manager:GetItemDisplay(itemID)
     itemID=itemID, name=name or ("Item " .. itemID), link=link, quality=quality,
     icon=type(icon) == "number" and icon or 134400, loaded=name ~= nil, pending=name == nil,
   }
-  displayCache[itemID] = cached
+  if displayPolicy then
+    if not displayPolicy:Set(itemID,cached) then cached.pending=nil; cached.failed=true; return cached end
+  else displayCache[itemID]=cached end
   if cached.pending and not RequestItemData(itemID) then
     cached.pending = nil
     cached.failed = true
@@ -75,23 +93,24 @@ function Manager:GetItemDisplay(itemID)
 end
 
 function Manager:InvalidateItem(itemID)
-  if itemID then displayCache[itemID] = nil else wipe(displayCache) end
+  if itemID then RemoveDisplay(itemID) elseif displayPolicy then displayPolicy:Clear() else wipe(displayCache) end
   local page = frame and frame.pages and frame.pages[selectedTab]
   if not itemID or not page or not page.ContainsItem or page:ContainsItem(itemID) then self:RefreshSelected() end
 end
 
 function Manager:HandleItemDataResult(itemID, succeeded)
   if type(itemID) ~= "number" then return end
+  local cached = displayCache[itemID]
+  -- Tooltip-driven load results also arrive for fully cached items.
+  if not cached or cached.loaded then return end
   local retryKey = "inventoryManager.itemData." .. itemID
   if succeeded then
-    if not displayCache[itemID] then return end
     core:CancelDeferred(retryKey)
     itemLoadRetries[itemID] = nil
     self:InvalidateItem(itemID)
     return
   end
-  local cached = displayCache[itemID]
-  if not cached or not cached.pending then return end
+  if not cached.pending then return end
   cached.pending = nil
   cached.failed = true
   self:RefreshSelected()
@@ -110,7 +129,7 @@ function Manager:HandleItemDataResult(itemID, succeeded)
 end
 
 function Manager:InvalidateItems(itemIDs)
-  for _, itemID in ipairs(itemIDs or {}) do displayCache[itemID] = nil end
+  for _, itemID in ipairs(itemIDs or {}) do RemoveDisplay(itemID) end
 end
 
 function Manager:RegisterPage(id, order, factory, label)
@@ -149,7 +168,7 @@ function Manager:RegisterSettings()
   core.SettingsHelpers:AddButtonRow(category, {
     leftText="Open Inventory Manager",
     leftCallback=function() Manager:Show() end,
-    hint="Opens Junk, Deposits, and Restocking in one window.",
+    hint="Opens Junk, Deposits, Restocking, Gold, and Overlaps.",
   })
   Settings.RegisterAddOnCategory(category)
   settingsCategory = category
@@ -160,54 +179,139 @@ function Manager:GetSettingsCategory()
   return settingsCategory
 end
 
+local function AtlasTexture(parent,layer,atlas)
+  local texture=parent:CreateTexture(nil,layer)
+  if not core.SafeCall(texture.SetAtlas,texture,atlas,false) then texture:Hide() end
+  return texture
+end
+function Manager:CreateDivider(parent,y)
+  local texture=AtlasTexture(parent,"BORDER","_UI-Frame-InnerTopTile")
+  texture:SetPoint("TOPLEFT",16,y); texture:SetPoint("TOPRIGHT",-16,y)
+  texture:SetHeight(2); texture:SetAlpha(0.6)
+  return texture
+end
+function Manager:AddItemBorder(parent,icon,size)
+  local texture=AtlasTexture(parent,"OVERLAY","auctionhouse-itemicon-small-border")
+  texture:SetPoint("CENTER",icon,"CENTER",0,0); texture:SetSize(size,size); texture:SetAlpha(0.8)
+  return texture
+end
+
+function Manager:GetCharacterListTitle(label)
+  local read = core.SafeCallValues
+  local _, class = read(UnitClass, "player")
+  local color = class and (read(C_ClassColor and C_ClassColor.GetClassColor, class)
+    or RAID_CLASS_COLORS and RAID_CLASS_COLORS[class])
+  local r, g, b
+  if color then
+    r, g, b = read(color.GetRGB, color)
+    r, g, b = r or color.r, g or color.g, b or color.b
+  end
+  return ("|cff%02x%02x%02x%s|r %s"):format(
+    math.floor((r or 1)*255+0.5), math.floor((g or 1)*255+0.5), math.floor((b or 1)*255+0.5),
+    read(UnitName, "player") or "Character", label)
+end
+
+
+function Manager:CreateColumnTexture(parent, label, rightAnchor, rightPoint, rightOffset)
+    local texturePath = "Interface\\FriendsFrame\\WhoFrame-ColumnTabs"
+    local left = parent:CreateTexture(nil, "BACKGROUND")
+    left:SetTexture(texturePath); left:SetTexCoord(0, 0.078125, 0, 0.75)
+    left:SetSize(5, 19); left:SetPoint("LEFT", label, "LEFT", -8, 0)
+    local right = parent:CreateTexture(nil, "BACKGROUND")
+    right:SetTexture(texturePath); right:SetTexCoord(0.90625, 0.96875, 0, 0.75)
+    right:SetSize(4, 19); right:SetPoint("RIGHT", rightAnchor or label, rightPoint or "RIGHT", rightOffset or 4, 0)
+    local middle = parent:CreateTexture(nil, "BACKGROUND")
+    middle:SetTexture(texturePath); middle:SetTexCoord(0.078125, 0.90625, 0, 0.75)
+    middle:SetHeight(19)
+    middle:SetPoint("LEFT", left, "RIGHT", 0, 0)
+    middle:SetPoint("RIGHT", right, "LEFT", 0, 0)
+  end
+
 function Manager:CreateItemList(parent, config)
   local holder = CreateFrame("Frame", nil, parent)
   holder:SetSize(config.width or 330, 330)
   local title = holder:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-  title:SetPoint("TOPLEFT")
-  title:SetText(config.title)
+  title:SetPoint("TOPLEFT"); title:SetText(type(config.title) == "function" and config.title() or config.title)
   local note = holder:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-  note:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -2)
-  note:SetTextColor(0.56, 0.72, 0.56)
-  note:SetText(config.note or "")
+  note:SetPoint("TOPLEFT",holder,"TOPLEFT",0,-28); note:SetPoint("TOPRIGHT",holder,"TOPRIGHT",0,-28)
+  note:SetJustifyH("LEFT"); note:SetText(config.note or "")
+  local entryRow = CreateFrame("Frame", nil, holder)
+  entryRow:SetPoint("TOPLEFT", note, "BOTTOMLEFT", 0, -23)
+  entryRow:SetPoint("TOPRIGHT", note, "BOTTOMRIGHT", 0, -23); entryRow:SetHeight(28)
   local input = CreateFrame("EditBox", nil, holder, "InputBoxTemplate")
-  input:SetHeight(28)
-  input:SetPoint("TOPLEFT", note, "BOTTOMLEFT", 5, -7)
-  input:SetPoint("RIGHT", holder, "RIGHT", -98, 0)
-  input:SetAutoFocus(false)
-  input:SetMaxLetters(255)
-  input:SetTextInsets(6, 6, 0, 0)
+  input:SetSize(150, 28); input:SetPoint("TOPRIGHT", entryRow, "TOPRIGHT", -98, 0)
+  input:SetAutoFocus(false); input:SetMaxLetters(255); input:SetTextInsets(6, 6, 0, 0)
   input:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
   local addButton = CreateFrame("Button", nil, holder, "SharedButtonTemplate")
-  addButton:SetSize(82, 24)
-  addButton:SetPoint("LEFT", input, "RIGHT", 8, 0)
-  addButton:SetText("Add Item")
-  local feedback = holder:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-  feedback:SetPoint("TOPLEFT", input, "BOTTOMLEFT", -4, -3)
-  feedback:SetText("Drag an item here or enter an item ID/link.")
+  addButton:SetSize(90, 24); addButton:SetPoint("LEFT", input, "RIGHT", 8, 0); addButton:SetText("Add Item")
+  local feedback = holder:CreateFontString(nil, "ARTWORK", config.dragHint and "GameFontDisableSmall" or "GameFontHighlightSmall")
+  feedback:SetPoint("BOTTOMLEFT", entryRow, "TOPLEFT", 0, 2)
+  feedback:SetPoint("BOTTOMRIGHT", entryRow, "TOPRIGHT", 0, 2)
+  feedback:SetHeight(20); feedback:SetJustifyH("LEFT"); feedback:SetJustifyV("BOTTOM")
+  feedback:SetText(config.dragHint or "Drag an item here or enter an item ID/link.")
+  if config.placeholder then
+    local placeholder = input:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    placeholder:SetPoint("LEFT", 6, 0); placeholder:SetPoint("RIGHT", -6, 0)
+    placeholder:SetJustifyH("LEFT"); placeholder:SetText(config.placeholder)
+    local function UpdateInput()
+      local hasText = (input:GetText() or ""):find("%S") ~= nil
+      placeholder:SetShown(not hasText and not input:HasFocus())
+      addButton:SetEnabled(hasText)
+    end
+    input:SetScript("OnTextChanged", UpdateInput)
+    input:SetScript("OnEditFocusGained", UpdateInput)
+    input:SetScript("OnEditFocusLost", UpdateInput)
+    UpdateInput()
+  end
+  local itemHeader = holder:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+  itemHeader:SetPoint("TOPLEFT", entryRow, "BOTTOMLEFT", 8, -12)
+  itemHeader:SetJustifyH("LEFT"); itemHeader:SetText("Item")
   local inset = CreateFrame("Frame", nil, holder, "InsetFrameTemplate")
-  inset:SetPoint("TOPLEFT", feedback, "BOTTOMLEFT", 0, -8)
-  inset:SetPoint("BOTTOMRIGHT")
+  inset:SetPoint("TOPLEFT", itemHeader, "BOTTOMLEFT", -8, -5); inset:SetPoint("BOTTOMRIGHT")
   local scrollBox = CreateFrame("Frame", nil, inset, "WowScrollBoxList")
-  scrollBox:SetPoint("TOPLEFT", 6, -6)
-  scrollBox:SetPoint("BOTTOMRIGHT", -22, 6)
+  scrollBox:SetPoint("TOPLEFT", 6, -6); scrollBox:SetPoint("BOTTOMRIGHT", -22, 6)
+  local headerEnd = CreateFrame("Frame", nil, holder)
+  headerEnd:SetPoint("BOTTOMRIGHT", scrollBox, "TOPRIGHT", 22, 11)
+  headerEnd:SetSize(1, itemHeader:GetStringHeight())
+  self:CreateColumnTexture(holder, itemHeader, headerEnd, "RIGHT", 0)
   local scrollBar = CreateFrame("EventFrame", nil, inset, "MinimalScrollBar")
-  scrollBar:SetPoint("TOPLEFT", scrollBox, "TOPRIGHT", 5, 0)
-  scrollBar:SetPoint("BOTTOMLEFT", scrollBox, "BOTTOMRIGHT", 5, 0)
+  scrollBar:SetPoint("TOPLEFT", scrollBox, "TOPRIGHT", 5, 0); scrollBar:SetPoint("BOTTOMLEFT", scrollBox, "BOTTOMRIGHT", 5, 0)
   local emptyText = inset:CreateFontString(nil, "ARTWORK", "GameFontDisable")
-  emptyText:SetPoint("CENTER")
-  emptyText:SetText(config.emptyText or "No items assigned.")
+  emptyText:SetPoint("CENTER"); emptyText:SetText(config.emptyText or "No items assigned.")
+  local emptyHint
+  if config.emptyHint then
+    emptyText:ClearAllPoints(); emptyText:SetPoint("BOTTOM", inset, "CENTER", 0, 4)
+    emptyHint = inset:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    emptyHint:SetPoint("TOPLEFT", inset, "LEFT", 14, -4)
+    emptyHint:SetPoint("TOPRIGHT", inset, "RIGHT", -14, -4)
+    emptyHint:SetJustifyH("CENTER"); emptyHint:SetText(config.emptyHint)
+  end
+
+  local feedbackKey = "inventoryManager.feedback." .. tostring(holder)
+  local function SetFeedback(text, temporary)
+    core:CancelDeferred(feedbackKey)
+    feedback:SetText(text)
+    if temporary and config.feedbackDuration then
+      core:Defer(feedbackKey, config.feedbackDuration, function()
+        feedback:SetText(config.dragHint or "Drag an item here or enter an item ID/link.")
+      end, "inventoryAutomation")
+    end
+  end
+  holder:HookScript("OnHide", function()
+    core:CancelDeferred(feedbackKey)
+    feedback:SetText(config.dragHint or "Drag an item here or enter an item ID/link.")
+  end)
 
   local function Submit(value)
     local accepted, duplicate, reason, itemID = config.add(value)
     if not accepted then
-      feedback:SetText((config.failureText and config.failureText(reason)) or "|cffff6060Enter a valid item ID or item link.|r")
+      SetFeedback((config.failureText and config.failureText(reason)) or "|cffff6060Enter a valid item ID or item link.|r")
       return
     end
     input:SetText("")
     input:ClearFocus()
-    if itemID then displayCache[itemID] = nil; RequestItemData(itemID) end
-    feedback:SetText((config.successText and config.successText(duplicate)) or "|cff80ff80Item assigned.|r")
+    if itemID then RemoveDisplay(itemID); RequestItemData(itemID) end
+    SetFeedback((config.successText and config.successText(duplicate)) or "|cff80ff80Item assigned.|r", true)
     if not config.externalRefresh then holder:Refresh() end
   end
   local function ReceiveItem()
@@ -216,15 +320,15 @@ function Manager:CreateItemList(parent, config)
     if cursorType ~= "item" then return end
     local accepted, duplicate, reason, acceptedID = config.add(itemLink or itemID)
     if not accepted then
-      feedback:SetText((config.failureText and config.failureText(reason)) or "|cffff6060Unable to assign item.|r")
+      SetFeedback((config.failureText and config.failureText(reason)) or "|cffff6060Unable to assign item.|r")
       return
     end
     SafeCall(ClearCursor)
     input:SetText("")
     acceptedID = acceptedID or itemID
-    displayCache[acceptedID] = nil
+    RemoveDisplay(acceptedID)
     RequestItemData(acceptedID)
-    feedback:SetText((config.successText and config.successText(duplicate)) or "|cff80ff80Item assigned.|r")
+    SetFeedback((config.successText and config.successText(duplicate)) or "|cff80ff80Item assigned.|r", true)
     if not config.externalRefresh then holder:Refresh() end
   end
   local function RunItemAction(id, callback)
@@ -253,14 +357,27 @@ function Manager:CreateItemList(parent, config)
       end)
       row:SetScript("OnLeave", GameTooltip_Hide)
       row:SetScript("OnClick", function(self)
-        if IsShiftKeyDown() and self.itemLink and ChatEdit_InsertLink then ChatEdit_InsertLink(self.itemLink) end
+        Manager:HandleItemClick(self.itemID,self.itemLink)
       end)
       row.icon = row:CreateTexture(nil, "ARTWORK")
       row.icon:SetSize(28, 28); row.icon:SetPoint("LEFT", 2, 0)
+      row.iconBorder=Manager:AddItemBorder(row,row.icon,32)
       row.name = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
       row.name:SetPoint("LEFT", row.icon, "RIGHT", 8, 0); row.name:SetJustifyH("LEFT"); row.name:SetWordWrap(false)
-      row.remove = CreateFrame("Button", nil, row, "SharedButtonTemplate")
-      row.remove:SetSize(64, 22); row.remove:SetPoint("RIGHT", -2, 0); row.remove:SetText("Remove")
+      row.remove = CreateFrame("Button", nil, row, not config.quietRemove and "SharedButtonTemplate" or nil)
+      if config.quietRemove then
+        local label = row.remove:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        label:SetPoint("CENTER"); row.remove:SetFontString(label)
+        row.remove:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+        row.remove:SetScript("OnEnter", function(self)
+          GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+          GameTooltip:AddLine(config.removeTooltipTitle or "Remove junk assignment")
+          GameTooltip:AddLine(config.removeTooltipText or "Removes the junk assignment. Keeps the item.", 1, 1, 1, true)
+          GameTooltip:Show()
+        end)
+        row.remove:SetScript("OnLeave", GameTooltip_Hide)
+      end
+      row.remove:SetSize(64, 22); row.remove:SetPoint("RIGHT", -2, 0); row.remove:SetText(config.removeText or "Remove")
       row.name:SetPoint("RIGHT", row.remove, "LEFT", -6, 0)
       row.remove:SetScript("OnClick", function()
         RunItemAction("remove", function()
@@ -270,11 +387,12 @@ function Manager:CreateItemList(parent, config)
     end
     row.itemID, row.itemLink = data.itemID, data.link
     row.icon:SetTexture(data.icon)
-    row.name:SetText(data.link or (data.name .. " |cff888888(" .. data.itemID .. ")|r"))
+    row.name:SetText((data.link or (data.name .. " |cff888888(" .. data.itemID .. ")|r")))
   end)
   ScrollUtil.InitScrollBoxListWithScrollBar(scrollBox, scrollBar, view)
   if ScrollUtil.AddManagedScrollBarVisibilityBehavior then ScrollUtil.AddManagedScrollBarVisibilityBehavior(scrollBox, scrollBar) end
   function holder:Refresh()
+    if type(config.title) == "function" then title:SetText(config.title()) end
     local entries = {}
     for itemID in pairs(config.getItems()) do
       local display = Manager:GetItemDisplay(itemID)
@@ -285,6 +403,7 @@ function Manager:CreateItemList(parent, config)
       return a == b and left.itemID < right.itemID or a < b
     end)
     emptyText:SetShown(#entries == 0)
+    if emptyHint then emptyHint:SetShown(#entries == 0) end
     scrollBox:SetDataProvider(CreateDataProvider(entries), true)
   end
   return holder
@@ -316,8 +435,6 @@ local function CreateTransferDialog()
     created.selectAll = CreateFrame("Button", nil, created, "SharedButtonTemplate")
     created.selectAll:SetSize(110, 24); created.selectAll:SetPoint("BOTTOMRIGHT", -24, 20); created.selectAll:SetText("Select All")
     created.selectAll:SetScript("OnClick", function() created.editBox:SetFocus(); created.editBox:HighlightText() end)
-    created.action = CreateFrame("Button", nil, created, "SharedButtonTemplate")
-    created.action:SetSize(110, 24); created.action:SetPoint("BOTTOMLEFT", 24, 20)
     return created
   end)
   if not succeeded or not dialog then transferDialogConstructionFailed = true; return nil end
@@ -329,36 +446,8 @@ end
 function Manager:ShowExport(options)
   local dialog = CreateTransferDialog()
   if not dialog then return false end
-  dialog:SetTitle(options.title); dialog.instructions:SetText(options.instructions); dialog.action:Hide()
+  dialog:SetTitle(options.title); dialog.instructions:SetText(options.instructions)
   dialog.editBox:SetText(options.text or ""); dialog:Show(); dialog:Raise(); dialog.editBox:SetFocus(); dialog.editBox:HighlightText()
-end
-
-function Manager:ShowImport(options)
-  local dialog = CreateTransferDialog()
-  if not dialog then return false end
-  dialog:SetTitle(options.title); dialog.instructions:SetText(options.instructions); dialog.editBox:SetText("")
-  dialog.action:SetText(options.actionText or "Import")
-  dialog.action:SetScript("OnClick", function()
-    if type(options.import) ~= "function" or type(options.summary) ~= "function" then
-      ReportError("WhatevrOCD Inventory Manager import configuration is invalid")
-      dialog.instructions:SetText("|cffff6060Import is unavailable because this page is misconfigured.|r")
-      return
-    end
-    local succeeded, summary = core:RunProtected("inventoryManager.import", "Inventory Manager import", function()
-      local result = options.import(dialog.editBox:GetText())
-      if type(result) ~= "table" then error("import did not return a result table", 0) end
-      local text = options.summary(result)
-      if type(text) ~= "string" then error("import summary did not return text", 0) end
-      return text
-    end)
-    if not succeeded then
-      dialog.instructions:SetText("|cffff6060Import failed. Review the Lua error, then close and reopen this tab before retrying.|r")
-      return
-    end
-    dialog.instructions:SetText(summary)
-    Manager:RefreshSelected()
-  end)
-  dialog.action:Show(); dialog:Show(); dialog:Raise(); dialog.editBox:SetFocus()
 end
 
 local function CreateManager()
@@ -366,7 +455,7 @@ local function CreateManager()
   if managerConstructionFailed then return nil end
   local succeeded, manager = core:RunProtected("inventoryManager.frame", "Inventory Manager frame construction", function()
     local created = CreateFrame("Frame", "WhatevrOCD_InventoryManager", UIParent, "ButtonFrameTemplate")
-    created:Hide(); created:SetSize(820, 550); created:SetPoint("CENTER"); created:SetToplevel(true); created:SetClampedToScreen(true)
+    created:Hide(); created:SetSize(860, 640); created:SetPoint("CENTER"); created:SetToplevel(true); created:SetClampedToScreen(true)
     created:SetMovable(true); created:EnableMouse(true); created:RegisterForDrag("LeftButton"); created:SetTitle("Inventory Manager")
     if ButtonFrameTemplate_HidePortrait then ButtonFrameTemplate_HidePortrait(created) end
     if ButtonFrameTemplate_HideButtonBar then ButtonFrameTemplate_HideButtonBar(created) end
@@ -408,7 +497,7 @@ local function EnsurePage(id)
       error("page factory did not return a usable frame", 0)
     end
     createdPage:ClearAllPoints()
-    createdPage:SetPoint("TOPLEFT", 24, -46); createdPage:SetPoint("BOTTOMRIGHT", -24, 22); createdPage:Hide()
+    createdPage:SetPoint("TOPLEFT", 24, -52); createdPage:SetPoint("BOTTOMRIGHT", -24, 22); createdPage:Hide()
     return createdPage
   end)
   if not succeeded then
@@ -429,7 +518,7 @@ function Manager:SelectTab(id)
   -- Reopening a tab permits a fresh request after the bounded retry failed.
   for itemID, display in pairs(displayCache) do
     if display.failed then
-      displayCache[itemID] = nil
+      RemoveDisplay(itemID)
       itemLoadRetries[itemID] = nil
       core:CancelDeferred("inventoryManager.itemData." .. itemID)
     end
@@ -505,7 +594,7 @@ function Manager:SetEnabled(value)
     core:CancelDeferredOwner(ITEM_RETRY_OWNER)
     wipe(itemLoadRetries)
     for itemID, display in pairs(displayCache) do
-      if display.pending or display.failed then displayCache[itemID] = nil end
+      if display.pending or display.failed then RemoveDisplay(itemID) end
     end
     if frame then frame:Hide() end
     if transferDialog then transferDialog:Hide() end
@@ -514,13 +603,17 @@ end
 
 
 local function InitializeComponents()
-  for _, descriptor in ipairs(components) do descriptor.get():InitializeStore() end
+  for _, descriptor in ipairs(components) do
+    local component=descriptor.get()
+    if component then component:InitializeStore() elseif not descriptor.optional then error("Missing inventory component: "..descriptor.id) end
+  end
 end
 
 local function EnableComponents()
   wipe(enabledComponents)
   for _, descriptor in ipairs(components) do
     local component = descriptor.get()
+    if component then
     local succeeded, message = core:RunProtected("inventoryManager.component." .. descriptor.id,
       "Inventory component '" .. descriptor.id .. "' enable", function() component:EnableIntegration() end)
     if not succeeded then
@@ -528,6 +621,7 @@ local function EnableComponents()
       error(message, 0)
     end
     enabledComponents[#enabledComponents + 1] = descriptor
+    end
   end
 end
 
@@ -547,11 +641,52 @@ local function RegisterComponentSettings()
   core:TryOptionalRegistration("settings.inventoryManager", function() return Manager:RegisterSettings() ~= nil end, 20)
   for _, descriptor in ipairs(components) do
     local component = descriptor.get()
-    if descriptor.settings and component.RegisterSettings then
+    if descriptor.settings and component and component.RegisterSettings then
       local registrationID = "settings.inventoryManager." .. descriptor.id
       core:TryOptionalRegistration(registrationID, function() return component:RegisterSettings() end, 30)
     end
   end
+end
+
+-- Shared, on-demand controls for the additional manager pages.
+function Manager:CreateButton(parent,label,x,y,width,callback)
+  local button=CreateFrame("Button",nil,parent,"SharedButtonTemplate")
+  button:SetSize(width or 130,24); button:SetPoint("TOPLEFT",x,y); button:SetText(label)
+  button:SetScript("OnClick",function()
+    core:RunProtected("inventoryManager.button."..label,"Inventory Manager action",callback)
+  end)
+  return button
+end
+function Manager:CreateCheck(parent,label,x,y,callback)
+  local button=CreateFrame("CheckButton",nil,parent,"UICheckButtonTemplate")
+  button:SetSize(26,26); button:SetPoint("TOPLEFT",x,y)
+  local text=button:CreateFontString(nil,"ARTWORK","GameFontHighlight")
+  text:SetPoint("LEFT",button,"RIGHT",4,0); text:SetText(label)
+  button:SetScript("OnClick",function()
+    core:RunProtected("inventoryManager.check."..label,"Inventory Manager setting",function() callback(button:GetChecked()==true) end)
+    Manager:RefreshSelected()
+  end)
+  return button
+end
+function Manager:CreateTextPage(parent,title,description,top)
+  local page=CreateFrame("Frame",nil,parent)
+  local heading=page:CreateFontString(nil,"ARTWORK","GameFontNormalLarge")
+  heading:SetPoint("TOPLEFT",0,0); heading:SetText(title)
+  local note=page:CreateFontString(nil,"ARTWORK","GameFontHighlightSmall")
+  note:SetPoint("TOPLEFT",0,-26); note:SetPoint("RIGHT",page,"RIGHT",-8,0); note:SetJustifyH("LEFT"); note:SetText(description)
+  local scroll=CreateFrame("ScrollFrame",nil,page,"UIPanelScrollFrameTemplate")
+  scroll:SetPoint("TOPLEFT",0,top or -100); scroll:SetPoint("BOTTOMRIGHT",-28,8)
+  local content=CreateFrame("Frame",nil,scroll); content:SetSize(700,100); scroll:SetScrollChild(content)
+  local text=content:CreateFontString(nil,"ARTWORK","GameFontHighlight")
+  text:SetPoint("TOPLEFT",4,-4); text:SetWidth(690); text:SetJustifyH("LEFT")
+  function page:SetLines(lines)
+    text:SetText(type(lines)=="table" and table.concat(lines,"\n\n") or lines)
+    content:SetHeight(math.max(100,(text:GetStringHeight() or 100)+16))
+  end
+  scroll:HookScript("OnSizeChanged",function(self,width)
+    if width and width>40 then content:SetWidth(width-8); text:SetWidth(width-16); content:SetHeight(math.max(100,(text:GetStringHeight() or 100)+16)) end
+  end)
+  return page
 end
 
 local function RegisterSlash(command, tab)
@@ -570,6 +705,7 @@ function module:OnEnable()
   if not next(slashHandlers) then
     for _, slash in ipairs({
       { "inventory" }, { "junk", "junk" }, { "warbank", "deposits" }, { "restock", "restocking" },
+      { "gold", "gold" }, { "overlaps", "overlaps" },
     }) do
       if not RegisterSlash(slash[1], slash[2]) then
         for command, handler in pairs(slashHandlers) do core:UnregisterSlashSubcommand(command, handler) end

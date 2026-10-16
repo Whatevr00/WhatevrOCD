@@ -11,13 +11,17 @@ end
 
 local function CreatePage(parent)
   local page = CreateFrame("Frame", nil, parent)
-  local description = page:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-  description:SetPoint("BOTTOMLEFT", 0, 0); description:SetPoint("BOTTOMRIGHT", 0, 0); description:SetJustifyH("LEFT")
-  description:SetText("Assign each item to one deposit destination. Items deposit automatically when that bank is available.")
   page.lists = {}
   local function Create(destination, title, note)
     return manager:CreateItemList(page, {
       title=title, note=note,
+      emptyText=destination == "personal" and "No character-only deposits" or "No Warband deposits",
+      emptyHint="Add an item above or drag one into this list.",
+      placeholder="Item ID or item link", dragHint="",
+      quietRemove=true, removeText="Remove", feedbackDuration=2,
+      removeTooltipTitle="Remove deposit assignment",
+      removeTooltipText="Removes the deposit assignment. Keeps the item.",
+      setEnabled=function(value) bankDeposit:SetDestinationEnabled(destination,value) end,
       getItems=function() return bankDeposit:GetItemSet(destination) end,
       add=function(value)
         local itemID, duplicate, _, reason = bankDeposit:AddItem(value, destination)
@@ -29,11 +33,11 @@ local function CreatePage(parent)
       externalRefresh=true,
     })
   end
-  page.lists.warband = Create("warband", "Warband Deposits", "List synced across Warband.")
-  page.lists.warband:SetPoint("TOPLEFT", 0, 0); page.lists.warband:SetPoint("BOTTOMLEFT", description, "TOPLEFT", 0, 14)
-  page.lists.personal = Create("personal", "Personal Deposits", "List saved as Character only.")
-  page.lists.personal:ClearAllPoints(); page.lists.personal:SetPoint("TOPLEFT", page.lists.warband, "TOPRIGHT", 28, 0)
-  page.lists.personal:SetPoint("BOTTOMLEFT", page.lists.warband, "BOTTOMRIGHT", 28, 0)
+  page.lists.warband = Create("warband", "Warband Deposits", "Shared across your Warband.")
+  page.lists.warband:SetPoint("TOPLEFT", 0, 0); page.lists.warband:SetPoint("BOTTOMRIGHT", page, "BOTTOM", -14, 0)
+  page.lists.personal = Create("personal", function() return manager:GetCharacterListTitle("Deposits") end, "Saved for this character only.")
+  page.lists.personal:ClearAllPoints(); page.lists.personal:SetPoint("TOPLEFT", page, "TOP", 14, 0)
+  page.lists.personal:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", 0, 0)
   function page:Refresh()
     self.lists.warband:Refresh()
     self.lists.personal:Refresh()
@@ -55,17 +59,3 @@ function bankDeposit:ShowExport(destination)
   })
 end
 
-function bankDeposit:ShowImport(destination)
-  if not manager:IsEnabled() then return end
-  manager:ShowImport({
-    title=destination == "personal" and "Import Personal Deposits" or "Import Warband Deposits",
-    instructions="Paste one item ID or item link per line, then click Import List.",
-    actionText="Import List",
-    import=function(text) return bankDeposit:ImportItems(text, destination) end,
-    summary=function(result)
-      manager:InvalidateItems(result.changed)
-      return ("|cff80ff80Added %d.|r |cffffcc00Duplicates %d; restocking conflicts %d; invalid %d.|r")
-        :format(result.added, result.duplicate, result.conflict or 0, result.invalid)
-    end,
-  })
-end

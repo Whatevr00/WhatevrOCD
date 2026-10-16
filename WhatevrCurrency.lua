@@ -122,7 +122,10 @@ local function RefreshCurrency(entry)
 end
 local function RefreshCurrencies(currencyID)
   local target = currencyID and ENTRY_BY_CURRENCY_ID[currencyID]
-  if target then RefreshCurrency(target); return end
+  if currencyID then
+    if target then RefreshCurrency(target) end
+    return
+  end
   for _,entry in ipairs(CURRENCY_ENTRIES) do RefreshCurrency(entry) end
 end
 local function RefreshItem(entry)
@@ -133,7 +136,10 @@ local function RefreshItem(entry)
 end
 local function RefreshItems(itemID)
   local target=itemID and ENTRY_BY_ITEM_ID[itemID]
-  if target then RefreshItem(target); return end
+  if itemID then
+    if target then RefreshItem(target) end
+    return
+  end
   for _,entry in ipairs(ITEM_ENTRIES) do RefreshItem(entry) end
 end
 
@@ -297,7 +303,7 @@ end
 
 -- Event-specific dirty-state controller
 local dirty = {}
-local queuedCurrencyID, queuedItemID
+local queuedCurrencyIDs, queuedItemIDs = {}, {}
 local refreshAllCurrencies, refreshAllItems = false, false
 local inventoryUpdatePending, runtimeEnabled = false, false
 local itemsStale = false
@@ -306,22 +312,20 @@ local slashRegistered = false
 local inventoryListenerRegistered = false
 local function FlushUpdates()
   if not runtimeEnabled then
-    wipe(dirty); queuedCurrencyID,queuedItemID=nil,nil; refreshAllCurrencies,refreshAllItems=false,false
+    wipe(dirty); wipe(queuedCurrencyIDs); wipe(queuedItemIDs); refreshAllCurrencies,refreshAllItems=false,false
     return
   end
   local shouldShow=ShouldShowTracker()
   if dirty.metadata then RefreshAllMetadata() end
   if dirty.full or dirty.professions then RefreshProfessions() end
   if dirty.full or dirty.currencies then
-    local currencyID = queuedCurrencyID
-    if dirty.full or refreshAllCurrencies then currencyID = nil end
-    RefreshCurrencies(currencyID)
+    if dirty.full or refreshAllCurrencies then RefreshCurrencies()
+    else for currencyID in pairs(queuedCurrencyIDs) do RefreshCurrencies(currencyID) end end
   end
   if dirty.full or dirty.items then
     if shouldShow then
-      local itemID = queuedItemID
-      if dirty.full or refreshAllItems then itemID = nil end
-      RefreshItems(itemID)
+      if dirty.full or refreshAllItems or itemsStale then RefreshItems()
+      else for itemID in pairs(queuedItemIDs) do RefreshItems(itemID) end end
       itemsStale=false
     else
       itemsStale=true
@@ -331,21 +335,22 @@ local function FlushUpdates()
     itemsStale=false
   end
   wipe(dirty)
-  queuedCurrencyID, queuedItemID = nil, nil
+  wipe(queuedCurrencyIDs); wipe(queuedItemIDs)
   refreshAllCurrencies, refreshAllItems = false, false
   if UpdateVisibility() then RenderRows() end
 end
 function QueueUpdate(kind,id)
   kind = kind or "render"
+  if not runtimeEnabled then return end
+  if kind=="currencies" and id and not ENTRY_BY_CURRENCY_ID[id] then return end
+  if kind=="items" and id and not ENTRY_BY_ITEM_ID[id] then return end
   dirty[kind] = true
   if kind=="currencies" then
     if not id then refreshAllCurrencies=true
-    elseif queuedCurrencyID==nil then queuedCurrencyID=id
-    elseif queuedCurrencyID~=id then refreshAllCurrencies=true end
+    else queuedCurrencyIDs[id]=true end
   elseif kind=="items" then
     if not id then refreshAllItems=true
-    elseif queuedItemID==nil then queuedItemID=id
-    elseif queuedItemID~=id then refreshAllItems=true end
+    else queuedItemIDs[id]=true end
   end
   core:Defer("currency.refresh", 0.05, FlushUpdates, "currency")
 end
@@ -432,11 +437,17 @@ function module:OnEnable()
   if not slashRegistered and type(core.RegisterSlashSubcommand)=="function" then
     slashRegistered = core:RegisterSlashSubcommand("currency",HandleSlash) == true
   end
+  lastShouldShow=nil
+  AnchorWhenReady()
+  QueueUpdate("full")
 end
 function module:OnDisable()
   runtimeEnabled=false; inventoryUpdatePending=false; anchorRetries=0
   core:CancelDeferredOwner("currency")
-  wipe(dirty); queuedCurrencyID,queuedItemID=nil,nil; refreshAllCurrencies,refreshAllItems=false,false
+  wipe(dirty); wipe(queuedCurrencyIDs); wipe(queuedItemIDs); refreshAllCurrencies,refreshAllItems=false,false
+  for _,row in pairs(rowsByKey) do CancelRowFade(row) end
+  lastShouldShow=nil
+  itemsStale=true
   if runtimeEvents then runtimeEvents:UnregisterAllEvents(); runtimeEvents:SetScript("OnEvent",nil) end
   if inventoryListenerRegistered then
     inventoryListenerRegistered = not core:UnregisterInventoryBatchListener("currency", HandleInventoryBatch)

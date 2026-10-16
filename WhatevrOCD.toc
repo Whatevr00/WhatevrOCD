@@ -8,6 +8,7 @@
 ## OptionalDeps: Baganator, Masque
 
 WhatevrOCD.lua
+WhatevrCache.lua
 WhatevrOCDSettings.xml
 WhatevrFeatureDomains.lua
 WhatevrAutomation.lua
@@ -15,6 +16,12 @@ WhatevrBlizzardUI.lua
 WhatevrCombatIndicators.lua
 WhatevrMap.lua
 WhatevrIntegrations.lua
+WhatevrLeatrix_data.lua
+WhatevrQualityOfLife.lua
+WhatevrAudio.lua
+WhatevrAppearance.lua
+WhatevrDressingRoom.lua
+WhatevrQueueTimers.lua
 WhatevrFeatureDomains_options.lua
 WhatevrGeneral.lua
 WhatevrDarkMode.lua
@@ -37,6 +44,7 @@ WhatevrWorldQuests_ui.lua
 WhatevrWorldQuests.lua
 WhatevrCharSheet_model.lua
 WhatevrCharSheet_ui.lua
+WhatevrEquipmentWarnings.lua
 WhatevrCharSheet_integrations.lua
 WhatevrCharSheet_options.lua
 WhatevrCharSheet.lua
@@ -48,7 +56,9 @@ WhatevrDamageMeter_options.lua
 WhatevrTooltipID.lua
 WhatevrBankCoordinator.lua
 WhatevrItemOwnership.lua
+WhatevrGold.lua
 WhatevrInventoryManager.lua
+WhatevrGold_ui.lua
 WhatevrAutoBankDeposit_store.lua
 WhatevrAutoBankDeposit_ui.lua
 WhatevrAutoBankDeposit_options.lua
@@ -60,11 +70,13 @@ WhatevrRestocking_ui.lua
 WhatevrRestocking.lua
 WhatevrAutoJunkLoot_store.lua
 WhatevrAutoJunkLoot_rules.lua
+WhatevrMerchantRepair.lua
 WhatevrAutoJunkLoot_seller.lua
 WhatevrAutoJunkLoot_baganator.lua
 WhatevrAutoJunkLoot_ui.lua
 WhatevrAutoJunkLoot_options.lua
 WhatevrAutoJunkLoot.lua
+WhatevrFeatureOverlaps.lua
 WhatevrAutoPotion_data.lua
 WhatevrAutoPotion_store.lua
 WhatevrAutoPotion_macros.lua

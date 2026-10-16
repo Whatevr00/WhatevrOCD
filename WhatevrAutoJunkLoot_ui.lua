@@ -13,13 +13,14 @@ end
 
 local function CreatePage(parent)
   local page = CreateFrame("Frame", nil, parent)
-  local description = page:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-  description:SetPoint("BOTTOMLEFT", 0, 0); description:SetPoint("BOTTOMRIGHT", 0, 0); description:SetJustifyH("LEFT")
-  description:SetText("Assigning an item to one junk list removes it from the other. Deposits and Restocking always take priority.")
   page.lists = {}
   local function Create(scope, title, note)
     return manager:CreateItemList(page, {
-      title=title, note=note, emptyText="No items marked as junk.",
+      title=title, note=note,
+      emptyText=scope == "character" and "No character-only junk" or "No Warband junk",
+      emptyHint="Add an item above or drag one into this list.",
+      placeholder="Item ID or item link", dragHint="",
+      quietRemove=true, removeText="Remove", feedbackDuration=2,
       getItems=function() return junk:GetList(scope) end,
       add=function(value)
         local itemID, duplicate, _, reason = junk:AddItem(value, scope)
@@ -34,11 +35,11 @@ local function CreatePage(parent)
       externalRefresh=true,
     })
   end
-  page.lists.warband = Create("warband", "Warband Junk", "Junk list synced across your Warband.")
-  page.lists.warband:SetPoint("TOPLEFT", 0, 0); page.lists.warband:SetPoint("BOTTOMLEFT", description, "TOPLEFT", 0, 14)
-  page.lists.character = Create("character", "Character Junk", "Junk list saved for this character only.")
-  page.lists.character:ClearAllPoints(); page.lists.character:SetPoint("TOPLEFT", page.lists.warband, "TOPRIGHT", 28, 0)
-  page.lists.character:SetPoint("BOTTOMLEFT", page.lists.warband, "BOTTOMRIGHT", 28, 0)
+  page.lists.warband = Create("warband", "Warband Junk", "Shared across your Warband.")
+  page.lists.warband:SetPoint("TOPLEFT", 0, 0); page.lists.warband:SetPoint("BOTTOMRIGHT", page, "BOTTOM", -14, 0)
+  page.lists.character = Create("character", function() return manager:GetCharacterListTitle("Junk") end, "Saved for this character only.")
+  page.lists.character:ClearAllPoints(); page.lists.character:SetPoint("TOPLEFT", page, "TOP", 14, 0)
+  page.lists.character:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", 0, 0)
   function page:Refresh()
     self.lists.warband:Refresh()
     self.lists.character:Refresh()
@@ -53,22 +54,6 @@ function junk:ShowExport(scope)
   if not manager:IsEnabled() then return end
   local label = scope == "warband" and "Warband Junk" or "Character Junk"
   manager:ShowExport({ title="Export " .. label, instructions="One item ID per line. Press Ctrl+C to copy the selected list.", text=self:ExportItems(scope) })
-end
-
-function junk:ShowImport(scope)
-  if not manager:IsEnabled() then return end
-  local label = scope == "warband" and "Warband Junk" or "Character Junk"
-  manager:ShowImport({
-    title="Import " .. label,
-    instructions="Paste one item ID or item link per line, then click Import List.",
-    actionText="Import List",
-    import=function(text) return junk:ImportItems(text, scope) end,
-    summary=function(result)
-      manager:InvalidateItems(result.changedItems)
-      return ("|cff80ff80Added %d.|r |cffffcc00Duplicates %d; ownership conflicts %d; invalid %d.|r")
-        :format(result.added, result.duplicate, result.conflict, result.invalid)
-    end,
-  })
 end
 
 function junk:UpdateMerchantButton()

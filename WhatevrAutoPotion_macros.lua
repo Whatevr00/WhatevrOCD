@@ -69,10 +69,9 @@ end
 
 local function firstEnabled(items, group, requireOwned)
   for _, item in ipairs(items) do
-    local count = getItemCount(item.id)
     if (not group or item.group == group)
       and potion:IsItemEnabled(item.id)
-      and (not requireOwned or count > 0) then
+      and (not requireOwned or getItemCount(item.id) > 0) then
       return item
     end
   end

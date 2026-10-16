@@ -7,6 +7,14 @@ junk.Rules = rules
 
 local staticCache = {}
 local staticCacheByItemID = {}
+local staticPolicy=core.CachePolicies and core.CachePolicies:Register("junk.itemLinks",staticCache,2048,
+  function(value) return not value.resolved end,function(link,value)
+    local links=value.itemID and staticCacheByItemID[value.itemID]
+    if links then links[link]=nil; if not next(links) then staticCacheByItemID[value.itemID]=nil end end
+  end)
+local function RemoveStatic(link)
+  if staticPolicy then staticPolicy:Remove(link) else staticCache[link]=nil end
+end
 local equipmentSetSlots = {}
 local equipmentSetsDirty = true
 
@@ -23,7 +31,7 @@ end
 local function getStaticInfo(itemInfo)
   local link = itemInfo and itemInfo.hyperlink
   if not link then return nil end
-  local cached = staticCache[link]
+  local cached = staticPolicy and staticPolicy:Get(link) or staticCache[link]
   if cached then return cached end
 
   local name, _, quality, _, _, _, _, _, equipLocation, icon, sellPrice, classID, subClassID
@@ -53,6 +61,7 @@ local function getStaticInfo(itemInfo)
   end
 
   cached = {
+    itemID = itemInfo.itemID,
     resolved = name ~= nil and quality ~= nil and sellPrice ~= nil,
     name = name or itemInfo.itemName,
     quality = quality or itemInfo.quality,
@@ -62,7 +71,9 @@ local function getStaticInfo(itemInfo)
     isArtifactRelic = isArtifactRelic == true,
     itemLevel = itemLevel,
   }
-  staticCache[link] = cached
+  if staticPolicy then
+    if not staticPolicy:Set(link,cached) then return cached end
+  else staticCache[link]=cached end
   local itemID = itemInfo.itemID
   if itemID then
     staticCacheByItemID[itemID] = staticCacheByItemID[itemID] or {}
@@ -206,13 +217,14 @@ end
 function rules:InvalidateItemData(itemID)
   if not itemID then
     local hadEntries = next(staticCache) ~= nil
-    wipe(staticCache)
+    if staticPolicy then staticPolicy:Clear() else wipe(staticCache) end
     wipe(staticCacheByItemID)
     return hadEntries
   end
   local links = staticCacheByItemID[itemID]
   if not links then return false end
-  for link in pairs(links) do staticCache[link] = nil end
+  local snapshot={}; for link in pairs(links) do snapshot[#snapshot+1]=link end
+  for _,link in ipairs(snapshot) do RemoveStatic(link) end
   staticCacheByItemID[itemID] = nil
   return true
 end
@@ -226,7 +238,7 @@ function rules:InvalidatePendingItemData(itemID)
   for link in pairs(links) do
     local cached = staticCache[link]
     if cached and not cached.resolved then
-      staticCache[link] = nil
+      RemoveStatic(link)
       links[link] = nil
       removed = true
     end
@@ -240,7 +252,7 @@ function rules:InvalidateEquipmentSets()
 end
 
 function rules:RefreshAll()
-  wipe(staticCache)
+  if staticPolicy then staticPolicy:Clear() else wipe(staticCache) end
   wipe(staticCacheByItemID)
   equipmentSetsDirty = true
   if junk.RequestBaganatorRefresh then junk:RequestBaganatorRefresh() end

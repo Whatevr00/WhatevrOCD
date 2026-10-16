@@ -73,6 +73,7 @@ core.SafeMethod = function(object, method, ...)
 end
 assert(loadfile("WhatevrCurrency.lua"))("WhatevrOCD", core)
 core.module:OnEnable()
+Check(core.deferred["currency.refresh"], "enable after login must queue a full refresh without waiting for a world event")
 local eventFrame = frames[2]
 local function Event(event, ...)
   Check(eventFrame.events[event], "test event must be registered")
@@ -118,12 +119,20 @@ Flush()
 CheckAll()
 Check(reads[101] == 1 and not reads[102] and not reads[103], "single-ID updates should remain targeted")
 
--- Different IDs in one batch must refresh all rather than retain the first ID.
+-- Different IDs in one batch must refresh each requested currency once.
+wipe(reads)
 quantities[101], quantities[102] = 11, 22
 Event("CURRENCY_DISPLAY_UPDATE", 101)
 Event("CURRENCY_DISPLAY_UPDATE", 102)
+Event("CURRENCY_DISPLAY_UPDATE", 101)
 Flush()
 CheckAll()
+Check(reads[101] == 1 and reads[102] == 1 and not reads[103],
+  "an event burst must refresh only its distinct tracked currencies")
+wipe(reads)
+Event("CURRENCY_DISPLAY_UPDATE", 999)
+Check(not core.deferred["currency.refresh"] and not next(reads),
+  "untracked currency events must not schedule a full tracker scan")
 
 -- A general or full update must override an already queued targeted update,
 -- regardless of whether the broad event arrives before or after the ID.
@@ -139,4 +148,9 @@ for _, broadEvent in ipairs({"CURRENCY_DISPLAY_UPDATE", "PLAYER_ENTERING_WORLD"}
 end
 core.module:OnDisable()
 Check(not next(core.deferred) and not next(eventFrame.events), "disable must cancel pending currency work")
+quantities[101] = 500
+core.module:OnEnable()
+Flush()
+Check(entries[1].state.quantity == 500, "re-enable must refresh values changed while disabled")
+core.module:OnDisable()
 print("Currency update regression tests passed")
