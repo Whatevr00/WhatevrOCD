@@ -104,6 +104,12 @@ Addon.GUI = {
     Auctionator = {}
 }
 
+-- These extensions mutate Blizzard's shared tracker modules and enqueue its
+-- dirty callback under addon taint. On secret-aura clients that callback can
+-- later reach ScenarioObjectiveTracker/ShouldShowMawBuffs during combat.
+-- Keep native tracking intact; StandaloneTracker hosts the reagent list instead.
+Addon.GUI.objectiveTrackerIntegrationEnabled = select(4, GetBuildInfo()) < 120000
+
 TestFlight = Addon
 
 if not C_AddOns.IsAddOnLoaded("Blizzard_Professions") then

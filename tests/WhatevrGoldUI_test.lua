@@ -24,14 +24,22 @@ end
 local edit,editor=Editor(shared,"account")
 local overrideEdit,overrideEditor=Editor(character,"character")
 Check(not overrideEditor:IsShown(),"character amount must stay hidden until an override is enabled")
-Label("Automatic balancing is off")
+for _,widget in ipairs(H.frames) do
+  Check(widget:GetText()~="Enable Automatic Gold Balancing" and widget:GetText()~="Top up from the bank when below target",
+    "gold automation toggles must move out of the manager")
+end
+Check(shared.height==430 and shared.point[5]==-52,"main gold insets must fill the removed settings area")
 edit:SetText("25000")
 Check(account.target==15000 and H:Button("Save",editor):IsEnabled(),"typing must keep a draft until explicitly saved")
-CheckBox("Enable Automatic Gold Balancing",true)
+core.Gold:SetSetting("enabled",true)
 H:OpenBank(true); H:Flush()
 Check(edit:GetText()=="25000","money/bank refresh must preserve unsaved text")
-Label("Save your target changes. Your saved target stays in use until then.")
-H:Button("Save",editor):Click(); H:Flush()
+H:Button("Save",editor):Click()
+local confirmation=Label("|cff80ff80Target saved.|r")
+H:Flush(H.now+1)
+Check(confirmation:GetText()=="|cff80ff80Target saved.|r","save confirmation must remain briefly")
+H:Flush(H.now+1.1)
+Check(confirmation:GetText()=="","save confirmation must clear after two seconds")
 Check(account.target==25000 and not H:Button("Save",editor):IsEnabled(),"Save must commit a valid default target")
 CheckBox("Use a different target",true)
 Check(overrideEditor:IsShown() and current.target==25000,"character override must reveal an editor initialized to the default")
@@ -44,7 +52,7 @@ Check(account.target==25000 and edit:GetText()=="not a number","invalid text mus
 edit:Fire("OnEscapePressed"); H:Flush()
 Check(edit:GetText()=="25000" and not H:Button("Save",editor):IsEnabled(),"Escape must discard a draft")
 CheckBox("Disable for this character",true)
-Label("This character is excluded")
+Label("|cffffcc00Disabled|r")
 CheckBox("Disable for this character",false)
 for _,frame in ipairs(H.frames) do
   Check(frame.kind~="Button" or (frame.text~="Balance now" and frame.text~="Deposit to Warband" and frame.text~="Withdraw to target"),"Gold must not create manual transfer buttons")
@@ -67,13 +75,42 @@ local ignored=Label("Ignored characters").parent
 local roster
 for _,frame in ipairs(H.frames) do if frame.parent==ignored and frame.view then roster=frame end end
 Check(roster and #roster.entries==2 and roster.rows[2].check:GetChecked(),"known characters must appear in a scrollable checked-exclusion list")
-Check(roster.rows[1].cap:GetText()=="Target: 25,000 g" and roster.rows[2].cap:GetText()=="Target: 25,000 g","ignored-character rows must show their effective caps")
+Check(roster.rows[1].cap:GetText()=="Target: 25,000 g" and roster.rows[2].cap:GetText()=="|cffffcc00Disabled|r","excluded characters must show Disabled instead of their target")
 Check(roster.rows[1].currentDivider:IsShown() and not roster.rows[2].currentDivider:IsShown(),"only the current-character row must show a divider")
 local mutations=H.mutations
 roster.rows[2].check:SetChecked(false); roster.rows[2].check:Fire("OnClick"); H:Flush()
 Check(not account.excludedCharacters.alt,"unchecking an alt must update the shared exclusion")
+Check(roster.rows[2].cap:GetText()=="Target: 25,000 g","reenabling an alt must restore its target")
 roster.rows[1]:Click(); H:Flush()
 Check(current.excluded and Label("Disable for this character").parent:GetChecked(),"roster and current-character pause must stay synchronized")
+Check(roster.rows[1].cap:GetText()=="|cffffcc00Disabled|r","disabling the current character in the roster must hide its target")
 Check(H.mutations==mutations,"editing ignored characters must not transfer gold")
 manager:SelectTab("junk")
+local oldHelpers,oldAPI=core.SettingsHelpers,core.SettingsAPI
+local parentCategory={}
+local oldGetCategory=manager.GetSettingsCategory
+manager.GetSettingsCategory=function() return parentCategory end
+local definitions={}
+core.SettingsAPI={
+  RegisterVerticalLayoutSubcategory=function(parent,name)
+    Check(parent==parentCategory and name=="Gold","gold settings must live under Inventory Automation")
+    return {name=name}
+  end,
+  RegisterAddOnCategory=function() end,
+}
+core.SettingsHelpers={
+  CanRegister=function() return true end,
+  AddHeader=function() end,
+  AddCheckbox=function(_,category,id,label,default,get,set)
+    definitions[id]={label=label,default=default,get=get,set=set}
+  end,
+}
+Check(core.Gold:RegisterSettings(),"gold settings must register")
+local auto=definitions.WHATEVROCD_GOLD_ENABLED
+local topup=definitions.WHATEVROCD_GOLD_WITHDRAW
+Check(auto and topup and auto.default==false and topup.default==true,"moved settings must retain their defaults")
+auto.set(false); Check(not account.enabled and not auto.get(),"settings checkbox must update existing account automation")
+topup.set(false); Check(not account.withdraw and not topup.get(),"top-up checkbox must update the existing withdrawal preference")
+core.SettingsHelpers,core.SettingsAPI=oldHelpers,oldAPI
+manager.GetSettingsCategory=oldGetCategory
 print("Whatevr gold UI tests passed")

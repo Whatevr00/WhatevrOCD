@@ -3,6 +3,8 @@ local H=assert(loadfile("tests/helpers/InventoryHarness.lua"))()
 local core,gold=H.core,H.core.Gold
 local account,character=gold:GetSettings()
 Check(not account.enabled and account.target==15000,"gold automation must begin with an explicit off switch and a 15,000 gold target")
+Check(character.excluded,"new characters must start excluded from gold automation")
+gold:SetSetting("excluded",false,"character")
 gold:SetSetting("enabled",true)
 Check(gold:GetPlan().amount==0 and H.mutations==0,"closed banks must never schedule monetary moves")
 H:OpenBank(true)

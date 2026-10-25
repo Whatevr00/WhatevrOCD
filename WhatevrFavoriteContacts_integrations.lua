@@ -90,7 +90,7 @@ local SafeShowMail, SafeHideMail
 local function CreateMailManageButton()
   if mail.manageButton then return true end
   if not IsUsableObject(InboxFrame) then return false end
-  local succeeded, button = pcall(CreateFrame, "Button", nil, InboxFrame, "UIPanelButtonTemplate")
+  local succeeded, button = pcall(CreateFrame, "Button", nil, InboxFrame, "SharedButtonTemplate")
   if not succeeded or not IsUsableObject(button) then return false end
   local gotLevel, level = SafeMethod(InboxFrame, "GetFrameLevel")
   local configured = SafeMethod(button, "SetSize", 180, 24)

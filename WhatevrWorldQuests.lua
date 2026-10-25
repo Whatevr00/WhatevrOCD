@@ -190,9 +190,11 @@ function Controller:ToggleTracking(questID)
   PlayToggleSound(not tracked)
   self:RunTrackingAction("worldQuests.tracking." .. tostring(questID), function()
     if tracked then
-      QuestUtil.UntrackWorldQuest(questID)
+      -- QuestUtil.UntrackWorldQuest also runs ObjectiveTrackerManager:UpdateAll
+      -- in the caller's execution context. Let native watch events refresh it.
+      C_QuestLog.RemoveWorldQuestWatch(questID)
     else
-      QuestUtil.TrackWorldQuest(questID, Enum.QuestWatchType.Manual)
+      C_QuestLog.AddWorldQuestWatch(questID, Enum.QuestWatchType.Manual)
     end
     self:MarkDirty("tracking")
   end)
@@ -206,7 +208,9 @@ function Controller:ToggleSuperTracking(questID)
       C_SuperTrack.SetSuperTrackedQuestID(0)
     else
       if C_QuestLog.GetQuestWatchType(questID) ~= Enum.QuestWatchType.Manual then
-        QuestUtil.TrackWorldQuest(questID, Enum.QuestWatchType.Automatic)
+        -- Avoid QuestUtil's shared last-tracked cache and Lua auto-supertracking
+        -- path; the engine APIs dispatch the native tracking events themselves.
+        C_QuestLog.AddWorldQuestWatch(questID, Enum.QuestWatchType.Automatic)
       end
       C_SuperTrack.SetSuperTrackedQuestID(questID)
     end

@@ -38,3 +38,25 @@ These working copies are included in Git and release archives, but are excluded
 from the WhatevrOCD addon folder itself. Commit and push edits to share them with
 another computer. Addon-manager updates can overwrite installed edits; the
 working copies here remain available to re-sync.
+
+## TestFlight tracker compatibility
+
+On WoW 12.x, TestFlight's objective-tracker extensions are disabled. They modify
+Blizzard's shared recipe tracker and queue its parent container's dirty callback,
+which can reach restricted scenario/Maw aura reads under TestFlight taint.
+The extra tracked-recipe details remain disabled. Reagents now appear in a
+separate movable panel using Blizzard's NineSlice window and inset assets, with
+Missing, To craft, Owned, and customer-provided sections. It appears when a recipe,
+recraft, or crafting order is tracked and hides when nothing is tracked, even when
+collapsed. Drag its title bar to move it; position and collapse state are saved
+per character. When crafting or the Auction House is open, the panel docks to
+the right of that window (the Auction House takes priority). It follows the
+window as it moves and returns to its saved draggable position when both close.
+Use `/tf tracker` or the Reagents Tracker setting to enable or
+disable it. The panel hides during combat and restricted states, then refreshes after
+combat or instance transitions. With Auctionator available and the Auction House
+open, use **Shop missing reagents** to search for all missing materials, or click
+an item row to search for that reagent with its quality and listed quantity.
+Blizzard's native recipe tracking and TestFlight's
+crafting UI remain available. Use `/reload` after syncing so previously installed
+hooks are cleared.

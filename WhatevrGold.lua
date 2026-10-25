@@ -4,9 +4,11 @@ core.Gold=Gold
 core:RegisterDatabaseRootKey("account","gold")
 core:RegisterDatabaseRootKey("character","gold")
 local account,character,currentGUID
+local newCharacterStore
 local enabled=false
 local rosterVersion=0
-local pendingMoney
+local pendingTransfer
+local moneyEvents=CreateFrame("Frame")
 local Read=core.SafeCallValues
 local MAX_GOLD=999999999
 local function Amount(value)
@@ -17,6 +19,7 @@ end
 function Gold:InitializeStore()
   if account then return end
   WhatevrOCDDB=WhatevrOCDDB or {}; WhatevrOCDCharDB=WhatevrOCDCharDB or {}
+  newCharacterStore=type(WhatevrOCDCharDB.gold)~="table"
   account=type(WhatevrOCDDB.gold)=="table" and WhatevrOCDDB.gold or {}
   character=type(WhatevrOCDCharDB.gold)=="table" and WhatevrOCDCharDB.gold or {}
   WhatevrOCDDB.gold,WhatevrOCDCharDB.gold=account,character
@@ -42,6 +45,8 @@ local function RegisterCurrentCharacter()
   currentGUID=currentGUID or Read(UnitGUID,"player")
   if type(currentGUID)~="string" then return end
   local previous=account.characters[currentGUID]
+  if newCharacterStore and not previous then character.excluded=true end
+  newCharacterStore=false
   local name=Read(UnitName,"player") or (previous and previous.name) or "Current character"
   local realm=Read(GetRealmName) or (previous and previous.realm) or ""
   local _,class=Read(UnitClass,"player")
@@ -142,17 +147,32 @@ function Gold:GetPlan()
   return plan
 end
 
+local function ConfirmTransfer()
+  if not pendingTransfer then return end
+  local money=Read(GetMoney)
+  if type(money)~="number" then return end
+  local expected=pendingTransfer.expected
+  if pendingTransfer.direction=="deposit" and money<=expected
+    or pendingTransfer.direction=="withdraw" and money>=expected then pendingTransfer=nil end
+end
+moneyEvents:SetScript("OnEvent",ConfirmTransfer)
+
 function Gold:Balance()
-  local plan=self:GetPlan() -- Always re-read immediately before the operation.
-  if not enabled or plan.amount<=0 then return false,plan.reason end
-  if pendingMoney==plan.money then return false,"Waiting for the previous gold transfer. Try again shortly." end
+  if not enabled then return false,"Gold balancing is disabled" end
+  ConfirmTransfer()
+  if pendingTransfer then return false,"Waiting for confirmation of the previous gold transfer." end
+  local plan=self:GetPlan()
+  if plan.amount<=0 then return false,plan.reason end
   local callback=plan.direction=="deposit" and C_Bank.DepositMoney or C_Bank.WithdrawMoney
+  local request={direction=plan.direction,expected=plan.money+(plan.direction=="deposit" and -plan.amount or plan.amount)}
+  -- Arm before calling: synchronous money updates must also acknowledge this request.
+  pendingTransfer=request
   local succeeded,result=core.SafeCall(callback,plan.bankType,plan.amount)
-  if not succeeded or result==false then return false,"Gold transfer unavailable" end
-  pendingMoney=plan.money
-  -- A single cooldown blocks duplicate requests while the server updates money.
-  -- It never retries a transfer or installs a repeating money/bag listener.
-  core:Defer("gold.request",0.75,function() pendingMoney=nil end,"inventoryAutomation")
+  if not succeeded or result==false then
+    if pendingTransfer==request then pendingTransfer=nil end
+    return false,"Gold transfer unavailable"
+  end
+  ConfirmTransfer()
   local formatMoney=C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString or GetMoneyString
   local text=Read(formatMoney,plan.amount) or (plan.amount.." copper")
   core:Print((plan.direction=="deposit" and "Requested deposit of " or "Requested withdrawal of ")..text.." (Warband gold target).","Gold")
@@ -163,8 +183,13 @@ core.BankCoordinator:RegisterPhase("goldBalance",40,function(serial,done)
   if enabled and core.BankCoordinator:IsCycleActive(serial) then Gold:Balance() end
   done()
 end)
-function Gold:EnableIntegration() self:GetSettings(); enabled=true; core.BankCoordinator:SetPhaseEnabled("goldBalance",true) end
+function Gold:EnableIntegration()
+  self:GetSettings(); enabled=true
+  moneyEvents:RegisterEvent("PLAYER_MONEY"); ConfirmTransfer()
+  core.BankCoordinator:SetPhaseEnabled("goldBalance",true)
+end
 function Gold:DisableIntegration()
-  enabled=false; pendingMoney=nil; core:CancelDeferred("gold.request")
+  enabled=false; moneyEvents:UnregisterAllEvents()
+  -- Keep an unconfirmed request across disable/enable; toggling must not permit a duplicate.
   core.BankCoordinator:SetPhaseEnabled("goldBalance",false)
 end

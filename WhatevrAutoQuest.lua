@@ -58,6 +58,18 @@ end
 local function HandleSlash(message)
   local action, argument = message:match("^%s*%S+%s+(%S+)%s*(.-)%s*$")
   action = action and action:lower()
+  if action == "status" then
+    local enabled = GetDatabase().enabled == true
+    local checked = toggleFrame and toggleFrame.CheckButton and toggleFrame.CheckButton:GetChecked() == true
+    local listening = eventFrame and SafeCall(eventFrame.IsEventRegistered, eventFrame, "QUEST_DETAIL") == true
+    core:Print(("Auto Quest: saved %s; floating checkbox %s; module %s; quest listener %s."):format(
+      enabled and "on" or "off", checked and "on" or "off", moduleEnabled and "on" or "off", listening and "on" or "off"))
+    if C_AddOns and SafeCall(C_AddOns.IsAddOnLoaded, "Leatrix_Plus") then
+      local setting = type(LeaPlusDB) == "table" and LeaPlusDB.AutomateQuests
+      core:Print("Leatrix Plus quest automation: " .. tostring(setting or "unknown") .. ".")
+    end
+    return
+  end
   local ignoredNPCs = GetDatabase().ignoredNPCs
   if action == "list" then
     local ids = {}
@@ -80,7 +92,7 @@ local function HandleSlash(message)
       core:Print(("NPC %d is no longer excluded from Auto Quest."):format(id))
     end
   else
-    core:Print("Auto Quest: /what autoquest ignore [NPC ID], allow [NPC ID], or list. Omit the ID to use your target.")
+    core:Print("Auto Quest: /what autoquest status, ignore [NPC ID], allow [NPC ID], or list. Omit the ID to use your target.")
   end
 end
 
@@ -106,6 +118,8 @@ local function SaveTogglePosition(frame)
 end
 
 local function HandleQuestEvent(_, event)
+  -- Unregistering events does not cancel callbacks already being dispatched.
+  if not moduleEnabled or GetDatabase().enabled ~= true then return end
   local npcID = GetUnitNPCID("npc")
   if npcID and GetDatabase().ignoredNPCs[npcID] then return end
   if event == "GOSSIP_SHOW" then
@@ -146,6 +160,7 @@ local function SetEnabled(enabled)
   if toggleFrame and toggleFrame.CheckButton then
     toggleFrame.CheckButton:SetChecked(db.enabled)
   end
+  if core.SettingsPanel then core.SettingsPanel:RefreshValues() end
   if not eventFrame then return end
   eventFrame:UnregisterAllEvents()
   if moduleEnabled and db.enabled then
@@ -201,6 +216,7 @@ local function CreateToggleFrame()
       HandleSlash("autoquest ignore")
     else
       SetEnabled(self:GetChecked())
+      core:Print(GetDatabase().enabled and "Auto Quest enabled." or "Auto Quest disabled.")
     end
   end)
 

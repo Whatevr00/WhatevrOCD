@@ -34,7 +34,7 @@ local function W(kind,name,parent)
   function f:SetEnabled(value) self.enabled=value==true end
   function f:IsEnabled() return self.enabled end
   function f:HasFocus() return self.focused==true end
-  function f:SetFocus() self.focused=true end
+  function f:SetFocus() if not self.focused then self.focused=true; self:Fire("OnEditFocusGained") end end
   function f:ClearFocus() self.focused=false; self:Fire("OnEditFocusLost") end
   function f:Click() if self.enabled then self:Fire("OnClick","LeftButton") end end
   function f:CreateFontString() return W("FontString",nil,self) end
@@ -62,6 +62,17 @@ ChatFontNormal={}
 issecretvalue=function(value) return type(value)=="table" and value.secret==true end
 CreateFrame=function(kind,name,parent,template)
   local frame=W(kind,name,parent)
+  if template=="WowStyle1DropdownTemplate" then
+    function frame:GenerateMenu()
+      H.menuItems={}
+      local root={}
+      function root:CreateRadio(label,isSelected,callback)
+        H.menuItems[#H.menuItems+1]={text=label,func=callback,checked=isSelected()}
+      end
+      self.menu(self,root)
+    end
+    function frame:SetupMenu(callback) self.menu=callback; self:GenerateMenu() end
+  end
   if template=="ButtonFrameTemplate" then frame.CloseButton=W("Button",nil,frame); frame.Inset=W("Frame",nil,frame) end
   if template=="InputScrollFrameTemplate" then frame.EditBox=W("EditBox",nil,frame); frame.CharCount=W("FontString",nil,frame) end
   return frame
@@ -70,7 +81,9 @@ CreateDataProvider=function(entries) return entries end
 CreateScrollBoxListLinearView=function()
   return {SetElementExtent=function() end,SetElementInitializer=function(self,_,callback) self.initializer=callback end}
 end
-ScrollUtil={InitScrollBoxListWithScrollBar=function(scroll,_,view) scroll.view=view end,AddManagedScrollBarVisibilityBehavior=function() end}
+ScrollUtil={InitScrollBoxListWithScrollBar=function(scroll,_,view) scroll.view=view end,
+  InitScrollFrameWithScrollBar=function(scroll,bar) scroll.ScrollBar=bar end,
+  AddManagedScrollBarVisibilityBehavior=function() end}
 PanelTemplates_TabResize=function() end
 PanelTemplates_SelectTab=function(tab) tab.selected=true end
 PanelTemplates_DeselectTab=function(tab) tab.selected=false end
@@ -131,7 +144,7 @@ function H:Load(path) assert(loadfile(path))("WhatevrOCD",self.core) end
 H:Load("WhatevrOCD.lua")
 function H.core:Print(message) H.messages[#H.messages+1]=message end
 H:Load("WhatevrCache.lua")
-for _,file in ipairs({"WhatevrBankCoordinator.lua","WhatevrItemOwnership.lua","WhatevrGold.lua","WhatevrInventoryManager.lua","WhatevrGold_ui.lua",
+for _,file in ipairs({"WhatevrBankCoordinator.lua","WhatevrItemOwnership.lua","WhatevrGold.lua","WhatevrAuctionMail.lua","WhatevrInventoryManager.lua","WhatevrGold_ui.lua","WhatevrAuctionMail_ui.lua",
   "WhatevrAutoBankDeposit_store.lua","WhatevrAutoBankDeposit_ui.lua","WhatevrAutoBankDeposit.lua","WhatevrRestocking_store.lua","WhatevrRestocking_model.lua",
   "WhatevrRestocking_engine.lua","WhatevrRestocking_ui.lua","WhatevrRestocking.lua","WhatevrAutoJunkLoot_store.lua","WhatevrAutoJunkLoot_rules.lua",
   "WhatevrMerchantRepair.lua","WhatevrAutoJunkLoot_seller.lua","WhatevrAutoJunkLoot_baganator.lua","WhatevrAutoJunkLoot_ui.lua","WhatevrAutoJunkLoot.lua",
@@ -170,7 +183,7 @@ function H:Button(label,parent)
   error("Button not found: "..label)
 end
 function H:Choose(menu,label)
-  self.menuItems={}; menu.initialize()
+  self.menuItems={}; menu:GenerateMenu()
   for _,item in ipairs(self.menuItems) do if item.text==label then item.func(); return end end
   error("Menu choice not found: "..label)
 end

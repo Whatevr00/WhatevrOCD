@@ -1,4 +1,6 @@
 local _, core = ...
+local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
+local SettingsPanel = core.SettingsPanel or SettingsPanel
 
 local Manager = core.InventoryManager or {}
 core.InventoryManager = Manager
@@ -26,7 +28,6 @@ function Manager:HandleItemClick(itemID,itemLink)
   if IsAltKeyDown and IsAltKeyDown() and core.ItemOwnership.GetExplanation then
     local explanation=core.ItemOwnership:GetExplanation(itemID)
     if explanation and explanation.tab then self:Show(explanation.tab) end
-  elseif IsShiftKeyDown and IsShiftKeyDown() and itemLink and ChatEdit_InsertLink then ChatEdit_InsertLink(itemLink)
   end
 end
 local itemDataFrame
@@ -43,7 +44,8 @@ local components = {
   { id="bank", get=function() return core.AutoBankDeposit end, settings=true },
   { id="restocking", get=function() return core.Restocking end },
   { id="junk", get=function() return core.AutoJunkLoot end, settings=true },
-  { id="gold", get=function() return core.Gold end, optional=true },
+  { id="gold", get=function() return core.Gold end, optional=true, settings=true },
+  { id="auctionMail", get=function() return core.AuctionMail end, optional=true, settings=true },
 }
 local enabledComponents = {}
 
@@ -168,7 +170,7 @@ function Manager:RegisterSettings()
   core.SettingsHelpers:AddButtonRow(category, {
     leftText="Open Inventory Manager",
     leftCallback=function() Manager:Show() end,
-    hint="Opens Junk, Deposits, Restocking, Gold, and Overlaps.",
+    hint="Opens Junk, Deposits, Restocking, Gold, and Auction Mail.",
   })
   Settings.RegisterAddOnCategory(category)
   settingsCategory = category
@@ -227,55 +229,115 @@ function Manager:CreateColumnTexture(parent, label, rightAnchor, rightPoint, rig
     middle:SetPoint("RIGHT", right, "LEFT", 0, 0)
   end
 
+-- Shared geometry for the manager's approved header and list presentation.
+Manager.Layout = { subtitleY=-28, entryGap=23, entryHeight=28, inputWidth=150,
+  buttonWidth=90, buttonHeight=24, controlGap=8, headerGap=12, insetGap=5,
+  textInset=8, feedbackHeight=20, scrollLeft=6, scrollRight=22, scrollInset=6 }
+local layout=Manager.Layout
+
+function Manager:CreatePageHeading(parent, title, description)
+  local heading=parent:CreateFontString(nil,"ARTWORK","GameFontNormalLarge")
+  heading:SetPoint("TOPLEFT",0,0); heading:SetJustifyH("LEFT"); heading:SetText(title)
+  local note=parent:CreateFontString(nil,"ARTWORK","GameFontHighlightSmall")
+  note:SetPoint("TOPLEFT",parent,"TOPLEFT",0,layout.subtitleY)
+  note:SetPoint("TOPRIGHT",parent,"TOPRIGHT",0,layout.subtitleY)
+  note:SetJustifyH("LEFT"); note:SetText(description or "")
+  return heading,note
+end
+function Manager:CreateEntryRow(parent, note)
+  local row=CreateFrame("Frame",nil,parent)
+  row:SetPoint("TOPLEFT",note,"BOTTOMLEFT",0,-layout.entryGap)
+  row:SetPoint("TOPRIGHT",note,"BOTTOMRIGHT",0,-layout.entryGap)
+  row:SetHeight(layout.entryHeight)
+  return row
+end
+function Manager:CreateItemEntry(parent, row, hint)
+  local input=CreateFrame("EditBox",nil,parent,"InputBoxTemplate")
+  input:SetSize(layout.inputWidth,layout.entryHeight)
+  input:SetPoint("TOPRIGHT",row,"TOPRIGHT",-layout.buttonWidth-layout.controlGap,0)
+  input:SetAutoFocus(false); input:SetMaxLetters(255); input:SetTextInsets(6,6,0,0)
+  input:SetScript("OnEscapePressed",function(self) self:ClearFocus() end)
+  local add=CreateFrame("Button",nil,parent,"SharedButtonTemplate")
+  add:SetSize(layout.buttonWidth,layout.buttonHeight)
+  add:SetPoint("LEFT",input,"RIGHT",layout.controlGap,0); add:SetText("Add Item")
+  local placeholder=input:CreateFontString(nil,"ARTWORK","GameFontDisableSmall")
+  placeholder:SetPoint("LEFT",6,0); placeholder:SetPoint("RIGHT",-6,0)
+  placeholder:SetJustifyH("LEFT"); placeholder:SetText(hint or "Item ID or item link")
+  local function Update()
+    local filled=(input:GetText() or ""):find("%S")~=nil
+    add:SetEnabled(filled); placeholder:SetShown(not filled and not input:HasFocus())
+  end
+  input:SetScript("OnTextChanged",Update); input:SetScript("OnEditFocusGained",Update)
+  input:SetScript("OnEditFocusLost",Update); Update()
+  return input,add
+end
+function Manager:CreateListFeedback(parent, row, inline)
+  local feedback=parent:CreateFontString(nil,"ARTWORK","GameFontHighlightSmall")
+  feedback:SetJustifyH("LEFT"); feedback:SetText("")
+  if inline then
+    feedback:SetPoint("LEFT",row,"LEFT",0,0)
+    local function Resize()
+      feedback:SetWidth(math.max(1,parent:GetWidth()-layout.inputWidth-layout.buttonWidth-2*layout.controlGap-4))
+    end
+    parent:HookScript("OnSizeChanged",Resize); Resize()
+  else
+    feedback:SetPoint("BOTTOMLEFT",row,"TOPLEFT",0,2)
+    feedback:SetPoint("BOTTOMRIGHT",row,"TOPRIGHT",0,2)
+    feedback:SetHeight(layout.feedbackHeight); feedback:SetJustifyV("BOTTOM")
+  end
+  return feedback
+end
+function Manager:CreateListInset(parent, row)
+  local heading=parent:CreateFontString(nil,"ARTWORK","GameFontHighlightSmall")
+  heading:SetPoint("TOPLEFT",row,"BOTTOMLEFT",layout.textInset,-layout.headerGap)
+  heading:SetJustifyH("LEFT"); heading:SetText("Item")
+  local inset=CreateFrame("Frame",nil,parent,"InsetFrameTemplate")
+  inset:SetPoint("TOPLEFT",heading,"BOTTOMLEFT",-layout.textInset,-layout.insetGap)
+  inset:SetPoint("BOTTOMRIGHT",0,0)
+  local scroll=CreateFrame("Frame",nil,inset,"WowScrollBoxList")
+  scroll:SetPoint("TOPLEFT",layout.scrollLeft,-layout.scrollInset)
+  scroll:SetPoint("BOTTOMRIGHT",-layout.scrollRight,layout.scrollInset)
+  local bar=CreateFrame("EventFrame",nil,inset,"MinimalScrollBar")
+  bar:SetPoint("TOPLEFT",scroll,"TOPRIGHT",5,0); bar:SetPoint("BOTTOMLEFT",scroll,"BOTTOMRIGHT",5,0)
+  return heading,inset,scroll,bar
+end
+
+function Manager:CreateListColumns(parent, heading, scroll, definitions, seam)
+  local labels={}
+  for index,column in ipairs(definitions or {}) do
+    local label=parent:CreateFontString(nil,"ARTWORK","GameFontHighlightSmall")
+    label:SetText(column.text); label:SetWidth(column.width); label:SetJustifyH("LEFT")
+    label:SetPoint("BOTTOMLEFT",scroll,"TOPRIGHT",column.x,layout.scrollInset+layout.insetGap)
+    labels[index]=label
+  end
+  if #labels==0 then
+    local edge=CreateFrame("Frame",nil,parent)
+    edge:SetPoint("BOTTOMRIGHT",scroll,"TOPRIGHT",layout.scrollRight,layout.scrollInset+layout.insetGap)
+    edge:SetSize(1,heading:GetStringHeight())
+    self:CreateColumnTexture(parent,heading,edge,"RIGHT",0)
+  else
+    local previous=heading
+    for _,label in ipairs(labels) do
+      self:CreateColumnTexture(parent,previous,label,"LEFT",seam or -7)
+      previous=label
+    end
+    local last=definitions[#definitions]
+    self:CreateColumnTexture(parent,previous,previous,"RIGHT",layout.scrollRight-last.x-last.width)
+  end
+  return labels
+end
+
 function Manager:CreateItemList(parent, config)
   local holder = CreateFrame("Frame", nil, parent)
   holder:SetSize(config.width or 330, 330)
-  local title = holder:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-  title:SetPoint("TOPLEFT"); title:SetText(type(config.title) == "function" and config.title() or config.title)
-  local note = holder:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-  note:SetPoint("TOPLEFT",holder,"TOPLEFT",0,-28); note:SetPoint("TOPRIGHT",holder,"TOPRIGHT",0,-28)
-  note:SetJustifyH("LEFT"); note:SetText(config.note or "")
-  local entryRow = CreateFrame("Frame", nil, holder)
-  entryRow:SetPoint("TOPLEFT", note, "BOTTOMLEFT", 0, -23)
-  entryRow:SetPoint("TOPRIGHT", note, "BOTTOMRIGHT", 0, -23); entryRow:SetHeight(28)
-  local input = CreateFrame("EditBox", nil, holder, "InputBoxTemplate")
-  input:SetSize(150, 28); input:SetPoint("TOPRIGHT", entryRow, "TOPRIGHT", -98, 0)
-  input:SetAutoFocus(false); input:SetMaxLetters(255); input:SetTextInsets(6, 6, 0, 0)
-  input:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-  local addButton = CreateFrame("Button", nil, holder, "SharedButtonTemplate")
-  addButton:SetSize(90, 24); addButton:SetPoint("LEFT", input, "RIGHT", 8, 0); addButton:SetText("Add Item")
-  local feedback = holder:CreateFontString(nil, "ARTWORK", config.dragHint and "GameFontDisableSmall" or "GameFontHighlightSmall")
-  feedback:SetPoint("BOTTOMLEFT", entryRow, "TOPLEFT", 0, 2)
-  feedback:SetPoint("BOTTOMRIGHT", entryRow, "TOPRIGHT", 0, 2)
-  feedback:SetHeight(20); feedback:SetJustifyH("LEFT"); feedback:SetJustifyV("BOTTOM")
+  local title,note=self:CreatePageHeading(holder,
+    type(config.title)=="function" and config.title() or config.title,config.note)
+  local entryRow=self:CreateEntryRow(holder,note)
+  local input,addButton=self:CreateItemEntry(holder,entryRow,config.placeholder)
+  local feedback=self:CreateListFeedback(holder,entryRow)
   feedback:SetText(config.dragHint or "Drag an item here or enter an item ID/link.")
-  if config.placeholder then
-    local placeholder = input:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-    placeholder:SetPoint("LEFT", 6, 0); placeholder:SetPoint("RIGHT", -6, 0)
-    placeholder:SetJustifyH("LEFT"); placeholder:SetText(config.placeholder)
-    local function UpdateInput()
-      local hasText = (input:GetText() or ""):find("%S") ~= nil
-      placeholder:SetShown(not hasText and not input:HasFocus())
-      addButton:SetEnabled(hasText)
-    end
-    input:SetScript("OnTextChanged", UpdateInput)
-    input:SetScript("OnEditFocusGained", UpdateInput)
-    input:SetScript("OnEditFocusLost", UpdateInput)
-    UpdateInput()
-  end
-  local itemHeader = holder:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-  itemHeader:SetPoint("TOPLEFT", entryRow, "BOTTOMLEFT", 8, -12)
-  itemHeader:SetJustifyH("LEFT"); itemHeader:SetText("Item")
-  local inset = CreateFrame("Frame", nil, holder, "InsetFrameTemplate")
-  inset:SetPoint("TOPLEFT", itemHeader, "BOTTOMLEFT", -8, -5); inset:SetPoint("BOTTOMRIGHT")
-  local scrollBox = CreateFrame("Frame", nil, inset, "WowScrollBoxList")
-  scrollBox:SetPoint("TOPLEFT", 6, -6); scrollBox:SetPoint("BOTTOMRIGHT", -22, 6)
-  local headerEnd = CreateFrame("Frame", nil, holder)
-  headerEnd:SetPoint("BOTTOMRIGHT", scrollBox, "TOPRIGHT", 22, 11)
-  headerEnd:SetSize(1, itemHeader:GetStringHeight())
-  self:CreateColumnTexture(holder, itemHeader, headerEnd, "RIGHT", 0)
-  local scrollBar = CreateFrame("EventFrame", nil, inset, "MinimalScrollBar")
-  scrollBar:SetPoint("TOPLEFT", scrollBox, "TOPRIGHT", 5, 0); scrollBar:SetPoint("BOTTOMLEFT", scrollBox, "BOTTOMRIGHT", 5, 0)
+  local itemHeader,inset,scrollBox,scrollBar=self:CreateListInset(holder,entryRow)
+  self:CreateListColumns(holder,itemHeader,scrollBox)
   local emptyText = inset:CreateFontString(nil, "ARTWORK", "GameFontDisable")
   emptyText:SetPoint("CENTER"); emptyText:SetText(config.emptyText or "No items assigned.")
   local emptyHint
@@ -533,15 +595,36 @@ function Manager:SelectTab(id)
   return true
 end
 
-function Manager:RefreshSelectedNow(force)
+function Manager:RefreshSelectedNow(force, retry)
   if not frame or not frame:IsShown() then return end
-  local page = frame.pages[selectedTab]
-  if not page or type(page.Refresh) ~= "function" then return end
-  if failedPageRefreshes[selectedTab] and not force then return false end
   local pageID = selectedTab
+  local page = frame.pages[pageID]
+  if not page or type(page.Refresh) ~= "function" then return end
+  local retryKey="inventoryManager.pageRetry." .. pageID
+  if force then
+    core:CancelDeferred(retryKey)
+    failedPageRefreshes[pageID]=nil
+  end
+  local failure=failedPageRefreshes[pageID]
+  -- Events must not bypass the retry delay or turn a persistent error into a loop.
+  if failure and not retry then return false end
   local succeeded = core:RunProtected("inventoryManager.refresh." .. pageID,
     "Inventory Manager page '" .. pageID .. "' refresh", function() page:Refresh() end)
-  failedPageRefreshes[pageID] = not succeeded or nil
+  if succeeded then
+    failedPageRefreshes[pageID]=nil
+    core:CancelDeferred(retryKey)
+  else
+    failure={attempts=(failure and failure.attempts or 0)+1}
+    failedPageRefreshes[pageID]=failure
+    if failure.attempts<=2 then
+      core:Defer(retryKey,0.5*failure.attempts,function()
+        if enabled and frame:IsShown() and selectedTab==pageID
+          and frame.pages[pageID]==page and failedPageRefreshes[pageID]==failure then
+          Manager:RefreshSelectedNow(false,true)
+        end
+      end,"inventoryAutomation")
+    end
+  end
   return succeeded
 end
 
@@ -674,9 +757,12 @@ function Manager:CreateTextPage(parent,title,description,top)
   heading:SetPoint("TOPLEFT",0,0); heading:SetText(title)
   local note=page:CreateFontString(nil,"ARTWORK","GameFontHighlightSmall")
   note:SetPoint("TOPLEFT",0,-26); note:SetPoint("RIGHT",page,"RIGHT",-8,0); note:SetJustifyH("LEFT"); note:SetText(description)
-  local scroll=CreateFrame("ScrollFrame",nil,page,"UIPanelScrollFrameTemplate")
+  local scroll=CreateFrame("ScrollFrame",nil,page)
   scroll:SetPoint("TOPLEFT",0,top or -100); scroll:SetPoint("BOTTOMRIGHT",-28,8)
   local content=CreateFrame("Frame",nil,scroll); content:SetSize(700,100); scroll:SetScrollChild(content)
+  local bar=CreateFrame("EventFrame",nil,scroll,"MinimalScrollBar")
+  bar:SetPoint("TOPLEFT",scroll,"TOPRIGHT",5,0); bar:SetPoint("BOTTOMLEFT",scroll,"BOTTOMRIGHT",5,0)
+  ScrollUtil.InitScrollFrameWithScrollBar(scroll,bar)
   local text=content:CreateFontString(nil,"ARTWORK","GameFontHighlight")
   text:SetPoint("TOPLEFT",4,-4); text:SetWidth(690); text:SetJustifyH("LEFT")
   function page:SetLines(lines)
@@ -705,7 +791,7 @@ function module:OnEnable()
   if not next(slashHandlers) then
     for _, slash in ipairs({
       { "inventory" }, { "junk", "junk" }, { "warbank", "deposits" }, { "restock", "restocking" },
-      { "gold", "gold" }, { "overlaps", "overlaps" },
+      { "gold", "gold" }, { "auctionmail", "auctionmail" },
     }) do
       if not RegisterSlash(slash[1], slash[2]) then
         for command, handler in pairs(slashHandlers) do core:UnregisterSlashSubcommand(command, handler) end

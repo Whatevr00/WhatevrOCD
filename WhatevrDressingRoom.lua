@@ -40,7 +40,7 @@ local function CreateButtons()
         button:SetPoint(left and "TOPLEFT" or "TOPRIGHT", frame, left and "TOPLEFT" or "TOPRIGHT", left and 10 or -12, -70 - 40 * (left and (index-1) or (index-8)))
         button.icon = button:CreateTexture(nil, "ARTWORK")
         button.icon:SetAllPoints()
-        button:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square")
+        button:SetHighlightAtlas("UI-HUD-ActionBar-IconFrame-Mouseover")
         button:RegisterForClicks("LeftButtonUp")
         button:SetScript("OnClick", function(self)
           if not Enabled() or not domains:Get("dressingRoom", "itemButtons") then return end

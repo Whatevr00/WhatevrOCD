@@ -1,4 +1,6 @@
 local _, core = ...
+local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
+local SettingsPanel = core.SettingsPanel or SettingsPanel
 local domains = assert(core.FeatureDomains, "WhatevrFeatureDomains.lua must load first")
 local SettingsHelpers = core.SettingsHelpers
 local registeredCategories = {}

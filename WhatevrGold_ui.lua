@@ -44,17 +44,14 @@ end
 
 local function CreatePage(parent)
   local page = CreateFrame("Frame", nil, parent)
-  Text(page, "Gold", 0, 0, "GameFontNormalLarge")
-  Text(page, "Keep a set amount on this character. Move the rest to your Warband bank.", 0, -28, "GameFontHighlightSmall")
+  manager:CreatePageHeading(page,"Gold",
+    "Keep a set amount on this character. Move the rest to your Warband bank.")
 
-  local controls = Card(page, 108)
-  controls:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -52)
-  controls:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, -52)
-  local shared, ignored = Card(page, 310), Card(page, 310)
-  shared:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -172)
-  shared:SetPoint("TOPRIGHT", page, "TOP", -8, -172)
-  ignored:SetPoint("TOPLEFT", page, "TOP", 8, -172)
-  ignored:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, -172)
+  local shared, ignored = Card(page, 430), Card(page, 430)
+  shared:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -52)
+  shared:SetPoint("TOPRIGHT", page, "TOP", -8, -52)
+  ignored:SetPoint("TOPLEFT", page, "TOP", 8, -52)
+  ignored:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, -52)
   Text(shared, "Default for all characters", 16, -14, "GameFontNormalLarge")
   Text(shared, "Keep this much gold", 16, -40)
   manager:CreateDivider(shared,-122)
@@ -66,18 +63,15 @@ local function CreatePage(parent)
     gold:SetSetting(key, value, scope)
     page:Refresh()
   end
-  local auto = manager:CreateCheck(controls, "Enable Automatic Gold Balancing", 12, -6, function(value) Setting("enabled", value) end)
-  local status = Text(controls, "", 44, -36, "GameFontDisableSmall")
-  status:SetPoint("TOPRIGHT", controls, "TOPRIGHT", -16, -36)
-  local withdraw = manager:CreateCheck(controls, "Top up from the bank when below target", 12, -54, function(value) Setting("withdraw", value) end)
-  Text(controls, "When off, only excess gold is deposited.", 44, -84, "GameFontDisableSmall")
   local excluded = manager:CreateCheck(shared, "Disable for this character", 12, -150, function(value) Setting("excluded", value, "character") end)
   local override = manager:CreateCheck(shared, "Use a different target", 12, -184, function(value)
     local account = gold:GetSettings()
     Setting("target", value and account.target or nil, "character")
   end)
   local characterHint = Text(shared, "", 16, -286, "GameFontHighlightSmall")
-  characterHint:SetPoint("TOPRIGHT", shared, "TOPRIGHT", -16, -286)
+  characterHint:ClearAllPoints()
+  characterHint:SetPoint("BOTTOMLEFT", shared, "BOTTOMLEFT", 16, 16)
+  characterHint:SetPoint("BOTTOMRIGHT", shared, "BOTTOMRIGHT", -16, 16)
 
   local function TargetEditor(parentCard, y, scope, width)
     local editor = CreateFrame("Frame", nil, parentCard)
@@ -89,6 +83,11 @@ local function CreatePage(parent)
     edit:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
     local message = Text(editor, "", 0, -40, "GameFontHighlightSmall")
     message:SetPoint("TOPRIGHT", editor, "TOPRIGHT", 0, -40)
+    local messageKey = "gold.ui.targetFeedback." .. scope
+    local function ClearMessage()
+      core:CancelDeferred(messageKey); message:SetText("")
+    end
+    editor:HookScript("OnHide", ClearMessage)
     local save
     local function SavedValue()
       local account, current = gold:GetSettings()
@@ -97,7 +96,7 @@ local function CreatePage(parent)
     function editor:Reset()
       self.dirty = false; self.syncing = true
       edit:SetText(tostring(SavedValue()))
-      self.syncing = false; message:SetText("")
+      self.syncing = false; ClearMessage()
       if save then save:Disable() end
     end
     local function Commit()
@@ -108,6 +107,7 @@ local function CreatePage(parent)
       end
       editor:Reset(); edit:ClearFocus()
       message:SetText("|cff80ff80Target saved.|r")
+      core:Defer(messageKey, 2, function() message:SetText("") end, "inventoryAutomation")
       page:Refresh()
     end
     save = manager:CreateButton(editor, "Save", 0, 0, 74, Commit)
@@ -116,7 +116,7 @@ local function CreatePage(parent)
     edit:SetScript("OnTextChanged", function()
       if editor.syncing then return end
       editor.dirty = edit:GetText() ~= tostring(SavedValue())
-      save:SetEnabled(editor.dirty); message:SetText("")
+      save:SetEnabled(editor.dirty); ClearMessage()
       page:Refresh()
     end)
     edit:SetScript("OnEnterPressed", Commit)
@@ -160,12 +160,14 @@ local function CreatePage(parent)
     row.name:SetTextColor(ClassColor(data.class))
     row.name:SetText(data.name)
     row.realm:SetText(data.realm)
-    row.cap:SetText("Target: " .. Group(data.target) .. " g")
+    row.cap:SetText(data.excluded and "|cffffcc00Disabled|r" or "Target: " .. Group(data.target) .. " g")
   end)
   ScrollUtil.InitScrollBoxListWithScrollBar(scroll, bar, view)
   if ScrollUtil.AddManagedScrollBarVisibilityBehavior then ScrollUtil.AddManagedScrollBarVisibilityBehavior(scroll,bar) end
   local rosterHint=Text(ignored, "Characters appear here after logging in with this addon.", 16, -286, "GameFontDisableSmall")
-  rosterHint:SetPoint("TOPRIGHT", ignored, "TOPRIGHT", -16, -286)
+  rosterHint:ClearAllPoints()
+  rosterHint:SetPoint("BOTTOMLEFT", ignored, "BOTTOMLEFT", 16, 16)
+  rosterHint:SetPoint("BOTTOMRIGHT", ignored, "BOTTOMRIGHT", -16, 16)
 
   local carriedCard, bankCard = Card(page, 70), Card(page, 70)
   carriedCard:SetPoint("BOTTOMLEFT", page, "BOTTOMLEFT", 0, 0)
@@ -189,27 +191,17 @@ local function CreatePage(parent)
     local r,g,b=ClassColor(class)
     characterRules:SetText(("|cff%02x%02x%02x%s|r Rules"):format(
       math.floor(r*255+0.5),math.floor(g*255+0.5),math.floor(b*255+0.5),Read(UnitName,"player") or "Character"))
-    auto:SetChecked(account.enabled); withdraw:SetChecked(account.withdraw)
     excluded:SetChecked(current.excluded); override:SetChecked(current.target ~= nil)
     defaultTarget:Sync()
     characterTarget:SetShown(current.target ~= nil)
     if current.target ~= nil then characterTarget:Sync()
     elseif characterTarget.dirty then characterTarget:Reset() end
     local target = current.target or account.target
-    characterHint:SetText((current.excluded and "|cffffcc00Disabled. |r" or "") ..
+    characterHint:SetText(current.excluded and "|cffffcc00Disabled|r" or
       (current.target ~= nil and "Character target: " or "Using the default: ") .. Group(target) .. " g")
     carried:SetText(Money(Read(GetMoney)))
     local bankType = Enum and Enum.BankType and Enum.BankType.Account
     bank:SetText(Money(bankType and Read(C_Bank and C_Bank.FetchDepositedMoney, bankType)))
-    local plan = gold:GetPlan()
-    local dirty = defaultTarget.dirty or characterTarget.dirty
-    if dirty then
-      status:SetText("Save your target changes. Your saved target stays in use until then.")
-    elseif plan.amount > 0 then
-      status:SetText("Balances automatically when the bank opens. Target: " .. Group(target) .. " g.")
-    else
-      status:SetText(plan.reason == "At target" and "You're at your target. Nothing needs to move." or plan.reason)
-    end
     local version=gold:GetCharacterVersion()
     if lastRosterVersion~=version then
       scroll:SetDataProvider(CreateDataProvider(gold:GetCharacters()),true)
@@ -227,3 +219,27 @@ local function CreatePage(parent)
   return page
 end
 manager:RegisterPage("gold", 40, CreatePage, "Gold")
+
+local settingsRegistered = false
+function gold:RegisterSettings()
+  if settingsRegistered then return true end
+  local settings = core.SettingsAPI or _G.Settings
+  local helpers = core.SettingsHelpers
+  if not settings or not helpers or not helpers:CanRegister(
+      "RegisterVerticalLayoutSubcategory", "RegisterProxySetting", "CreateCheckbox", "RegisterAddOnCategory") then return false end
+  local parent = manager:GetSettingsCategory()
+  if not parent then return false end
+  local category = settings.RegisterVerticalLayoutSubcategory(parent, "Gold")
+  helpers:AddHeader(category, "Gold Balancing")
+  helpers:AddCheckbox(category, "WHATEVROCD_GOLD_ENABLED", "Enable Automatic Gold Balancing", false,
+    function() return gold:GetSettings().enabled end,
+    function(value) gold:SetSetting("enabled", value) end,
+    "Automatically balances gold with your saved target when an available Warband bank opens. New characters start disabled.")
+  helpers:AddCheckbox(category, "WHATEVROCD_GOLD_WITHDRAW", "Top up from the bank when below target", true,
+    function() return gold:GetSettings().withdraw end,
+    function(value) gold:SetSetting("withdraw", value) end,
+    "When off, only excess gold is deposited.")
+  settings.RegisterAddOnCategory(category)
+  settingsRegistered = true
+  return true
+end

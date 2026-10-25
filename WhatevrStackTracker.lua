@@ -1,4 +1,6 @@
 local _, core = ...
+local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
+local SettingsPanel = core.SettingsPanel or SettingsPanel
 local moduleEnabled = false
 local Unpack = unpack or table.unpack
 core:RegisterDatabaseRootKey("account", "stackTracker")
@@ -204,11 +206,11 @@ local function CreateButton()
   icon:SetPoint("TOPLEFT", 3, -3)
   icon:SetPoint("BOTTOMRIGHT", -3, 3)
   icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-  candidate:SetNormalTexture("Interface\\Buttons\\UI-Quickslot2")
+  candidate:SetNormalAtlas("UI-HUD-ActionBar-IconFrame")
   local normal = candidate:GetNormalTexture()
   normal:ClearAllPoints()
   normal:SetAllPoints()
-  candidate:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+  candidate:SetHighlightAtlas("UI-HUD-ActionBar-IconFrame-Mouseover", "ADD")
   local highlight = candidate:GetHighlightTexture()
   highlight:ClearAllPoints()
   highlight:SetPoint("TOPLEFT", 3, -3)

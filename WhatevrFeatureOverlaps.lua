@@ -100,9 +100,73 @@ local function CreatePage(parent)
     if #rows==0 then lines[#lines+1]="No enabled feature conflicts detected." end
     self:SetLines(lines)
   end
-  page:SetScript("OnShow",function(self) self:RegisterEvent("ADDON_LOADED") end)
+  page:SetScript("OnShow",function(self) self:RegisterEvent("ADDON_LOADED"); self:Refresh() end)
   page:SetScript("OnHide",function(self) self:UnregisterAllEvents() end)
-  page:SetScript("OnEvent",function() manager:RefreshSelected() end)
+  page:SetScript("OnEvent",function(self) self:Refresh() end)
   return page
 end
-core.InventoryManager:RegisterPage("overlaps",70,CreatePage,"Overlaps")
+local settingsCategory, popup
+function Overlaps:RegisterSettings()
+  if settingsCategory then return true end
+  local api, panel = core.SettingsAPI, core.SettingsPanel
+  local root = core.GetRootCategory and core:GetRootCategory()
+  if not root or not api or not panel or not panel.GetLayout or not api.CreateElementInitializer then return false end
+  local category = api.RegisterVerticalLayoutSubcategory(root, "Feature Overlaps")
+  local initializer = api.CreateElementInitializer("WhatevrOCD_SettingsSummaryTemplate", {})
+  function initializer:GetExtent() return 470 end
+  function initializer:InitFrame(frame)
+    if not frame.overlapsPage then
+      frame.overlapsPage = CreatePage(frame)
+      frame.overlapsPage:SetPoint("TOPLEFT", 8, -8)
+      frame.overlapsPage:SetPoint("BOTTOMRIGHT", -8, 8)
+    end
+    frame.overlapsPage:Refresh()
+  end
+  panel:GetLayout(category):AddInitializer(initializer)
+  api.RegisterAddOnCategory(category)
+  settingsCategory = category
+  return true
+end
+
+function Overlaps:ShowPopup()
+  if not popup then
+    popup = CreateFrame("Frame", "WhatevrOCD_FeatureOverlaps", UIParent, "ButtonFrameTemplate")
+    popup:Hide(); popup:SetSize(720, 520); popup:SetPoint("CENTER")
+    popup:SetToplevel(true); popup:SetClampedToScreen(true)
+    popup:SetMovable(true); popup:EnableMouse(true); popup:RegisterForDrag("LeftButton")
+    popup:SetTitle("Feature Overlaps")
+    if ButtonFrameTemplate_HidePortrait then ButtonFrameTemplate_HidePortrait(popup) end
+    if ButtonFrameTemplate_HideButtonBar then ButtonFrameTemplate_HideButtonBar(popup) end
+    if popup.Inset then popup.Inset:Hide() end
+    popup:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    popup:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+    popup.CloseButton:SetScript("OnClick", function() popup:Hide() end)
+    popup.page = CreatePage(popup)
+    popup.page:SetPoint("TOPLEFT", 24, -52); popup.page:SetPoint("BOTTOMRIGHT", -24, 22)
+    UISpecialFrames[#UISpecialFrames+1] = popup:GetName()
+  end
+  popup:Show(); popup.page:Refresh(); popup:Raise()
+end
+
+function Overlaps:OpenSettings()
+  if self:RegisterSettings() then core.SettingsAPI.OpenToCategory(settingsCategory:GetID())
+  else self:ShowPopup() end
+end
+
+local function CheckLogin()
+  core:Defer("featureOverlaps.login", 2, function()
+    if #Overlaps:GetRows() > 0 then Overlaps:ShowPopup() end
+  end, "featureOverlaps")
+end
+local loginEvents = CreateFrame("Frame")
+loginEvents:RegisterEvent("PLAYER_LOGIN")
+loginEvents:SetScript("OnEvent", function(self)
+  self:UnregisterEvent("PLAYER_LOGIN")
+  CheckLogin()
+end)
+if Read(IsLoggedIn) == true then
+  loginEvents:UnregisterEvent("PLAYER_LOGIN")
+  CheckLogin()
+end
+core:TryOptionalRegistration("settings.featureOverlaps", function() return Overlaps:RegisterSettings() end, 30)
+core:RegisterSlashSubcommand("overlaps", function() Overlaps:OpenSettings() end)

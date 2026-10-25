@@ -2,6 +2,8 @@
 -- Native Settings UI for the Currency tracker.
 
 local _, core = ...
+local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
+local SettingsPanel = core.SettingsPanel or SettingsPanel
 local shared = assert(core.CurrencyShared, "WhatevrCurrency.lua must load before its options file")
 local SettingsHelpers = core.SettingsHelpers
 

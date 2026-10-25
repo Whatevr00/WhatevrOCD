@@ -33,6 +33,7 @@ CreateFrame = function(_, _, _, template)
   local frame = NewRegion()
   frame.events, frame.scripts = {}, {}
   function frame:RegisterEvent(event) self.events[event] = true end
+  function frame:IsEventRegistered(event) return self.events[event] == true end
   function frame:RegisterUnitEvent(event, ...)
     self.events[event] = true
     self.unitEvents = self.unitEvents or {}
@@ -182,6 +183,30 @@ Check(actions == 20, "Quest events without an NPC must retain existing automatio
 questCheck:SetChecked(false)
 questCheck.scripts.OnClick(questCheck, "LeftButton")
 Check(not WhatevrOCDDB.autoQuest.enabled and not next(questEvents.events), "Left-click must still disable Auto Quest")
+local disabledActions = actions
+FireQuestEvents()
+Check(actions == disabledActions, "Dispatched quest events must not act after the checkbox is unchecked")
+questSlash("autoquest status")
+Check(questMessages[#questMessages]:find("saved off; floating checkbox off; module on; quest listener off", 1, true),
+  "Status must report the live preference, floating checkbox, module, and event subscription")
+Check(not WhatevrOCDDB.autoQuest.enabled and actions == disabledActions, "Status must not change quest automation")
+local settingsRefreshes = 0
+questCore.SettingsPanel = { RefreshValues=function() settingsRefreshes = settingsRefreshes + 1 end }
+questSetting.set(true)
+Check(questCheck:GetChecked() and questEvents.events.QUEST_DETAIL,
+  "Settings must update the floating checkbox and quest subscriptions")
+questSetting.set(false)
+FireQuestEvents()
+Check(actions == disabledActions and not questCheck:GetChecked() and not next(questEvents.events),
+  "The settings checkbox must block every quest action immediately")
+Check(settingsRefreshes == 2, "Auto Quest changes must refresh the visible settings checkbox")
+questSetting.set(true)
+local retainedQuestCallback = questEvents.scripts.OnEvent
+questCore.module:OnDisable()
+for _, event in ipairs(questEventNames) do retainedQuestCallback(questEvents, event) end
+Check(actions == disabledActions, "Retained quest callbacks must honor module disable")
+questCore.module:OnEnable()
+questSetting.set(false)
 targetGUID = "Creature-0-1-2-3-98765-000001"
 questCheck:SetChecked(true)
 questCheck.scripts.OnClick(questCheck, "RightButton")

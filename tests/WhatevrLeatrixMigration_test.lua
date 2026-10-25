@@ -29,7 +29,7 @@ local function Widget(kind, parent)
   function f:GetChecked() return self.checked end
   function f:Click() self.clicks=(self.clicks or 0)+1; self:SetChecked(not self.checked) end
   function f:SetValue(value) self.value=value end
-  for _, name in ipairs({"SetPoint", "SetSize", "SetHeight", "SetStatusBarTexture", "SetStatusBarColor", "SetMinMaxValues", "SetAllPoints", "SetAtlas", "SetHighlightTexture", "RegisterForClicks"}) do f[name]=function() end end
+  for _, name in ipairs({"SetPoint", "SetSize", "SetHeight", "SetStatusBarTexture", "SetStatusBarColor", "SetMinMaxValues", "SetAllPoints", "SetAtlas", "SetHighlightAtlas", "SetHighlightTexture", "RegisterForClicks"}) do f[name]=function() end end
   frames[#frames+1]=f
   return f
 end

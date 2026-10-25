@@ -6,6 +6,7 @@ local GUI, Util = Addon.GUI, Addon.Util
 local Self = GUI.ObjectiveTracker.WorldQuestTracker
 
 function Self:RefreshTrackerAnchor()
+    if GUI.objectiveTrackerIntegrationEnabled == false then return end
     if not WorldQuestTrackerScreenPanel or not WorldQuestTrackerScreenPanel:IsVisible() then return end
     if not WorldQuestTrackerAddon.db.profile.tracker_attach_to_questlog then return end
 
@@ -26,6 +27,7 @@ end
 
 ---@param addonName string
 function Self:OnAddonLoaded(addonName)
+    if GUI.objectiveTrackerIntegrationEnabled == false then return end
     if not Util:IsAddonLoadingOrLoaded("WorldQuestTracker", addonName) then return end
 
     hooksecurefunc(WorldQuestTrackerAddon, "RefreshTrackerAnchor", Util:FnBind(self.RefreshTrackerAnchor, self))

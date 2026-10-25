@@ -46,5 +46,23 @@ H:Load("WhatevrGold.lua")
 local _,restored=core.Gold:GetSettings()
 Check(not restored.excluded and restored.exclusionMigrated,"stale per-character data must not restore an exclusion removed remotely")
 Check(core.Gold:GetCharacters()[2].target==123,"other characters must retain their saved cap across logins")
+-- New characters opt in, while explicit legacy and roster settings survive.
+WhatevrOCDCharDB.gold=nil
+UnitGUID=function() return "new-alt" end
+UnitName=function() return "New alt" end
+H:Load("WhatevrGold.lua")
+local _,fresh=core.Gold:GetSettings()
+Check(fresh.excluded and account.excludedCharacters["new-alt"],"a new character must default to disabled in both stores")
+core.Gold:SetCharacterExcluded("new-alt",false)
+H:Load("WhatevrGold.lua")
+Check(not select(2,core.Gold:GetSettings()).excluded,"opting in must survive reload")
+WhatevrOCDCharDB.gold={excluded=false}
+UnitGUID=function() return "legacy-enabled" end
+H:Load("WhatevrGold.lua")
+Check(not select(2,core.Gold:GetSettings()).excluded,"explicit existing character preferences must remain enabled")
+WhatevrOCDCharDB.gold=nil
+UnitGUID=function() return "new-alt" end
+H:Load("WhatevrGold.lua")
+Check(not select(2,core.Gold:GetSettings()).excluded,"known roster characters must preserve their enabled preference even without a local store")
 Check(H.mutations==0,"roster edits must not transfer gold or scan other characters")
 print("Whatevr gold roster tests passed")

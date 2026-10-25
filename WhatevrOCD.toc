@@ -2,14 +2,15 @@
 ## Title: WhatevrOCD
 ## Notes: Core addon with module pages.
 ## Author: Jeremy Batten
-## Version: 2.1210.7
+## Version: 2.1210.16
 ## SavedVariables: WhatevrOCDDB
 ## SavedVariablesPerCharacter: WhatevrOCDCharDB
-## OptionalDeps: Baganator, Masque
+## OptionalDeps: Baganator, Masque, WhatevrProfs
 
+WhatevrSettings.lua
 WhatevrOCD.lua
+WhatevrTempUIScale.lua
 WhatevrCache.lua
-WhatevrOCDSettings.xml
 WhatevrFeatureDomains.lua
 WhatevrAutomation.lua
 WhatevrBlizzardUI.lua
@@ -57,8 +58,10 @@ WhatevrTooltipID.lua
 WhatevrBankCoordinator.lua
 WhatevrItemOwnership.lua
 WhatevrGold.lua
+WhatevrAuctionMail.lua
 WhatevrInventoryManager.lua
 WhatevrGold_ui.lua
+WhatevrAuctionMail_ui.lua
 WhatevrAutoBankDeposit_store.lua
 WhatevrAutoBankDeposit_ui.lua
 WhatevrAutoBankDeposit_options.lua

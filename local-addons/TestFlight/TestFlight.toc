@@ -53,6 +53,7 @@ src/gui/ObjectiveTracker/mixins/ProfessionsTrackerModule.lua
 src/gui/ObjectiveTracker/RecipeTracker.lua
 src/gui/ObjectiveTracker/ReagentsTracker.lua
 src/gui/ObjectiveTracker/WorldQuestTracker.lua
+src/gui/StandaloneTracker.lua
 
 # GUI - RecipeFormContainer
 

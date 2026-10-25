@@ -2,6 +2,8 @@
 -- Composes the unified General Settings page from feature-owned definitions.
 
 local _, core = ...
+local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
+local SettingsPanel = core.SettingsPanel or SettingsPanel
 
 local SECTION_ORDER = {
   Features = 1,

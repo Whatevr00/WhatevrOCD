@@ -11,6 +11,8 @@ potion.Catalog = {
     items = {
       { id = 224464, group = "healthstone", name = "Demonic Healthstone" },
       { id = 5512, group = "healthstone", name = "Healthstone" },
+      { id = 271884, group = "healthPotion", name = "Concentrated Silvermoon Health Potion (Rank 2)" },
+      { id = 271883, group = "healthPotion", name = "Concentrated Silvermoon Health Potion (Rank 1)" },
       { id = 241304, group = "healthPotion", name = "Silvermoon Health Potion (Rank 2)" },
       { id = 241305, group = "healthPotion", name = "Silvermoon Health Potion (Rank 1)" },
       { id = 258138, group = "healthPotion", name = "Potent Healing Potion" },

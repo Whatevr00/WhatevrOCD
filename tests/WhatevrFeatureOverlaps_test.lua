@@ -2,6 +2,11 @@ local function Check(value,message) if not value then error(message,2) end end
 local H=assert(loadfile("tests/helpers/InventoryHarness.lua"))()
 local core=H.core
 Check(#core.FeatureOverlaps:GetRows()==0,"missing addons must be harmless")
+for _,frame in ipairs(H.frames) do
+  if frame.events.PLAYER_LOGIN then frame:Fire("OnEvent","PLAYER_LOGIN") end
+end
+H:Flush(H.now+2.1)
+Check(not WhatevrOCD_FeatureOverlaps,"login without enabled conflicts must not create a popup")
 H.addons.Leatrix_Plus=true; H.addons.EnhanceQoL=true; H.addons.Plumber=false
 LeaPlusDB={KeepAudioSynced="On",ShowReadyTimer="Off"}
 EnhanceQoLDB={profiles={current={keepAudioSynced=true,autoRepair=true},other={keepAudioSynced=false}},profileKeys={["test-player"]="current"}}

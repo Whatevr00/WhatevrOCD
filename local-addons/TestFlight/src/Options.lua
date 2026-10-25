@@ -30,18 +30,19 @@ function Self:RegisterGeneralSettings()
     )
 
     -- Reagents tracker
-    self:CreateCheckbox(
-        "reagents",
-        true,
-        "Reagents Tracker",
-        "Toggle reagents tracker.",
-        function (_, value)
-            local tracker = GUI.ObjectiveTracker.ReagentsTracker.module
-            if not tracker then return end
+        self:CreateCheckbox(
+            "reagents",
+            true,
+            "Reagents Tracker",
+            "Show tracked crafting reagents. On WoW 12.x a separate movable panel appears while recipes or orders are tracked and hides when tracking is cleared.",
+            function (_, value)
+                if GUI.StandaloneTracker then GUI.StandaloneTracker:Refresh(); return end
+                local tracker = GUI.ObjectiveTracker.ReagentsTracker.module
+                if not tracker then return end
 
-            if value then tracker:UpdatePosition() else tracker:RemoveFromParent() end
-        end
-    )
+                if value then tracker:UpdatePosition() else tracker:RemoveFromParent() end
+            end
+        )
 
     -- Restocking
     self:CreateCheckbox(

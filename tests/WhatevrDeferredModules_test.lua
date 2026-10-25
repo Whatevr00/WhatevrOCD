@@ -82,15 +82,28 @@ local inCombat = false
 local trackedQuests = {}
 local superTrackedQuestID = 0
 InCombatLockdown = function() return inCombat end
-C_QuestLog = { GetQuestWatchType=function() return 0 end }
+local watchTypes = {}
+C_QuestLog = {
+  GetQuestWatchType=function(questID) return watchTypes[questID] end,
+  AddWorldQuestWatch=function(questID, watchType)
+    Check(not inCombat, "Quest-watch APIs must not run during combat")
+    trackedQuests[#trackedQuests + 1] = questID
+    watchTypes[questID] = watchType
+  end,
+  RemoveWorldQuestWatch=function(questID)
+    Check(not inCombat, "Quest-watch APIs must not run during combat")
+    trackedQuests[#trackedQuests + 1] = -questID
+    watchTypes[questID] = nil
+  end,
+}
 C_SuperTrack = {
   GetSuperTrackedQuestID=function() return superTrackedQuestID end,
   SetSuperTrackedQuestID=function(questID) superTrackedQuestID = questID end,
 }
 Enum = { QuestWatchType={ Manual=1, Automatic=2 } }
 QuestUtil = {
-  TrackWorldQuest=function(questID) trackedQuests[#trackedQuests + 1] = questID end,
-  UntrackWorldQuest=function(questID) trackedQuests[#trackedQuests + 1] = -questID end,
+  TrackWorldQuest=function() error("Must not enter shared native tracking helpers") end,
+  UntrackWorldQuest=function() error("Must not rebuild native objective trackers from addon code") end,
 }
 assert(loadfile("WhatevrWorldQuests.lua"))("WhatevrOCD", worldCore)
 worldCore.worldQuests.Controller:ToggleTracking(101)
@@ -103,6 +116,17 @@ Check(#trackedQuests == 0, "World Quest tracking must not invoke Blizzard tracki
 inCombat = false
 frames[1].callback(frames[1], "PLAYER_REGEN_ENABLED")
 Check(trackedQuests[1] == 101, "queued World Quest tracking must resume after combat")
+worldCore.worldQuests.Controller:ToggleTracking(101)
+worldCore:RunDeferred("worldQuests.tracking.101")
+Check(trackedQuests[2] == -101 and watchTypes[101] == nil,
+  "Untracking must remove the watch through the engine API without native Lua helpers")
+worldCore.worldQuests.Controller:ToggleSuperTracking(103)
+worldCore:RunDeferred("worldQuests.superTracking.103")
+Check(superTrackedQuestID == 103 and watchTypes[103] == Enum.QuestWatchType.Automatic,
+  "Supertracking must add an automatic watch and set the engine's supertracked quest")
+worldCore.worldQuests.Controller:ToggleSuperTracking(103)
+worldCore:RunDeferred("worldQuests.superTracking.103")
+Check(superTrackedQuestID == 0, "Clicking the supertracked quest again must clear navigation")
 worldCore.worldQuests.Controller:Stop()
 Check(Count(worldCore.deferred) == 0, "stopping World Quests must cancel owned actions")
 

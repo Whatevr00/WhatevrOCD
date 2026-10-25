@@ -1,4 +1,6 @@
 local _, core = ...
+local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
+local SettingsPanel = core.SettingsPanel or SettingsPanel
 local tracker = core.StackTracker
 if not tracker then return end
 
@@ -27,7 +29,7 @@ local function CreateItemControls(frame)
   slot.icon:SetPoint("TOPLEFT", 5, -5)
   slot.icon:SetPoint("BOTTOMRIGHT", -5, 5)
   slot.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-  slot:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+  slot:SetHighlightAtlas("UI-HUD-ActionBar-IconFrame-Mouseover", "ADD")
   slot:SetScript("OnClick", function()
     controls.input:SetFocus()
     controls.input:HighlightText()
@@ -124,9 +126,7 @@ function tracker:AddSettings(category, parentInitializer)
 
   self:SetSettingsCategory(category)
   local layout = SettingsPanel:GetLayout(category)
-  if type(CreateSettingsListSectionHeaderInitializer) == "function" then
-    layout:AddInitializer(CreateSettingsListSectionHeaderInitializer("Display"))
-  end
+  core.SettingsHelpers:AddHeader(category, "Display")
 
   local showButtonInitializer = AddBooleanSetting(
     category,

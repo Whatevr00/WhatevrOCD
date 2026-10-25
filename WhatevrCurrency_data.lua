@@ -14,8 +14,7 @@ core.CurrencyData = {
   { name="Seasonal", entries={
     {type="item",id=269862,labelOverride="Vault Token",color={1.000,0.890,0.486}},
     {type="item",id=274476,labelOverride="Spark",color={0.631,0.949,0.631}},
-    {type="item",id=268552,labelOverride="Voidcore",color={1.000,0.478,0.698}},
-    {type="item",id=268650,labelOverride="Voidshard",color={0.678,0.847,0.902}},
+    {type="item",id=280562,labelOverride="Venomstone",color={0.300,0.700,0.200}},
     {type="currency",id=3418,labelOverride="Bonus Roll",color={1.000,0.396,0.388}},
     {type="currency",id=3465,labelOverride="Catalyst",color={0.949,0.639,0.357}},
   }},

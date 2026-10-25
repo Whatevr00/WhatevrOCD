@@ -134,11 +134,16 @@ function Self:StartSearch(searchTerms)
 
         for itemID,amount in pairs(missing) do
             local name = C_Item.GetItemInfo(itemID)
-            local quality = C_TradeSkillUI.GetItemReagentQualityByItemInfo(itemID)
-            tinsert(searchTerms, { searchString = name, tier = quality, isExact = true, quantity = amount })
+            if amount > 0 and name then
+                local quality = C_TradeSkillUI.GetItemReagentQualityByItemInfo(itemID)
+                tinsert(searchTerms, { searchString = name, tier = quality, isExact = true, quantity = amount })
+            elseif amount > 0 then
+                C_Item.RequestLoadItemDataByID(itemID)
+            end
         end
     end
 
+    if #searchTerms == 0 then return end
     Auctionator.API.v1.MultiSearchAdvanced(Name, searchTerms)
 end
 

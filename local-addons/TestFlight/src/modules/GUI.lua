@@ -267,10 +267,37 @@ function Self:OnDisabled()
 end
 
 function Self:Refresh()
-    ObjectiveTrackerFrame:Update()
+    -- Refresh can be queued before combat or while experimentation is suspended.
+    -- Do not enter Blizzard's tracker layout while aura access is restricted.
+    if Addon.instanceSuspended or InCombatLockdown() or UnitAffectingCombat("player") or Util:IsRestricted() then
+        self.refreshPending = true
+        return
+    end
+    self.refreshPending = nil
+
+    -- Even a profession module's MarkDirty queues the entire parent container.
+    -- Do not schedule that shared callback on secret-aura clients.
+    if self.objectiveTrackerIntegrationEnabled ~= false then
+        for _, tracker in ipairs(self.objectiveTrackers) do
+            if tracker.module then tracker.module:MarkDirty() end
+        end
+    end
 
     self:TriggerEvent(self.Event.Refresh)
 end
+
+local function RetryRefresh()
+    if Self.refreshPending then
+        C_Timer.After(0, Util:FnBind(Self.Refresh, Self))
+    end
+end
+
+local refreshFrame = CreateFrame("Frame")
+refreshFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+refreshFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+refreshFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+refreshFrame:SetScript("OnEvent", RetryRefresh)
+Addon:RegisterCallback(Addon.Event.InstanceResumed, RetryRefresh)
 
 function Self:OnAddonLoaded(addonName)
     if not Util:IsAddonLoadingOrLoaded("TradeSkillMaster", addonName) then return end

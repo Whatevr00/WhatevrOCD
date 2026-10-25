@@ -136,6 +136,7 @@ end
 
 ---@param addonName string
 function Self:OnAddonLoaded(addonName)
+    if GUI.objectiveTrackerIntegrationEnabled == false then return end
     if not Util:IsAddonLoadingOrLoaded("Blizzard_ObjectiveTracker", addonName) then return end
 
     self.module = ProfessionsRecipeTracker

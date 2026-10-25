@@ -107,7 +107,7 @@ local function SaveFramePosition(entry)
 end
 
 local function AddDialogButton(dialog, label, x, y, width, callback)
-  local button = CreateFrame("Button", nil, dialog, "UIPanelButtonTemplate")
+  local button = CreateFrame("Button", nil, dialog, "SharedButtonTemplate")
   button:SetSize(width or 92, 22)
   button:SetPoint("TOPLEFT", x, y)
   button:SetText(label)
@@ -117,12 +117,12 @@ end
 
 local function CreateEditDialog()
   if editMode.dialog then return editMode.dialog end
-  local dialog = CreateFrame("Frame", "WhatevrOCDEditModeControls", UIParent, "BackdropTemplate")
+  local dialog = CreateFrame("Frame", "WhatevrOCDEditModeControls", UIParent)
   dialog:SetSize(250, 155)
   dialog:SetPoint("CENTER", UIParent, "CENTER", 360, 0)
   dialog:SetFrameStrata("DIALOG")
-  dialog:SetBackdrop({ bgFile="Interface\\Buttons\\WHITE8X8", edgeFile="Interface\\Tooltips\\UI-Tooltip-Border", edgeSize=12 })
-  dialog:SetBackdropColor(0.03, 0.03, 0.03, 0.94)
+  dialog.Border = CreateFrame("Frame", nil, dialog, "DialogBorderTranslucentTemplate")
+  dialog.Border:SetAllPoints()
   dialog.title = dialog:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   dialog.title:SetPoint("TOP", 0, -12)
   dialog.help = dialog:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -403,7 +403,7 @@ end
 local function CreatePreyFrame()
   if preyFrame then return end
   preyFrame = CreateFrame("Frame", "WhatevrOCDPreyProgress", UIParent, "BackdropTemplate")
-  preyFrame:SetSize(160,24); preyFrame:SetBackdrop({ bgFile="Interface\\Buttons\\WHITE8X8", edgeFile="Interface\\Tooltips\\UI-Tooltip-Border", edgeSize=12 }); preyFrame:SetBackdropColor(0,0,0,0.62)
+  preyFrame:SetSize(160,24); preyFrame:SetBackdrop({ bgFile="Interface\\Buttons\\WHITE8X8", edgeFile="Interface\\Buttons\\WHITE8X8", edgeSize=1 }); preyFrame:SetBackdropColor(0,0,0,0.62)
   preyFrame.fill = preyFrame:CreateTexture(nil,"ARTWORK"); preyFrame.fill:SetTexture("Interface\\TargetingFrame\\UI-StatusBar"); preyFrame.fill:SetPoint("TOPLEFT",2,-2); preyFrame.fill:SetPoint("BOTTOMLEFT",2,2)
   preyFrame.ticks = {}
   for index, percent in ipairs({33,66}) do local tick=preyFrame:CreateTexture(nil,"OVERLAY"); tick:SetColorTexture(1,1,1,0.55); tick:SetSize(1,20); tick:SetPoint("BOTTOMLEFT",2 + math.floor(156*percent/100),2); preyFrame.ticks[index]=tick end

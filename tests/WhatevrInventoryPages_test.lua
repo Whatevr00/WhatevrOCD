@@ -10,12 +10,12 @@ core.Restocking:AddRule(300,5,"warband")
 manager:Show("junk")
 local frame=WhatevrOCD_InventoryManager
 Check(frame and frame.pages.junk,"junk page must construct")
-for _,id in ipairs({"deposits","restocking","gold","overlaps"}) do
+for _,id in ipairs({"deposits","restocking","gold","auctionmail"}) do
   Check(manager:SelectTab(id),id.." page must construct and refresh")
   Check(frame.pages[id],id.." page must exist")
 end
 local count=0; for _ in pairs(frame.tabs) do count=count+1 end
-Check(count==5 and not frame.tabs.preview and not frame.tabs.bulk,"only the five retained tabs may be registered")
+Check(count==5 and not frame.tabs.preview and not frame.tabs.bulk and not frame.tabs.overlaps,"only the five inventory tabs may be registered")
 Check(core.InventoryPreview==nil and core.InventoryActions==nil and manager.ToggleSelection==nil,
   "removed preview and bulk systems must have no runtime model or selection state")
 Check(H.mutations==0,"opening and refreshing pages must not transfer items or gold")
@@ -37,7 +37,7 @@ ChatEdit_InsertLink=function(link) inserted=link end
 IsShiftKeyDown=function() return true end
 scroll.rows[1]:Click()
 IsShiftKeyDown=function() return false end
-Check(inserted==display.link,"Shift-click must retain the complete item hyperlink")
+Check(inserted==nil,"Inventory Manager must not insert item links on Shift-click")
 scroll.rows[1].remove:Fire("OnEnter")
 Check(GameTooltip.lines[2]=="Removes the junk assignment. Keeps the item.","Remove must explain that the item is kept")
 local characterTitle

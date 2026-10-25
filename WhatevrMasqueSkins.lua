@@ -46,8 +46,8 @@ AddSkin("Blizzard Modern - Dark", {
     Backpack={Atlas="bag-main",Color={0.38,0.42,0.5,1},UseStates=true},
     BagSlot={Atlas="bag-border",Color={0.38,0.42,0.5,1},SetAllPoints=true,UseStates=true},
     Item={
-      Texture=[[Interface\Buttons\UI-Quickslot2]],Color={0.38,0.42,0.5,1},
-      Width=62,Height=62,OffsetX=0.5,OffsetY=-0.5,UseStates=true,
+      Atlas="UI-HUD-ActionBar-IconFrame",Color={0.38,0.42,0.5,1},
+      Width=37,Height=36,OffsetX=1,OffsetY=-0.5,UseStates=true,
     },
     ReagentBag={Atlas="bag-reagent-border",Color={0.38,0.42,0.5,1},SetAllPoints=true,UseStates=true},
   },
@@ -56,7 +56,7 @@ AddSkin("Blizzard Modern - Dark", {
     Width=37,Height=36,OffsetX=1,OffsetY=-0.5,
     Backpack={Atlas="bag-main",Color={0.26,0.3,0.38,1}},
     BagSlot={Atlas="bag-border",Color={0.26,0.3,0.38,1},SetAllPoints=true},
-    Item={Texture=[[Interface\Buttons\UI-Quickslot-Depress]],Color={0.26,0.3,0.38,1}},
+    Item={Atlas="UI-HUD-ActionBar-IconFrame-Down",Color={0.26,0.3,0.38,1}},
     ReagentBag={Atlas="bag-reagent-border",Color={0.26,0.3,0.38,1},SetAllPoints=true},
   },
 })

@@ -369,6 +369,9 @@ function SlashCmdList.TESTFLIGHT(input)
 
     if cmd == "config" then
         Settings.OpenToCategory(Options.category:GetID())
+    elseif cmd == "tracker" and GUI.StandaloneTracker then
+        Self.DB.Account.reagents = not Self.DB.Account.reagents
+        GUI.StandaloneTracker:Refresh()
     elseif cmd == "recraft" then
         -- Get item ID
         local id = GetItemId(args[2])
@@ -400,6 +403,7 @@ function SlashCmdList.TESTFLIGHT(input)
 
         Self:Print("Options:")
         Self:PrintOption("config", nil, nil, "Open addon settings.")
+        if GUI.StandaloneTracker then Self:PrintOption("tracker", nil, nil, "Show or hide the reagent panel.") end
         Self:PrintOption("recraft", "rc", "<link>", "Set recraft UI to an item given by link.")
     end
 end

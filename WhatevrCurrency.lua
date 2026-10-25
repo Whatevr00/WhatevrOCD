@@ -1,5 +1,7 @@
 -- WhatevrCurrency: compact currency/item tracker above the bag bar.
 local _, core = ...
+local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
+local SettingsPanel = core.SettingsPanel or SettingsPanel
 core:RegisterDatabaseRootKey("character", "currency")
 
 local TRACKER_NAME, GAP, SECTION_GAP, ICON_SIZE = "WhatevrOCDCurrencyAnchor", -2, 14, 34

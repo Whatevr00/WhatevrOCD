@@ -394,6 +394,27 @@ function Self:GetAuraItem(auraID, quality)
     end
 end
 
+-- Only compare prices after checking that a target can supply one cast.
+-- Keep an unpriced target as a fallback when price data is unavailable.
+function Self:GetAuraSalvageReagent(recipe)
+    local itemIDs = C_TradeSkillUI.GetSalvagableItemIDs(recipe.recipeID)
+    local items = C_TradeSkillUI.GetCraftingTargetItems(itemIDs)
+    local minPrice, reagent = math.huge, nil
+
+    for _, item in pairs(items) do
+        if item.itemGUID and item.quantity >= recipe.quantityMax then
+            local price = Prices:GetItemPrice(item.hyperlink or item.itemID)
+            if price > 0 and price < minPrice then
+                minPrice, reagent = price, item
+            elseif not reagent then
+                reagent = item
+            end
+        end
+    end
+
+    return reagent
+end
+
 ---@param auraID number
 ---@param level? number
 ---@return Buffs.AuraAction? action
@@ -414,17 +435,7 @@ function Self:GetAuraAction(auraID, level)
     elseif recipe.recipeType == Enum.TradeskillRecipeType.Salvage then
         ---@todo Make operations work with salvage recipes
 
-        local itemIDs = C_TradeSkillUI.GetSalvagableItemIDs(recipe.recipeID)
-        local items = C_TradeSkillUI.GetCraftingTargetItems(itemIDs)
-        local minPrice, reagent = math.huge, nil
-
-        for _,item in pairs(items) do repeat
-            local price = Prices:GetItemPrice(item.hyperlink or item.itemID)
-            if price == 0 or price >= minPrice then break end
-            minPrice, reagent = price, item
-        until true end
-
-        if reagent and reagent.quantity >= recipe.quantityMax then
+        if self:GetAuraSalvageReagent(recipe) then
             action = self.AuraAction.CraftRecipe
         else
             action = self.AuraAction.BuyMats
@@ -504,16 +515,8 @@ function Self:CastAura(auraID, level)
     elseif recipe.recipeType == Enum.TradeskillRecipeType.Salvage then
         ---@todo Make operations work with salvage recipes
 
-        local itemIDs = C_TradeSkillUI.GetSalvagableItemIDs(recipe.recipeID)
-        local items = C_TradeSkillUI.GetCraftingTargetItems(itemIDs)
-        local minPrice, reagent = math.huge, nil
-
-        for _,item in pairs(items) do repeat
-            local price = Prices:GetItemPrice(item.hyperlink or item.itemID)
-            if price == 0 or price >= minPrice then break end
-            minPrice, reagent = price, item
-        until true end
-
+        local reagent = self:GetAuraSalvageReagent(recipe)
+        if not reagent then return end
         local location = C_Item.GetItemLocation(reagent.itemGUID)
         if not location then return end
 

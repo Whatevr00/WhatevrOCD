@@ -27,55 +27,20 @@ local function addRule(value)
 end
 
 local function setBankDropdown(row, bank)
-  UIDropDownMenu_SetSelectedValue(row.bankDropdown, bank)
-  UIDropDownMenu_SetText(row.bankDropdown, bank == "personal" and "Personal" or "Warband")
+  row.bankDropdown:SetText(bank == "personal" and "Personal" or "Warband")
+  row.bankDropdown:GenerateMenu()
 end
 
 function restocking:CreateManagerPage(parent)
   if page then return page end
   local frame = CreateFrame("Frame", nil, parent)
-  local title = frame:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-  title:SetPoint("TOPLEFT", 0, 0); title:SetJustifyH("LEFT"); title:SetText("Restocking")
-  local subtitle = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-  subtitle:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -28)
-  subtitle:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, -28)
-  subtitle:SetJustifyH("LEFT")
-  subtitle:SetText("Keep a target quantity of each item in your bags. Choose which bank supplies it. Rules are Character-Specific.")
-  local entryRow = CreateFrame("Frame", nil, frame)
-  entryRow:SetPoint("TOPLEFT", subtitle, "BOTTOMLEFT", 0, -23)
-  entryRow:SetPoint("TOPRIGHT", subtitle, "BOTTOMRIGHT", 0, -23)
-  entryRow:SetHeight(28)
-  local input = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
-  input:SetSize(150, 28)
-  input:SetPoint("TOPRIGHT", entryRow, "TOPRIGHT", -98, 0)
-  input:SetAutoFocus(false)
-  input:SetMaxLetters(255)
-  input:SetTextInsets(6, 6, 0, 0)
-  input:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-  local addButton = CreateFrame("Button", nil, frame, "SharedButtonTemplate")
-  addButton:SetSize(90, 24)
-  addButton:SetPoint("LEFT", input, "RIGHT", 8, 0)
-  addButton:SetText("Add Item")
-  local feedback = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-  feedback:SetPoint("LEFT", entryRow, "LEFT", 0, 0)
-  local function ResizeFeedback()
-    feedback:SetWidth(math.max(1, frame:GetWidth() - 260))
-  end
-  frame:HookScript("OnSizeChanged", ResizeFeedback)
-  ResizeFeedback()
-  feedback:SetJustifyH("LEFT"); feedback:SetText("")
-  local placeholder = input:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-  placeholder:SetPoint("LEFT", 6, 0); placeholder:SetPoint("RIGHT", -6, 0)
-  placeholder:SetJustifyH("LEFT"); placeholder:SetText("Item ID or item link")
-  local function UpdateInput()
-    local hasText = (input:GetText() or ""):find("%S") ~= nil
-    placeholder:SetShown(not hasText and not input:HasFocus())
-    addButton:SetEnabled(hasText)
-  end
-  input:SetScript("OnTextChanged", UpdateInput)
-  input:SetScript("OnEditFocusGained", UpdateInput)
-  input:SetScript("OnEditFocusLost", UpdateInput)
-  UpdateInput()
+  local targetDrafts, activeTarget, refreshPending = {}, nil, false
+  local manager=core.InventoryManager
+  local _,subtitle=manager:CreatePageHeading(frame,"Restocking",
+    "Keep a target quantity of each item in your bags. Choose which bank supplies it. Rules are Character-Specific.")
+  local entryRow=manager:CreateEntryRow(frame,subtitle)
+  local input,addButton=manager:CreateItemEntry(frame,entryRow)
+  local feedback=manager:CreateListFeedback(frame,entryRow,true)
   local feedbackKey = "restocking.ui.feedback"
   local function SetFeedback(text, temporary)
     core:CancelDeferred(feedbackKey)
@@ -113,37 +78,16 @@ function restocking:CreateManagerPage(parent)
   addButton:SetScript("OnClick", function() RunAction("submit", function() submit(input:GetText()) end) end)
   addButton:SetScript("OnReceiveDrag", receiveItem)
 
-  local header = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-  header:SetPoint("TOPLEFT", entryRow, "BOTTOMLEFT", 8, -12); header:SetJustifyH("LEFT"); header:SetText("Item")
-  local carriedHeader = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-  carriedHeader:SetText("Carried")
-  local targetHeader = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-  targetHeader:SetText("Target")
-  local sourceHeader = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-  sourceHeader:SetText("Bank")
-  local inset = CreateFrame("Frame", nil, frame, "InsetFrameTemplate")
-  inset:SetPoint("TOPLEFT", header, "BOTTOMLEFT", -8, -5); inset:SetPoint("BOTTOMRIGHT", 0, 0)
-  local scrollBox = CreateFrame("Frame", nil, inset, "WowScrollBoxList")
-  scrollBox:SetPoint("TOPLEFT", 6, -6)
-  scrollBox:SetPoint("BOTTOMRIGHT", -22, 6)
-  -- Match the fixed control columns from the right; item names use the remaining space.
-  carriedHeader:SetPoint("BOTTOMLEFT", scrollBox, "TOPRIGHT", -358, 11)
-  targetHeader:SetPoint("BOTTOMLEFT", scrollBox, "TOPRIGHT", -284, 11)
-  sourceHeader:SetPoint("BOTTOMLEFT", scrollBox, "TOPRIGHT", -210, 11)
-  carriedHeader:SetWidth(64); carriedHeader:SetJustifyH("LEFT")
-  targetHeader:SetWidth(64); targetHeader:SetJustifyH("LEFT")
-  sourceHeader:SetWidth(90); sourceHeader:SetJustifyH("LEFT")
-  core.InventoryManager:CreateColumnTexture(frame, header, carriedHeader, "LEFT", -7)
-  core.InventoryManager:CreateColumnTexture(frame, carriedHeader, targetHeader, "LEFT", -7)
-  core.InventoryManager:CreateColumnTexture(frame, targetHeader, sourceHeader, "LEFT", -7)
-  core.InventoryManager:CreateColumnTexture(frame, sourceHeader, sourceHeader, "RIGHT", 142)
+  local header,inset,scrollBox,scrollBar=manager:CreateListInset(frame,entryRow)
+  manager:CreateListColumns(frame,header,scrollBox,{
+    {text="Carried",width=64,x=-358},
+    {text="Target",width=64,x=-284},
+    {text="Bank",width=90,x=-210},
+  })
   inset:EnableMouse(true)
   inset:SetScript("OnReceiveDrag", receiveItem)
   scrollBox:EnableMouse(true)
   scrollBox:SetScript("OnReceiveDrag", receiveItem)
-  local scrollBar = CreateFrame("EventFrame", nil, inset, "MinimalScrollBar")
-  scrollBar:SetPoint("TOPLEFT", scrollBox, "TOPRIGHT", 5, 0)
-  scrollBar:SetPoint("BOTTOMLEFT", scrollBox, "BOTTOMRIGHT", 5, 0)
   local emptyText = inset:CreateFontString(nil, "ARTWORK", "GameFontDisable")
   emptyText:SetPoint("BOTTOM", inset, "CENTER", 0, 4)
   emptyText:SetText("No restocking rules")
@@ -181,35 +125,43 @@ function restocking:CreateManagerPage(parent)
       row.target:SetMaxLetters(7)
       row.target:SetJustifyH("CENTER")
       row.target:SetScript("OnReceiveDrag", receiveItem)
-      row.target:SetScript("OnEscapePressed", function(self) self:SetText(row.savedTarget or 1); self:ClearFocus() end)
+      row.target:SetScript("OnEditFocusGained", function(self) activeTarget=self end)
+      row.target:SetScript("OnTextChanged", function(self)
+        if not self.binding and row.itemID then targetDrafts[row.itemID]=self:GetText() end
+      end)
+      row.target:SetScript("OnEscapePressed", function(self)
+        targetDrafts[row.itemID]=nil
+        self.binding=true; self:SetText(row.savedTarget or 1); self.binding=false
+        self.cancelled=true; self:ClearFocus(); self.cancelled=false
+      end)
       row.target:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
       row.target:SetScript("OnEditFocusLost", function(self)
+        if activeTarget==self then activeTarget=nil end
         RunAction("target", function()
-          local value = math.floor(tonumber(self:GetText()) or 0)
-          if value < 1 or not restocking:SetTarget(row.itemID, value) then
-            self:SetText(row.savedTarget or 1)
-          else
-            row.savedTarget = value
+          if not self.cancelled then
+            local value = math.floor(tonumber(self:GetText()) or 0)
+            if value < 1 or not restocking:SetTarget(row.itemID, value) then
+              self.binding=true; self:SetText(row.savedTarget or 1); self.binding=false
+            else row.savedTarget=value end
           end
+          targetDrafts[row.itemID]=nil
+          if refreshPending then refreshPending=false; refreshManager() end
         end)
       end)
-      row.bankDropdown = CreateFrame("Frame", nil, row, "UIDropDownMenuTemplate")
+      row.bankDropdown = CreateFrame("DropdownButton", nil, row, "WowStyle1DropdownTemplate")
       row.bankDropdown:SetPoint("RIGHT", row, "RIGHT", -80, -2)
       row.bankDropdown:SetScript("OnReceiveDrag", receiveItem)
-      UIDropDownMenu_SetWidth(row.bankDropdown, 90)
-      UIDropDownMenu_Initialize(row.bankDropdown, function()
+      row.bankDropdown:SetWidth(110)
+      row.bankDropdown:SetupMenu(function(_, root)
         for _, value in ipairs({ "warband", "personal" }) do
-          local info = UIDropDownMenu_CreateInfo()
-          info.text = value == "personal" and "Personal" or "Warband"
-          info.value = value
-          local rule = restocking:GetRules()[row.itemID]
-          info.checked = rule and rule.bank == value or false
-          info.func = function()
+          root:CreateRadio(value == "personal" and "Personal" or "Warband", function()
+            local rule = restocking:GetRules()[row.itemID]
+            return rule and rule.bank == value or false
+          end, function()
             RunAction("bank", function()
               if restocking:SetBank(row.itemID, value) then refreshManager() end
             end)
-          end
-          UIDropDownMenu_AddButton(info)
+          end)
         end
       end)
       row.remove = CreateFrame("Button", nil, row)
@@ -244,14 +196,19 @@ function restocking:CreateManagerPage(parent)
     local countColor = elementData.carried == 0 and "|cff999999"
       or elementData.carried < elementData.target and "|cffffcc00" or "|cff80ff80"
     row.carried:SetText(countColor .. elementData.carried .. "|r")
-    row.target:SetText(elementData.target)
+    row.target.binding=true
+    row.target:SetText(targetDrafts[elementData.itemID] or elementData.target)
+    row.target.binding=false
     setBankDropdown(row, elementData.bank)
   end)
   ScrollUtil.InitScrollBoxListWithScrollBar(scrollBox, scrollBar, view)
   if ScrollUtil.AddManagedScrollBarVisibilityBehavior then ScrollUtil.AddManagedScrollBarVisibilityBehavior(scrollBox, scrollBar) end
 
   function frame:Refresh()
+    -- Keep the live edit box (and focus) intact while bag/item-data updates arrive.
+    if activeTarget and activeTarget:HasFocus() then refreshPending=true; return end
     local rules = restocking:GetRules()
+    for id in pairs(targetDrafts) do if not rules[id] then targetDrafts[id]=nil end end
     local carriedCounts = restocking:BuildCounts(restocking:GetCarriedBags(), rules)
     local entries = {}
     for itemID, rule in pairs(rules) do

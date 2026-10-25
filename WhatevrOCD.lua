@@ -1,4 +1,6 @@
 local addonName, core = ...
+local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
+local SettingsPanel = core.SettingsPanel or SettingsPanel
 
 core.modules = core.modules or {}
 core.moduleOrder = core.moduleOrder or {}
@@ -590,6 +592,7 @@ local function normalizeModuleSettings()
 end
 
 function core.SettingsHelpers:AddHeader(category, text)
+  if Settings.CreateHeader then return Settings.CreateHeader(category, text) end
   if not SettingsPanel or not SettingsPanel.GetLayout then return end
   local initializer
   if type(CreateSettingsListSectionHeaderInitializer) == "function" then
