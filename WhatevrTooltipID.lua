@@ -12,6 +12,11 @@ local IsUsableObject = assert(core.IsUsableObject, "WhatevrOCD safe object helpe
 local SafeMethod = assert(core.SafeMethod, "WhatevrOCD safe object helpers must load first")
 
 local SafeField = assert(core.SafeField, "WhatevrOCD safe field helper must load first")
+local trackedTooltips = setmetatable({}, { __mode = "k" })
+
+local function ShiftHeld()
+    return type(IsShiftKeyDown) == "function" and IsShiftKeyDown() == true
+end
 
 local TYPE_DEFINITIONS = {
     {
@@ -148,6 +153,7 @@ local function GetDefinitionID(tooltipData, definition)
 end
 
 local function ClearProcessedState(tooltip)
+    trackedTooltips[tooltip] = nil
     local succeeded, state = SafeField(tooltip, "__WhatevrTooltipIDState")
     if not succeeded then return end
     if state then
@@ -195,7 +201,7 @@ local Controller = {
     nativeAuraAvailable = false,
 }
 
-function Controller:EnableNativeAuraIDs()
+function Controller:UpdateNativeAuraIDs()
     local available, enabled = ReadNativeAuraIDSetting()
     self.nativeAuraAvailable = available
     if not available then
@@ -207,8 +213,9 @@ function Controller:EnableNativeAuraIDs()
         db.nativeAuraManaged = true
         db.nativeAuraOriginal = enabled == true
     end
-    if not enabled then
-        WriteNativeAuraIDSetting(true)
+    local wanted = ShiftHeld()
+    if enabled ~= wanted then
+        WriteNativeAuraIDSetting(wanted)
     end
 end
 
@@ -230,6 +237,12 @@ function Controller:AddID(tooltip, tooltipData, definition, tooltipType)
         return
     end
     if not IsUsableObject(tooltip) then return end
+    local state = GetProcessedState(tooltip)
+    if not state then return end
+    -- Remember tooltips even while Shift is up so pressing it can rebuild the
+    -- tooltip under the cursor without requiring another mouseover.
+    trackedTooltips[tooltip] = true
+    if not ShiftHeld() then return end
     if definition.aura and self.nativeAuraAvailable then
         return
     end
@@ -242,8 +255,6 @@ function Controller:AddID(tooltip, tooltipData, definition, tooltipType)
 
     local hasInstanceID, rawInstanceID = SafeField(tooltipData, "dataInstanceID")
     local dataInstanceID = hasInstanceID and SafeNumber(rawInstanceID)
-    local state = GetProcessedState(tooltip)
-    if not state then return end
     if state.dataInstanceID == dataInstanceID and state.tooltipType == tooltipType and state.id == id then
         return
     end
@@ -262,6 +273,25 @@ function Controller:AddID(tooltip, tooltipData, definition, tooltipType)
         state.dataInstanceID = dataInstanceID
         state.tooltipType = tooltipType
         state.id = id
+    end
+end
+
+function Controller:RefreshVisibleTooltips()
+    -- Rebuilds clear and repopulate tracking through tooltip callbacks. Take a
+    -- snapshot so those callbacks cannot change the table being iterated.
+    local visible = {}
+    for tooltip in pairs(trackedTooltips) do visible[#visible + 1] = tooltip end
+    if _G.GameTooltip and not trackedTooltips[_G.GameTooltip] then
+        visible[#visible + 1] = _G.GameTooltip
+    end
+    for _, tooltip in ipairs(visible) do
+        local succeeded, shown = SafeMethod(tooltip, "IsShown")
+        if succeeded and not IsSecretValue(shown) and shown == true then
+            ClearProcessedState(tooltip)
+            -- Blizzard rebuilds from its original tooltip source; this removes
+            -- our ID line without disturbing or blanking individual lines.
+            SafeMethod(tooltip, "RebuildFromTooltipInfo")
+        end
     end
 end
 
@@ -301,26 +331,40 @@ function Controller:SetEnabled(enabled)
     if enabled then
         self:InstallHooks()
         self.active = true
+        self.shiftDown = ShiftHeld()
         eventFrame:RegisterEvent("PLAYER_LOGOUT")
-        self:EnableNativeAuraIDs()
+        eventFrame:RegisterEvent("MODIFIER_STATE_CHANGED")
+        self:UpdateNativeAuraIDs()
+        self:RefreshVisibleTooltips()
         return
     end
 
     self.active = false
     self:RestoreNativeAuraIDs()
     eventFrame:UnregisterEvent("PLAYER_LOGOUT")
+    eventFrame:UnregisterEvent("MODIFIER_STATE_CHANGED")
+    self:RefreshVisibleTooltips()
 end
 
-eventFrame:SetScript("OnEvent", function()
-    core:RunProtected("tooltipID.logout", "Tooltip ID logout cleanup", function()
-        Controller:RestoreNativeAuraIDs()
+eventFrame:SetScript("OnEvent", function(_, event, key)
+    core:RunProtected("tooltipID.event", "Tooltip ID event", function()
+        if event == "PLAYER_LOGOUT" then
+            Controller:RestoreNativeAuraIDs()
+        elseif event == "MODIFIER_STATE_CHANGED" and Controller.active and (key == "LSHIFT" or key == "RSHIFT") then
+            local held = ShiftHeld()
+            if held ~= Controller.shiftDown then
+                Controller.shiftDown = held
+                Controller:UpdateNativeAuraIDs()
+                Controller:RefreshVisibleTooltips()
+            end
+        end
     end)
 end)
 
 local module = {
     id = "tooltipid",
     name = "Tooltip ID",
-    description = "Show item, spell, currency, achievement, quest, and NPC IDs in tooltips.",
+    description = "Hold Shift to show item, spell, currency, achievement, quest, and NPC IDs in tooltips.",
     defaultEnabled = false,
     showInModules = false,
 }
@@ -328,7 +372,7 @@ local module = {
 core:RegisterGeneralSetting({
     id = "WHATEVROCD_MODULE_TOOLTIPID",
     label = "Tooltip ID",
-    tooltip = "Adds IDs to supported tooltips. Applies immediately.",
+    tooltip = "Shows IDs in supported tooltips only while Shift is held. Applies immediately.",
     default = module.defaultEnabled,
     order = 85,
     settingsCategory = "blizzardUI",

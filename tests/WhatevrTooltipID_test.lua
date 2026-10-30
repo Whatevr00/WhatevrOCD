@@ -4,7 +4,9 @@ end
 
 issecretvalue = function(value) return type(value) == "table" and value.secret == true end
 WhatevrOCDDB = {}
-C_CVar = { GetCVar=function() return "0" end, SetCVar=function() end }
+local shiftHeld, nativeValue = false, "0"
+IsShiftKeyDown = function() return shiftHeld end
+C_CVar = { GetCVar=function() return nativeValue end, SetCVar=function(_, value) nativeValue = value end }
 local eventFrame = { events={} }
 function eventFrame:RegisterEvent(event) self.events[event] = true end
 function eventFrame:UnregisterEvent(event) self.events[event] = nil end
@@ -43,24 +45,50 @@ function core.SafeMethod(object, methodName, ...)
   return pcall(method, object, ...)
 end
 function core.SafeField(object,field) if not core.IsUsableObject(object) then return false end return pcall(function() return object[field] end) end
+function core:RunProtected(_, _, callback) callback() end
 assert(loadfile("WhatevrTooltipID.lua"))("WhatevrOCD", core)
 module:OnEnable()
 
 local function Tooltip()
-  local tooltip = { lines=0, shown=false }
+  local tooltip = { lines=0, shown=false, visible=true, hooks={}, rebuilds=0 }
   function tooltip:IsForbidden() return false end
   function tooltip:HasScript() return true end
-  function tooltip:HookScript() end
+  function tooltip:HookScript(event, callback) self.hooks[event] = callback end
   function tooltip:AddDoubleLine() self.lines = self.lines + 1 end
   function tooltip:Show() self.shown = true end
+  function tooltip:IsShown() return self.visible end
+  function tooltip:SetData(tooltipType, data)
+    if self.hooks.OnTooltipCleared then self.hooks.OnTooltipCleared(self) end
+    self.tooltipType, self.data = tooltipType, data
+    self.lines = tooltipType == Enum.TooltipDataType.UnitAura and C_CVar and nativeValue == "1" and 1 or 0
+    callbacks[tooltipType](self, data)
+  end
+  function tooltip:RebuildFromTooltipInfo()
+    self.rebuilds = self.rebuilds + 1
+    if self.data then self:SetData(self.tooltipType, self.data) end
+  end
   return tooltip
 end
 
 local normal = Tooltip()
-callbacks[Enum.TooltipDataType.Item](normal, { id=123, dataInstanceID=1 })
+normal:SetData(Enum.TooltipDataType.Item, { id=123, dataInstanceID=1 })
+Check(normal.lines == 0 and nativeValue == "0", "IDs must remain hidden without Shift")
+local function Shift(value, key)
+  shiftHeld = value
+  eventFrame.callback(eventFrame, "MODIFIER_STATE_CHANGED", key or "LSHIFT")
+end
+Shift(true)
 Check(normal.lines == 1 and not normal.shown, "Tooltip ID must add an item ID without recursively showing the tooltip")
 callbacks[Enum.TooltipDataType.Item](normal, { id=123, dataInstanceID=1 })
 Check(normal.lines == 1, "Tooltip ID must not duplicate an already processed ID")
+Check(nativeValue == "1", "Holding Shift must enable Blizzard's native aura IDs")
+local rebuilds = normal.rebuilds
+Shift(true, "RSHIFT")
+Check(normal.rebuilds == rebuilds, "Pressing the second Shift must not rebuild when Shift was already held")
+Shift(false)
+Check(normal.lines == 0 and nativeValue == "0", "Releasing Shift must remove the visible ID and disable native aura IDs")
+Shift(true)
+Check(normal.lines == 1, "Pressing Shift again must restore exactly one ID")
 
 local forbidden = Tooltip()
 function forbidden:IsForbidden() error("protected object") end
@@ -74,5 +102,39 @@ Check(broken.__WhatevrTooltipIDState.id == nil, "a failed tooltip mutation must 
 
 local secretData = { secret=true }
 Check(pcall(callbacks[Enum.TooltipDataType.Item], Tooltip(), secretData), "secret tooltip data must be skipped safely")
+
+local aura = Tooltip()
+aura:SetData(Enum.TooltipDataType.UnitAura, { spellId=789, dataInstanceID=2 })
+Check(aura.lines == 1, "Native aura IDs must not get a duplicate addon line")
+Shift(false)
+Check(aura.lines == 0, "Releasing Shift must rebuild an open aura tooltip too")
+Shift(true)
+Check(aura.lines == 1, "Holding Shift must restore the native aura ID")
+module:OnDisable()
+Check(normal.lines == 0 and aura.lines == 0 and nativeValue == "0", "Disabling must remove our IDs and restore the original aura setting")
+Check(not eventFrame.events.MODIFIER_STATE_CHANGED, "Disabled module must stop listening for modifier changes")
+
+-- Preserve the user's pre-existing native aura ID preference on disable/logout.
+nativeValue = "1"
+shiftHeld = false
+module:OnEnable()
+Check(nativeValue == "0", "Enabled module must gate even an originally enabled aura setting behind Shift")
+module:OnDisable()
+Check(nativeValue == "1", "Disabling must restore an originally enabled aura ID setting")
+module:OnEnable()
+eventFrame.callback(eventFrame, "PLAYER_LOGOUT")
+Check(nativeValue == "1" and not WhatevrOCDDB.tooltipID.nativeAuraManaged, "Logout must restore the original aura ID setting")
+module:OnDisable()
+
+-- If the native CVar is unavailable, readable aura IDs use the same Shift gate.
+C_CVar = nil
+module:OnEnable()
+aura:SetData(Enum.TooltipDataType.UnitAura, { spellId=789, dataInstanceID=3 })
+Check(aura.lines == 0, "Fallback aura IDs must stay hidden without Shift")
+Shift(true)
+Check(aura.lines == 1, "Fallback aura IDs must appear while Shift is held")
+Shift(false)
+Check(aura.lines == 0, "Fallback aura IDs must disappear on release")
+module:OnDisable()
 
 print("WhatevrTooltipID tests passed")
