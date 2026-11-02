@@ -1,3 +1,8 @@
+-- Feature bundle. Sections keep independent local scopes and original load order.
+
+do
+  local function InitializeFeature(...)
+-- BEGIN FEATURE: WhatevrAutomation.lua
 local _, core = ...
 local Unpack = unpack or table.unpack
 local domains = assert(core.FeatureDomains, "WhatevrFeatureDomains.lua must load first")
@@ -7,9 +12,14 @@ local DEFAULTS = {
   autoConfirmRoles = false,
   autoGossip = false,
   autoConfirmDecorPurchases = false,
+  autoConfirmHighCostPurchases = true,
+  autoConfirmTradeTimerRemoval = true,
+  fillDeleteConfirmation = true,
   autoNeedCollectibles = false,
   autoConfirmBindLoot = false,
   autoCombatLog = false,
+  autoInsertKeystone = true,
+  closeBagsOnKeystone = true,
 }
 
 domains:RegisterDomain("automation", "automation", DEFAULTS)
@@ -160,10 +170,44 @@ local function HandleDecorPopup(which)
   end, "automation")
 end
 
+local function HandleDeletePopup(which)
+  if core.EasyDestroy then core.EasyDestroy:HandlePopup(which) end
+end
+
+local MERCHANT_CONFIRMATIONS = {
+  CONFIRM_HIGH_COST_ITEM = { setting="autoConfirmHighCostPurchases", deferred="automation.highCostPurchase" },
+  CONFIRM_MERCHANT_TRADE_TIMER_REMOVAL = { setting="autoConfirmTradeTimerRemoval", deferred="automation.tradeTimerRemoval" },
+}
+
+local function HandleMerchantPopup(which)
+  local definition = MERCHANT_CONFIRMATIONS[which]
+  if not definition or not Enabled(definition.setting) then return false end
+  local popup = StaticPopup_FindVisible and StaticPopup_FindVisible(which)
+  if not popup then return true end
+  core:Defer(definition.deferred, 0, function()
+    if not Enabled(definition.setting) then return end
+    if not StaticPopup_FindVisible or StaticPopup_FindVisible(which) ~= popup or popup.which ~= which then return end
+    local checked, merchantOpen = core.SafeMethod(_G.MerchantFrame, "IsShown")
+    if not checked or merchantOpen ~= true then return end
+    local gotButton, button = core.SafeMethod(popup, "GetButton1")
+    if not gotButton or not button then gotButton, button = core.SafeMethod(popup, "GetButton", 1) end
+    if not gotButton or not button then return end
+    local gotEnabled, enabled = core.SafeMethod(button, "IsEnabled")
+    if gotEnabled and enabled == true then core.SafeMethod(button, "Click") end
+  end, "automation")
+  return true
+end
+
+local function HandlePopup(which)
+  if HandleMerchantPopup(which) then return end
+  HandleDecorPopup(which)
+  HandleDeletePopup(which)
+end
+
 local function InstallHooks()
   if hooksInstalled then return true end
   if type(StaticPopup_Show) ~= "function" then return false end
-  hooksInstalled = pcall(hooksecurefunc, "StaticPopup_Show", HandleDecorPopup)
+  hooksInstalled = pcall(hooksecurefunc, "StaticPopup_Show", HandlePopup)
   return hooksInstalled
 end
 
@@ -183,9 +227,54 @@ local function UpdateCombatLogging()
   end
 end
 
+local function KeystoneInteractionOpen()
+  local checked, shown = core.SafeMethod(_G.ChallengesKeystoneFrame, "IsShown")
+  return checked and shown == true and not InCombatLockdown()
+end
+
+local function ConfirmKeystoneInsertion(remaining)
+  if not Enabled("autoInsertKeystone") or not KeystoneInteractionOpen() then return end
+  local slotted = core.SafeCallValues(C_ChallengeMode and C_ChallengeMode.HasSlottedKeystone)
+  if slotted == true then
+    if Enabled("closeBagsOnKeystone") then core.SafeCall(CloseAllBags) end
+  elseif remaining > 0 then
+    core:Defer("automation.keystoneConfirm", 0.1, function() ConfirmKeystoneInsertion(remaining - 1) end, "automation")
+  end
+end
+
+local function InsertKeystone()
+  if not Enabled("autoInsertKeystone") or not KeystoneInteractionOpen() then return end
+  local Read = core.SafeCallValues
+  if Read(C_ChallengeMode and C_ChallengeMode.HasSlottedKeystone) ~= false then return end
+  if GetCursorInfo and Read(GetCursorInfo) ~= nil then return end
+  local ownedMap = Read(C_MythicPlus and C_MythicPlus.GetOwnedKeystoneMapID)
+  local currentMap = Read(function() return select(8, GetInstanceInfo()) end)
+  if type(ownedMap) ~= "number" or ownedMap ~= currentMap or not C_Container then return end
+  for bag = BACKPACK_CONTAINER or 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4 do
+    for slot = 1, Read(C_Container.GetContainerNumSlots, bag) or 0 do
+      local itemID = Read(C_Container.GetContainerItemID, bag, slot)
+      local isKey = itemID and Read(C_Item and C_Item.IsItemKeystoneByID, itemID)
+      if isKey == nil then isKey = itemID == 180653 or itemID == 151086 end
+      if isKey then
+        local info = Read(C_Container.GetContainerItemInfo, bag, slot)
+        if not info or core.SafeFieldValue(info, "isLocked") ~= false then return end
+        -- Recheck the slot and receptacle immediately before using the key.
+        if Read(C_Container.GetContainerItemID, bag, slot) ~= itemID
+          or Read(C_ChallengeMode.HasSlottedKeystone) ~= false or not KeystoneInteractionOpen() then return end
+        if core.SafeCall(C_Container.UseContainerItem, bag, slot) then
+          core:Defer("automation.keystoneConfirm", 0.1, function() ConfirmKeystoneInsertion(2) end, "automation")
+        end
+        return
+      end
+    end
+  end
+end
+
 local function DispatchEvent(_, event, ...)
   if not domains.active then return end
-  if event == "PARTY_INVITE_REQUEST" or event == "GROUP_INVITE_CONFIRMATION" then AcceptInvite()
+  if event == "CHALLENGE_MODE_KEYSTONE_RECEPTABLE_OPEN" then
+    core:Defer("automation.keystoneInsert", 0, InsertKeystone, "automation")
+  elseif event == "PARTY_INVITE_REQUEST" or event == "GROUP_INVITE_CONFIRMATION" then AcceptInvite()
   elseif event == "LFG_ROLE_CHECK_SHOW" then core:Defer("automation.roleCheck", 0, ConfirmRoleCheck, "automation")
   elseif event == "GOSSIP_SHOW" then QueueGossip()
   elseif event == "CONFIRM_LOOT_ROLL" or event == "LOOT_BIND_CONFIRM" then ConfirmBind(event, ...)
@@ -208,6 +297,7 @@ end)
 local function RefreshEvents()
   eventFrame:UnregisterAllEvents()
   if not domains.active then return end
+  if Enabled("autoInsertKeystone") then eventFrame:RegisterEvent("CHALLENGE_MODE_KEYSTONE_RECEPTABLE_OPEN") end
   if Enabled("autoAcceptInvites") then
     eventFrame:RegisterEvent("PARTY_INVITE_REQUEST")
     eventFrame:RegisterEvent("GROUP_INVITE_CONFIRMATION")
@@ -226,11 +316,156 @@ local function RefreshEvents()
 end
 
 domains:RegisterController("automation", {
-  Initialize = function() if Enabled("autoConfirmDecorPurchases") then InstallHooks() end; RefreshEvents(); UpdateCombatLogging() end,
-  Apply = function() if Enabled("autoConfirmDecorPurchases") then InstallHooks() end; RefreshEvents(); UpdateCombatLogging() end,
+  Initialize = function() if Enabled("autoConfirmDecorPurchases") or Enabled("fillDeleteConfirmation") or Enabled("autoConfirmHighCostPurchases") or Enabled("autoConfirmTradeTimerRemoval") then InstallHooks() end; if core.EasyDestroy then core.EasyDestroy:Apply() end; RefreshEvents(); UpdateCombatLogging() end,
+  Apply = function() if Enabled("autoConfirmDecorPurchases") or Enabled("fillDeleteConfirmation") or Enabled("autoConfirmHighCostPurchases") or Enabled("autoConfirmTradeTimerRemoval") then InstallHooks() end; if core.EasyDestroy then core.EasyDestroy:Apply() end; RefreshEvents(); UpdateCombatLogging() end,
   Disable = function()
     core:CancelDeferredOwner("automation")
+    if core.EasyDestroy then core.EasyDestroy:Disable() end
     eventFrame:UnregisterAllEvents()
     gossipSerial = gossipSerial + 1
   end,
 })
+-- END FEATURE: WhatevrAutomation.lua
+  end
+  InitializeFeature(...)
+end
+
+do
+  local function InitializeFeature(...)
+-- BEGIN FEATURE: WhatevrEasyDestroy.lua
+-- Easy item destroy behavior adapted from Leatrix Plus by Leatrix, with author permission.
+local _,core=...
+local domains=assert(core.FeatureDomains)
+local Read,Method,Field=core.SafeCallValues,core.SafeMethod,core.SafeFieldValue
+local Destroy={}
+core.EasyDestroy=Destroy
+local events=CreateFrame("Frame")
+local types={"DELETE_ITEM","DELETE_QUEST_ITEM","DELETE_GOOD_ITEM","DELETE_GOOD_QUEST_ITEM"}
+local allowed={}
+for _,which in ipairs(types) do allowed[which]=true end
+local states=setmetatable({}, {__mode="k"})
+local hooked=setmetatable({}, {__mode="k"})
+local dialogs={}
+local function Enabled() return domains:IsEnabled("automation","fillDeleteConfirmation") end
+
+local function RestorePopup(popup)
+  local state=states[popup]
+  if not state then return end
+  states[popup]=nil
+  if state.text and Read(state.text.GetText,state.text)==state.appliedText then Method(state.text,"SetText",state.originalText) end
+  if state.height and state.appliedHeight and Read(popup.GetHeight,popup)==state.appliedHeight then Method(popup,"SetHeight",state.height) end
+  if state.edit and state.editShown~=nil then Method(state.edit,"SetShown",state.editShown) end
+  if state.button and state.buttonEnabled~=nil then Method(state.button,"SetEnabled",state.buttonEnabled) end
+end
+local function RestoreDialogs()
+  for configuration,state in pairs(dialogs) do
+    for _,key in ipairs({"OnHyperlinkEnter","OnHyperlinkLeave"}) do
+      if configuration[key]==state.applied[key] then configuration[key]=state.original[key] end
+    end
+  end
+  dialogs={}
+end
+local function ConfigureDialogs()
+  if type(StaticPopupDialogs)~="table" then return end
+  local source=StaticPopupDialogs.DELETE_GOOD_ITEM
+  if not source then return end
+  for _,which in ipairs(types) do
+    local configuration=StaticPopupDialogs[which]
+    if configuration and not dialogs[configuration] then
+      local state={original={},applied={}}
+      for _,key in ipairs({"OnHyperlinkEnter","OnHyperlinkLeave"}) do
+        state.original[key]=configuration[key]
+        state.applied[key]=source[key]
+        if source[key] then configuration[key]=source[key] end
+      end
+      dialogs[configuration]=state
+    end
+  end
+end
+local function CursorLink()
+  local kind,_,link=Read(GetCursorInfo)
+  if (kind~="item" and kind~="battlepet") or type(link)~="string" then return end
+  local linkType,parameters,name=Read(LinkUtil and LinkUtil.ExtractLink,link)
+  if linkType=="battlepet" and type(parameters)=="string" and type(name)=="string" then
+    local level,quality=parameters:match("^[^:]+:([^:]+):([^:]+)")
+    local color=BAG_ITEM_QUALITY_COLORS and BAG_ITEM_QUALITY_COLORS[tonumber(quality)]
+    if color and level then
+      return Read(color.WrapTextInColorCode,color,name.." ("..(LEVEL or "Level").." "..level..")") or link
+    end
+  end
+  return link
+end
+local function RemoveDeleteInstruction(text,which)
+  if which~="DELETE_GOOD_ITEM" and which~="DELETE_GOOD_QUEST_ITEM" then return text end
+  local template=_G[which] or DELETE_GOOD_ITEM
+  if type(template)~="string" then return text end
+  local instruction=template:match("[\r\n]+(.*)")
+  if not instruction then return text end
+  instruction=instruction:gsub("[\r\n]","")
+  if instruction=="" then return text end
+  local first,last=text:find(instruction,1,true)
+  if first then return (text:sub(1,first-1)..text:sub(last+1)):gsub("%s+$","") end
+  return text
+end
+local function Enhance(popup,which,link)
+  if states[popup] then return end
+  local _,edit=Method(popup,"GetEditBox")
+  edit=edit or Field(popup,"editBox")
+  local _,button=Method(popup,"GetButton1")
+  if not button then _,button=Method(popup,"GetButton",1) end
+  local text=Field(popup,"Text") or Field(popup,"text")
+  local originalText=text and Read(text.GetText,text)
+  local state={edit=edit,editShown=edit and Read(edit.IsShown,edit),button=button,
+    buttonEnabled=button and Read(button.IsEnabled,button),text=text,originalText=originalText,height=Read(popup.GetHeight,popup)}
+  states[popup]=state
+  if not hooked[popup] then
+    hooked[popup]=Method(popup,"HookScript","OnHide",RestorePopup)
+  end
+  if edit then Method(edit,"ClearFocus"); Method(edit,"Hide") end
+  if type(originalText)=="string" then
+    local updated=RemoveDeleteInstruction(originalText,which)
+    if not link then
+      link=originalText:match("(|c%x+|Hitem:.-|h.-|h|r)") or originalText:match("(|Hitem:.-|h.-|h)")
+    end
+    if link and not updated:find(link,1,true) then
+      updated=updated.."\n\n"..link
+      if state.height then state.appliedHeight=state.height+40; Method(popup,"SetHeight",state.appliedHeight) end
+    end
+    state.appliedText=updated
+    Method(text,"SetText",updated)
+  end
+  -- Match LTP: expose the normal confirmation button without typing DELETE.
+  -- The player still performs the button click that destroys the item.
+  if button then Method(button,"Enable") end
+end
+function Destroy:HandlePopup(which)
+  if not Enabled() or not allowed[which] then return end
+  local popup=Read(StaticPopup_FindVisible,which)
+  if not popup then return end
+  local link=CursorLink()
+  core:Defer("easyDestroy."..which,0,function()
+    if not Enabled() or Read(StaticPopup_FindVisible,which)~=popup or Field(popup,"which")~=which then return end
+    ConfigureDialogs()
+    Enhance(popup,which,link)
+  end,"easyDestroy")
+end
+function Destroy:Disable()
+  events:UnregisterAllEvents(); core:CancelDeferredOwner("easyDestroy")
+  for popup in pairs(states) do RestorePopup(popup) end
+  RestoreDialogs()
+end
+function Destroy:Apply()
+  if not Enabled() then self:Disable(); return end
+  ConfigureDialogs()
+  events:RegisterEvent("DELETE_ITEM_CONFIRM")
+  for _,which in ipairs(types) do self:HandlePopup(which) end
+end
+events:SetScript("OnEvent",function()
+  core:RunProtected("easyDestroy.popup","Easy item destroy",function()
+    for _,which in ipairs(types) do Destroy:HandlePopup(which) end
+  end)
+end)
+-- END FEATURE: WhatevrEasyDestroy.lua
+  end
+  InitializeFeature(...)
+end

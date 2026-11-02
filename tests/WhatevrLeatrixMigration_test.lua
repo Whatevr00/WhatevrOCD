@@ -1,3 +1,4 @@
+local loadfile=dofile("tests/helpers/AddonSource.lua").LoadFile
 local function Check(value, message) assert(value, message) end
 local frames, deferred, modules = {}, {}, {}
 local now, combat, resting, petBattle, zone, channeling, secretAuras = 100, false, false, false, "", false, false
@@ -108,7 +109,7 @@ local function Load(file) assert(loadfile(file))("WhatevrOCD", core) end
 Load("WhatevrFeatureDomains.lua")
 local domains=core.FeatureDomains
 domains:RegisterDomain("combatIndicators","combatIndicators",{})
-Load("WhatevrLeatrix_data.lua")
+Load("WhatevrPresets.lua")
 Load("WhatevrQualityOfLife.lua")
 Load("WhatevrAudio.lua")
 Load("WhatevrAppearance.lua")
@@ -125,7 +126,7 @@ local function Flush()
   for _,entry in pairs(work) do entry.fn() end
 end
 
-Check(#core.LeatrixPreset.sounds==42 and #core.LeatrixPreset.transforms==24, "The selected sound categories, DK Horsemen, and transform categories must be included")
+Check(#core.LeatrixPreset.sounds==67 and #core.LeatrixPreset.transforms==24, "The selected sound categories, DK Horsemen, and transform categories must be included")
 Check(domains.definitions.minimap==nil, "This migration must not add minimap features")
 Check(cvars.cameraDistanceMaxZoomFactor=="2.6" and cvars.WeatherDensity=="3" and cvars.RAIDweatherDensity=="3", "Camera and weather must match the preset")
 Set("qualityOfLife","weatherDensity",2)

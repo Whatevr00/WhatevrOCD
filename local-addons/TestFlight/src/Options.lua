@@ -29,7 +29,8 @@ function Self:RegisterGeneralSettings()
         "Toggle reagent tooltip info."
     )
 
-    -- Reagents tracker
+    -- The standalone reagent panel is configured by WhatevrProfs.
+    if GUI.objectiveTrackerIntegrationEnabled~=false then
         self:CreateCheckbox(
             "reagents",
             true,
@@ -43,6 +44,8 @@ function Self:RegisterGeneralSettings()
                 if value then tracker:UpdatePosition() else tracker:RemoveFromParent() end
             end
         )
+
+    end
 
     -- Restocking
     self:CreateCheckbox(

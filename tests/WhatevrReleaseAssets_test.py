@@ -32,6 +32,16 @@ class ReleaseAssetsTests(unittest.TestCase):
                     package.writestr(member, b"outdated" if member == stale else source.read_bytes())
         return archive
 
+    def test_addon_sources_match_toc(self):
+        root = Path(__file__).resolve().parent.parent
+        entries = [line.strip() for line in (root / "WhatevrOCD.toc").read_text(encoding="utf-8-sig").splitlines()
+                   if line.strip() and not line.startswith("#")]
+        self.assertEqual(len(entries), len(set(entries)), "TOC must not load a file twice")
+        sources = {path.name for path in root.glob("Whatevr*.lua")}
+        self.assertEqual(sources, {entry for entry in entries if entry.endswith(".lua")},
+                         "Addon Lua files must be loaded once, without orphaned fragments")
+        self.assertTrue(all((root / entry).is_file() for entry in entries))
+
     def test_complete_package(self):
         self.assertEqual(verify_archive(self.package(), self.root), 6)
 

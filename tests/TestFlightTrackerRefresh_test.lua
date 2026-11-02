@@ -1,3 +1,4 @@
+local loadfile=dofile("tests/helpers/AddonSource.lua").LoadFile
 -- A crafting refresh must not enter the scenario tracker's restricted aura path.
 local combat, affectingCombat, restricted = false, false, false
 local frames, timers, callbacks = {}, {}, {}

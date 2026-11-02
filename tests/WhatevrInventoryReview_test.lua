@@ -1,3 +1,4 @@
+local loadfile=dofile("tests/helpers/AddonSource.lua").LoadFile
 local function Check(value,message) if not value then error(message,2) end end
 local H=assert(loadfile("tests/helpers/InventoryHarness.lua"))()
 local core,manager,gold=H.core,H.core.InventoryManager,H.core.Gold

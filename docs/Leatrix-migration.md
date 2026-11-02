@@ -15,7 +15,9 @@ Selected behavior and data were adapted from Leatrix Plus 12.1.09 by Leatrix wit
 - An additional enabled **DK Horsemen** game-sound category: 1366181, 1366182, 1366183, and 1366184.
 - The 24 selected profession, toy, holiday, and item transformation categories. Fishing appearance stays visible during fishing and is removed afterward; cancellation waits until combat ends.
 
-Minimap features, disabled parent features, and obsolete saved settings were excluded. The preset supplies initial defaults. Later changes in WhatevrOCD remain saved across reloads and are not replaced by another import.
+The October 30 minimap migration adds the active minimap preset: square shape, black border width 3, cluster scale 1.1, unclamped positioning, and mouseover addon buttons. The addon compartment menu stays visible. Original custom buttons retain their own handlers rather than being replaced with proxy icons. LibDBIcon is optional; no Leatrix runtime dependency is added.
+
+Disabled parent features and obsolete saved settings were excluded. The preset supplies initial defaults. Later changes in WhatevrOCD remain saved across reloads and are not replaced by another import.
 
 ## Settings
 
@@ -24,10 +26,11 @@ Minimap features, disabled parent features, and obsolete saved settings were exc
 - **Audio:** output device, emotes, and individual sound categories.
 - **Appearance:** transformation removal and individual categories.
 - **Dressing Room:** enable switch, item buttons, model zoom speed.
+- **Map > Minimap:** enhancement switch, square shape, mouseover buttons, edge positioning, scale, and border width. Frame changes wait until combat ends.
 
 ## Handover from Leatrix Plus
 
-To retain Leatrix's minimap enhancements, leave that feature enabled and turn off these transferred features in Leatrix: Enhance Dressup, Show Ready Timer, Set Weather Density, Max Camera Zoom, Silence Rested Emotes, Keep Audio Synced, Mute Game Sounds, Mute Mount Sounds, Remove Transforms, and Set Additional Options. Then reload the UI. This prevents both addons from modifying the same model controls, sound files, and settings. WhatevrOCD does not edit Leatrix's saved settings.
+Disable Leatrix Plus and reload to hand over the minimap. Alternatively, turn off Enhance Minimap in Leatrix and reload. WhatevrOCD waits while loaded Leatrix has Enhance Minimap enabled. Other transferred features should also remain off in Leatrix: Enhance Dressup, Show Ready Timer, Set Weather Density, Max Camera Zoom, Silence Rested Emotes, Keep Audio Synced, Mute Game Sounds, Mute Mount Sounds, and Remove Transforms. WhatevrOCD does not edit Leatrix's saved settings.
 
 ## In-game checks
 
@@ -37,4 +40,4 @@ To retain Leatrix's minimap enhancements, leave that feature enabled and turn of
 4. Trigger dungeon and PvP queue prompts. Confirm timers stop when the prompt closes or the feature is disabled.
 5. Test selected sound categories, resting, a pet battle, and changing the system output device during and after a movie.
 6. Apply a selected transformation outside combat and during combat, and check fishing gear through channel completion.
-7. Reload and switch characters to verify saved choices. Minimap behavior should continue to be controlled by the existing minimap addons.
+7. Disable LTP and reload. Check square shape, border, 110% scale, Edit Mode edge placement, mouseover buttons (including Zygor, WIM and other custom icons), and addon compartment access. Test FarmHud and minimap rotation. Disable/re-enable WhatevrOCD's minimap enhancement and verify restoration; reload and switch characters to verify saved choices.

@@ -1,3 +1,4 @@
+local loadfile=dofile("tests/helpers/AddonSource.lua").LoadFile
 local function Load(path, addon)
     return assert(loadfile("local-addons/" .. path))("TestAddon", addon)
 end

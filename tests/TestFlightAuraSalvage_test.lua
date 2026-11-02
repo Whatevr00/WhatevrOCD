@@ -1,3 +1,4 @@
+local loadfile=dofile("tests/helpers/AddonSource.lua").LoadFile
 -- Exercise both the button decision and cast against the real Buffs module.
 Mixin = function(target, mixin)
     for key, value in pairs(mixin) do target[key] = value end

@@ -38,25 +38,25 @@ The checkout already contained uncommitted Leatrix migration files, TOC changes,
 
 6. **Inventory Manager keeps completed item display entries.**
 
-   `WhatevrInventoryManager.lua` ignores item-data notifications for already loaded display entries. Tooltip-related load notifications no longer discard completed metadata and refresh the page unnecessarily. Pending/failed entries retain their existing recovery and bounded retry behavior.
+   `WhatevrInventory.lua` ignores item-data notifications for already loaded display entries. Tooltip-related load notifications no longer discard completed metadata and refresh the page unnecessarily. Pending/failed entries retain their existing recovery and bounded retry behavior.
 
    Validation: `WhatevrInventoryAutomation_test.lua` checks display-object identity after a redundant success notification, alongside its existing late-success and retry tests.
 
 7. **Auto Potion filters candidates before reading item counts.**
 
-   `WhatevrAutoPotion_macros.lua` reads a count only for an enabled item in the requested sequence group, and only when ownership is required. Fallback selection does not need inventory counts. Priority and generated macro bodies remain the same.
+   `WhatevrAutoPotion.lua` reads a count only for an enabled item in the requested sequence group, and only when ownership is required. Fallback selection does not need inventory counts. Priority and generated macro bodies remain the same.
 
    Validation: `WhatevrAutoPotionSafety_test.lua` checks exact generated sequence text and per-item count reads, including the unowned fallback path.
 
 8. **World Quest collection deduplicates rejected and unresolved quests, too.**
 
-   `WhatevrWorldQuests_model.lua` marks a quest seen before building it. A quest reported on several candidate maps is inspected once per collection even when its data is missing or it fails the current filter. Reward equipment classification is passed into item-level resolution instead of being repeated. Requests for the same pending reward item coalesce across rewards, quests, and collections. Consuming a load result permits a new request; an API failure does not leave a permanent pending marker.
+   `WhatevrWorldQuests.lua` marks a quest seen before building it. A quest reported on several candidate maps is inspected once per collection even when its data is missing or it fails the current filter. Reward equipment classification is passed into item-level resolution instead of being repeated. Requests for the same pending reward item coalesce across rewards, quests, and collections. Consuming a load result permits a new request; an API failure does not leave a permanent pending marker.
 
    Validation: `WhatevrWorldQuestPerformance_test.lua` covers three duplicate map results, multiple rewards sharing an item, repeated collections, failed requests, consumed results, and loaded item levels.
 
 9. **Restocking skips unused scans and obsolete withdrawal actions.**
 
-   `WhatevrRestocking_engine.lua` completes empty-rule phases before building inventory snapshots. After a deposit, bank snapshots are invalidated and rebuilt only when another partial-stack placement actually needs one. Whole-stack moves still rebuild carried inventory from confirmed state. Each withdrawal action records its rule's destination and target; a removed or changed rule invalidates that queued action before transfer.
+   `WhatevrRestocking.lua` completes empty-rule phases before building inventory snapshots. After a deposit, bank snapshots are invalidated and rebuilt only when another partial-stack placement actually needs one. Whole-stack moves still rebuild carried inventory from confirmed state. Each withdrawal action records its rule's destination and target; a removed or changed rule invalidates that queued action before transfer.
 
    Validation: `WhatevrRestockingPerformance_test.lua` checks empty-rule scan counts, whole-stack bank scan avoidance, and removal of a rule while an earlier transfer is in flight. Existing snapshot and bank coordinator tests continue to pass.
 
@@ -68,15 +68,15 @@ The checkout already contained uncommitted Leatrix migration files, TOC changes,
 
 11. **Merchant sales have independent timeouts and yield between confirmed sales.**
 
-    `WhatevrAutoJunkLoot_seller.lua` cancels a completed sale/lock timeout before advancing. The next stack receives its own full confirmation interval. Confirmed sales resume through a zero-delay owned callback, avoiding a recursive chain when the API acknowledges several moves immediately. Cancelling a session also cancels that queued continuation.
+    `WhatevrAutoJunkLoot.lua` cancels a completed sale/lock timeout before advancing. The next stack receives its own full confirmation interval. Confirmed sales resume through a zero-delay owned callback, avoiding a recursive chain when the API acknowledges several moves immediately. Cancelling a session also cancels that queued continuation.
 
     Validation: `WhatevrJunkSellerLifecycle_test.lua` uses a simulated clock to confirm a second sale near the first sale's deadline, unlock a waiting item, process 400 immediately acknowledged sales, and cancel between confirmations. It verifies exact sale totals and inventory-batch cleanup.
 
 12. **Ownership notifications preserve the newest state, and repeated alerts retain their full duration.**
 
-    `WhatevrItemOwnership.lua` merges previously failed item notifications with fresh changes, with fresh ownership winning for the same item. Successful delivery clears the obsolete retry payload. Unregistered listeners lose their retry payload. Reentrant changes are delivered after the current batch reaches all listeners, preserving ordering for every listener.
+    `WhatevrBank.lua` merges previously failed item notifications with fresh changes, with fresh ownership winning for the same item. Successful delivery clears the obsolete retry payload. Unregistered listeners lose their retry payload. Reentrant changes are delivered after the current batch reaches all listeners, preserving ordering for every listener.
 
-    `WhatevrCombatIndicators.lua` explicitly cancels the prior fade request before scheduling the newest alert's two-second interval. The core deferred queue intentionally coalesces against the first deadline, so replacing the callback alone was insufficient.
+    `WhatevrCombat.lua` explicitly cancels the prior fade request before scheduling the newest alert's two-second interval. The core deferred queue intentionally coalesces against the first deadline, so replacing the callback alone was insufficient.
 
     `WhatevrOCD.lua` also rejects NaN, infinity, overflowing numeric item strings, and secret item inputs at the shared parsing boundary.
 

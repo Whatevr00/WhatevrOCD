@@ -1,3 +1,4 @@
+local loadfile=dofile("tests/helpers/AddonSource.lua").LoadFile
 local function Check(value, message) assert(value, message) end
 local combat, scale, hooks, modules, commands, deferred = false, 0.8, {}, {}, {}, {}
 local frames = {}

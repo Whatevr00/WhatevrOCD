@@ -1,3 +1,4 @@
+local loadfile=dofile("tests/helpers/AddonSource.lua").LoadFile
 -- Load the real tracker files and dispatch addon-load events, failing on any
 -- Blizzard tracker mutation, shared callback registration, or frame creation.
 local function Run(interface)

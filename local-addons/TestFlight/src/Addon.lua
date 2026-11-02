@@ -370,8 +370,7 @@ function SlashCmdList.TESTFLIGHT(input)
     if cmd == "config" then
         Settings.OpenToCategory(Options.category:GetID())
     elseif cmd == "tracker" and GUI.StandaloneTracker then
-        Self.DB.Account.reagents = not Self.DB.Account.reagents
-        GUI.StandaloneTracker:Refresh()
+        GUI.StandaloneTracker:Toggle()
     elseif cmd == "recraft" then
         -- Get item ID
         local id = GetItemId(args[2])

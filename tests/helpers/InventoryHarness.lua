@@ -1,3 +1,4 @@
+local loadfile=dofile("tests/helpers/AddonSource.lua").LoadFile
 local H={frames={},timers={},messages={},bags={},addons={},domains={},now=0,money=200000000,warbandMoney=500000000,mutations=0}
 local function W(kind,name,parent)
   local f={kind=kind,name=name,parent=parent,shown=true,enabled=true,scripts={},hooks={},events={},children={},text="",width=800,height=500}
@@ -146,8 +147,8 @@ function H.core:Print(message) H.messages[#H.messages+1]=message end
 H:Load("WhatevrCache.lua")
 for _,file in ipairs({"WhatevrBankCoordinator.lua","WhatevrItemOwnership.lua","WhatevrGold.lua","WhatevrAuctionMail.lua","WhatevrInventoryManager.lua","WhatevrGold_ui.lua","WhatevrAuctionMail_ui.lua",
   "WhatevrAutoBankDeposit_store.lua","WhatevrAutoBankDeposit_ui.lua","WhatevrAutoBankDeposit.lua","WhatevrRestocking_store.lua","WhatevrRestocking_model.lua",
-  "WhatevrRestocking_engine.lua","WhatevrRestocking_ui.lua","WhatevrRestocking.lua","WhatevrAutoJunkLoot_store.lua","WhatevrAutoJunkLoot_rules.lua",
-  "WhatevrMerchantRepair.lua","WhatevrAutoJunkLoot_seller.lua","WhatevrAutoJunkLoot_baganator.lua","WhatevrAutoJunkLoot_ui.lua","WhatevrAutoJunkLoot.lua",
+  "WhatevrRestocking_engine.lua","WhatevrRestocking_ui.lua","WhatevrAutoJunkLoot_store.lua","WhatevrAutoJunkLoot_rules.lua",
+  "WhatevrMerchantRepair.lua","WhatevrAutoJunkLoot_seller.lua","WhatevrAutoJunkLoot_ui.lua","WhatevrAutoJunkLoot.lua",
   "WhatevrFeatureOverlaps.lua"}) do H:Load(file) end
 H.core.FeatureDomains={IsEnabled=function(_,domain,key) return H.domains[domain] and H.domains[domain][key] or false end}
 H.core.modules.inventoryAutomation:OnEnable()

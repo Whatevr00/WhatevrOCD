@@ -1,3 +1,4 @@
+local loadfile=dofile("tests/helpers/AddonSource.lua").LoadFile
 local function Check(condition, message)
   if not condition then error(message, 2) end
 end

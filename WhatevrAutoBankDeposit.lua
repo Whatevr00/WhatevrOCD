@@ -1,3 +1,319 @@
+-- Feature bundle. Sections keep independent local scopes and original load order.
+
+do
+  local function InitializeFeature(...)
+-- BEGIN FEATURE: WhatevrAutoBankDeposit_store.lua
+local _, core = ...
+core:RegisterDatabaseRootKey("account", "bankDeposits")
+core:RegisterDatabaseRootKey("character", "bankDeposits")
+
+local bankDeposit = core.AutoBankDeposit or {}
+core.AutoBankDeposit = bankDeposit
+
+local accountDB
+local characterDB
+local managedItems = {}
+local restockingItems = {}
+local restockingCacheSynced = false
+local VALID_DESTINATIONS = { personal=true, warband=true }
+
+local function updateManagedItem(itemID)
+  managedItems[itemID] = accountDB and accountDB.warbandItems[itemID] == true
+    or characterDB and characterDB.personalItems[itemID] == true
+    or restockingItems[itemID] == true
+    or nil
+end
+
+local function newAccountDB()
+  return {
+    personalEnabled = true,
+    warbandEnabled = true,
+    warbandItems = {},
+  }
+end
+
+local function newCharacterDB()
+  return {
+    personalItems = {},
+  }
+end
+
+local function validateItemSet(itemSet)
+  if type(itemSet) ~= "table" then
+    return {}
+  end
+
+  for itemID, selected in pairs(itemSet) do
+    if type(itemID) ~= "number" or itemID < 1 or itemID % 1 ~= 0 or selected ~= true then
+      itemSet[itemID] = nil
+    end
+  end
+  return itemSet
+end
+
+function bankDeposit:InitializeStore()
+  if accountDB and characterDB then
+    return
+  end
+
+  WhatevrOCDDB = WhatevrOCDDB or {}
+  WhatevrOCDCharDB = WhatevrOCDCharDB or {}
+
+  if type(WhatevrOCDDB.bankDeposits) ~= "table" then
+    WhatevrOCDDB.bankDeposits = newAccountDB()
+  end
+  if type(WhatevrOCDCharDB.bankDeposits) ~= "table" then
+    WhatevrOCDCharDB.bankDeposits = newCharacterDB()
+  end
+
+  accountDB = WhatevrOCDDB.bankDeposits
+  characterDB = WhatevrOCDCharDB.bankDeposits
+
+  if type(accountDB.personalEnabled) ~= "boolean" then
+    accountDB.personalEnabled = true
+  end
+  if type(accountDB.warbandEnabled) ~= "boolean" then
+    accountDB.warbandEnabled = true
+  end
+  accountDB.warbandItems = validateItemSet(accountDB.warbandItems)
+  characterDB.personalItems = validateItemSet(characterDB.personalItems)
+  core:PruneDatabaseTable(accountDB, {
+    personalEnabled=true,
+    warbandEnabled=true,
+    warbandItems=true,
+  })
+  core:PruneDatabaseTable(characterDB, { personalItems=true })
+
+  for itemID in pairs(accountDB.warbandItems) do
+    characterDB.personalItems[itemID] = nil
+  end
+  wipe(managedItems)
+  for itemID in pairs(accountDB.warbandItems) do managedItems[itemID] = true end
+  for itemID in pairs(characterDB.personalItems) do managedItems[itemID] = true end
+end
+
+function bankDeposit:GetItemSet(destination)
+  self:InitializeStore()
+  if not VALID_DESTINATIONS[destination] then return nil end
+  if destination == "personal" then
+    return characterDB.personalItems
+  end
+  return accountDB.warbandItems
+end
+
+function bankDeposit:GetOtherItemSet(destination)
+  if not VALID_DESTINATIONS[destination] then return nil end
+  return self:GetItemSet(destination == "personal" and "warband" or "personal")
+end
+
+function bankDeposit:IsDestinationEnabled(destination)
+  self:InitializeStore()
+  if not VALID_DESTINATIONS[destination] then return false end
+  if destination == "personal" then
+    return accountDB.personalEnabled
+  end
+  return accountDB.warbandEnabled
+end
+
+function bankDeposit:IsItemManaged(value)
+  local itemID = core:ParseItemID(value)
+  if not itemID then return false end
+  self:InitializeStore()
+  if not restockingCacheSynced then
+    restockingCacheSynced = true
+    local restocking = core.Restocking
+    if restocking and restocking.InitializeStore then restocking:InitializeStore() end
+  end
+  return managedItems[itemID] == true
+end
+
+function bankDeposit:SetRestockingManaged(value, managed)
+  local itemID = core:ParseItemID(value)
+  if not itemID then return end
+  self:InitializeStore()
+  restockingItems[itemID] = managed == true or nil
+  updateManagedItem(itemID)
+end
+
+function bankDeposit:SetDestinationEnabled(destination, enabled)
+  self:InitializeStore()
+  if not VALID_DESTINATIONS[destination] then return false end
+  if destination == "personal" then
+    accountDB.personalEnabled = enabled == true
+  else
+    accountDB.warbandEnabled = enabled == true
+  end
+  return true
+end
+
+function bankDeposit:AddItem(value, destination)
+  local itemID = core:ParseItemID(value)
+  if not itemID or not VALID_DESTINATIONS[destination] then
+    return nil
+  end
+
+  local itemSet = self:GetItemSet(destination)
+  local otherSet = self:GetOtherItemSet(destination)
+  local claimed, status, wasPresent, wasMoved = core.ItemOwnership:Claim(itemID, core.ItemOwnership.Owner.BANK, function()
+    local present = itemSet[itemID] == true
+    local moved = otherSet[itemID] == true
+    otherSet[itemID] = nil
+    itemSet[itemID] = true
+    updateManagedItem(itemID)
+    return present, moved
+  end)
+  if not claimed then return itemID, false, false, status end
+  return itemID, wasPresent, wasMoved
+end
+
+function bankDeposit:RemoveItem(itemID, destination)
+  itemID = core:ParseItemID(itemID)
+  if not itemID or not VALID_DESTINATIONS[destination] then
+    return false
+  end
+  local itemSet = self:GetItemSet(destination)
+  local removed = itemSet[itemID] == true
+  itemSet[itemID] = nil
+  updateManagedItem(itemID)
+  if removed then core.ItemOwnership:Release(itemID, core.ItemOwnership.Owner.BANK) end
+  return removed
+end
+
+function bankDeposit:ExportItems(destination)
+  if not VALID_DESTINATIONS[destination] then return "" end
+  local itemIDs = {}
+  for itemID in pairs(self:GetItemSet(destination)) do
+    itemIDs[#itemIDs + 1] = itemID
+  end
+  table.sort(itemIDs)
+  return table.concat(itemIDs, "\n")
+end
+-- END FEATURE: WhatevrAutoBankDeposit_store.lua
+  end
+  InitializeFeature(...)
+end
+
+do
+  local function InitializeFeature(...)
+-- BEGIN FEATURE: WhatevrAutoBankDeposit_ui.lua
+local _, core = ...
+local bankDeposit = core.AutoBankDeposit
+local manager = core.InventoryManager
+if not bankDeposit or not manager then return end
+
+local function FailureText(reason)
+  return reason == "restocking"
+    and "|cffff6060Item is managed on the Restocking tab.|r"
+    or "|cffff6060Enter a valid item ID or item link.|r"
+end
+
+local function CreatePage(parent)
+  local page = CreateFrame("Frame", nil, parent)
+  page.lists = {}
+  local function Create(destination, title, note)
+    return manager:CreateItemList(page, {
+      title=title, note=note,
+      emptyText=destination == "personal" and "No character-only deposits" or "No Warband deposits",
+      emptyHint="Add an item above or drag one into this list.",
+      placeholder="Item ID or item link", dragHint="",
+      quietRemove=true, removeText="Remove", feedbackDuration=2,
+      removeTooltipTitle="Remove deposit assignment",
+      removeTooltipText="Removes the deposit assignment. Keeps the item.",
+      setEnabled=function(value) bankDeposit:SetDestinationEnabled(destination,value) end,
+      getItems=function() return bankDeposit:GetItemSet(destination) end,
+      add=function(value)
+        local itemID, duplicate, _, reason = bankDeposit:AddItem(value, destination)
+        return itemID ~= nil and reason == nil, duplicate, reason, itemID
+      end,
+      remove=function(itemID) return bankDeposit:RemoveItem(itemID, destination) end,
+      failureText=FailureText,
+      successText=function(duplicate) return duplicate and "|cffffcc00Item is already assigned.|r" or "|cff80ff80Item assigned.|r" end,
+      externalRefresh=true,
+    })
+  end
+  page.lists.warband = Create("warband", "Warband Deposits", "Shared across your Warband.")
+  page.lists.warband:SetPoint("TOPLEFT", 0, 0); page.lists.warband:SetPoint("BOTTOMRIGHT", page, "BOTTOM", -14, 0)
+  page.lists.personal = Create("personal", function() return manager:GetCharacterListTitle("Deposits") end, "Saved for this character only.")
+  page.lists.personal:ClearAllPoints(); page.lists.personal:SetPoint("TOPLEFT", page, "TOP", 14, 0)
+  page.lists.personal:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", 0, 0)
+  function page:Refresh()
+    self.lists.warband:Refresh()
+    self.lists.personal:Refresh()
+  end
+  function page:ContainsItem(itemID)
+    return bankDeposit:GetItemSet("warband")[itemID] == true or bankDeposit:GetItemSet("personal")[itemID] == true
+  end
+  return page
+end
+
+manager:RegisterPage("deposits", 20, CreatePage)
+
+function bankDeposit:ShowExport(destination)
+  if not manager:IsEnabled() then return end
+  manager:ShowExport({
+    title=destination == "personal" and "Export Personal Deposits" or "Export Warband Deposits",
+    instructions="One item ID per line. Press Ctrl+C to copy the selected list.",
+    text=self:ExportItems(destination),
+  })
+end
+
+-- Deposit settings live with their list UI.
+do
+  local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
+  local SettingsPanel = core.SettingsPanel or SettingsPanel
+
+  local settingsRegistered = false
+
+  function bankDeposit:RegisterSettings()
+    if settingsRegistered then return true end
+    if not core.SettingsHelpers:CanRegister(
+        "RegisterVerticalLayoutSubcategory", "RegisterProxySetting", "CreateCheckbox",
+        "CreateElementInitializer", "RegisterAddOnCategory"
+      )
+      or not SettingsPanel
+      or not SettingsPanel.GetLayout then
+      return false
+    end
+
+    local parentCategory = core.InventoryManager and core.InventoryManager:GetSettingsCategory()
+    if not parentCategory then return false end
+
+    local category = Settings.RegisterVerticalLayoutSubcategory(parentCategory, "Deposits")
+    core.SettingsHelpers:AddHeader(category, "General")
+    core.SettingsHelpers:AddCheckbox(
+      category, "WHATEVROCD_BANK_DEPOSITS_PERSONAL_ENABLED", "Auto-deposit Personal Bank Items", true,
+      function() return bankDeposit:IsDestinationEnabled("personal") end,
+      function(value) bankDeposit:SetDestinationEnabled("personal", value) end,
+      "Automatically deposits configured personal-bank items when the bank opens."
+    )
+
+    core.SettingsHelpers:AddCheckbox(
+      category, "WHATEVROCD_BANK_DEPOSITS_WARBAND_ENABLED", "Auto-deposit Warband Bank Items", true,
+      function() return bankDeposit:IsDestinationEnabled("warband") end,
+      function(value) bankDeposit:SetDestinationEnabled("warband", value) end,
+      "Automatically deposits configured warband-bank items when the bank opens."
+    )
+
+    core.SettingsHelpers:AddHeader(category, "Manage Lists")
+    core.SettingsHelpers:AddButtonRow(category, {
+      leftText = "Export Warband List",
+      leftCallback = function() bankDeposit:ShowExport("warband") end,
+      rightText = "Export Personal List",
+      rightCallback = function() bankDeposit:ShowExport("personal") end,
+    })
+    Settings.RegisterAddOnCategory(category)
+    settingsRegistered = true
+    return true
+  end
+end
+-- END FEATURE: WhatevrAutoBankDeposit_ui.lua
+  end
+  InitializeFeature(...)
+end
+
+do
+  local function InitializeFeature(...)
+-- BEGIN FEATURE: WhatevrAutoBankDeposit.lua
 local _, core = ...
 local bankDeposit = core.AutoBankDeposit
 local coordinator = core.BankCoordinator
@@ -217,4 +533,8 @@ end
 function bankDeposit:DisableIntegration()
   runtimeEnabled = false
   coordinator:SetPhaseEnabled("autoBankDeposits", false)
+end
+-- END FEATURE: WhatevrAutoBankDeposit.lua
+  end
+  InitializeFeature(...)
 end

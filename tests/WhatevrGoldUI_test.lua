@@ -1,3 +1,4 @@
+local loadfile=dofile("tests/helpers/AddonSource.lua").LoadFile
 local function Check(value,message) if not value then error(message,2) end end
 local H=assert(loadfile("tests/helpers/InventoryHarness.lua"))()
 local core,manager=H.core,H.core.InventoryManager
@@ -102,7 +103,10 @@ core.SettingsHelpers={
   CanRegister=function() return true end,
   AddHeader=function() end,
   AddCheckbox=function(_,category,id,label,default,get,set)
-    definitions[id]={label=label,default=default,get=get,set=set}
+    local row={label=label,default=default,get=get,set=set}
+    function row:SetParentInitializer(parent,predicate) self.parent,self.predicate=parent,predicate end
+    definitions[id]=row
+    return row
   end,
 }
 Check(core.Gold:RegisterSettings(),"gold settings must register")
@@ -110,6 +114,8 @@ local auto=definitions.WHATEVROCD_GOLD_ENABLED
 local topup=definitions.WHATEVROCD_GOLD_WITHDRAW
 Check(auto and topup and auto.default==false and topup.default==true,"moved settings must retain their defaults")
 auto.set(false); Check(not account.enabled and not auto.get(),"settings checkbox must update existing account automation")
+Check(topup.parent==auto and not topup.predicate(),"top-up setting must disable when gold balancing is off")
+auto.set(true);Check(topup.predicate(),"top-up setting must re-enable with gold balancing")
 topup.set(false); Check(not account.withdraw and not topup.get(),"top-up checkbox must update the existing withdrawal preference")
 core.SettingsHelpers,core.SettingsAPI=oldHelpers,oldAPI
 manager.GetSettingsCategory=oldGetCategory

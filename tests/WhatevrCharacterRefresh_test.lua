@@ -1,3 +1,4 @@
+local loadfile=dofile("tests/helpers/AddonSource.lua").LoadFile
 local function Check(value, message) if not value then error(message, 2) end end
 wipe = function(t) for key in pairs(t) do t[key] = nil end end
 CreateFrame = function() return { SetScript=function() end } end

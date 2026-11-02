@@ -1,3 +1,4 @@
+local loadfile=dofile("tests/helpers/AddonSource.lua").LoadFile
 local function Check(value,message) if not value then error(message,2) end end
 WhatevrProfsDB={auctionMailEnabled=true,auctionMailRecipient=" Auctioneer-Realm ",auctionMailItems={100,"100",200,0,-2,"bad"},
   auctionMailIgnoredItems={["Player-Realm"]={[200]=true},["Other-Realm"]={[100]=true}}}

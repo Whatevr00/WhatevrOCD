@@ -1,3 +1,8 @@
+-- Feature bundle. Sections keep independent local scopes and original load order.
+
+do
+  local function InitializeFeature(...)
+-- BEGIN FEATURE: WhatevrDarkMode.lua
 local _, core = ...
 core:RegisterDatabaseRootKey("account", "darkMode")
 
@@ -556,3 +561,83 @@ function module:OnDisable()
 end
 
 core:RegisterModule(module.id, module)
+-- END FEATURE: WhatevrDarkMode.lua
+  end
+  InitializeFeature(...)
+end
+
+do
+  local function InitializeFeature(...)
+-- BEGIN FEATURE: WhatevrDarkMode_options.lua
+local _, core = ...
+local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
+local SettingsPanel = core.SettingsPanel or SettingsPanel
+
+local DarkMode = core.DarkMode
+local Options = {}
+DarkMode.Options = Options
+
+local SettingsHelpers = core.SettingsHelpers
+
+local function Checkbox(category, key, label, description)
+    SettingsHelpers:AddCheckbox(
+        category,
+        "WHATEVROCD_DARK_MODE_" .. key:upper(),
+        label,
+        DarkMode.DEFAULTS[key],
+        function() return DarkMode.db[key] == true end,
+        function(value)
+            DarkMode.db[key] = value == true
+            DarkMode.Controller:RequestApply(key)
+        end,
+        description
+    )
+end
+
+function Options:Register()
+    if self.registered or not SettingsHelpers:CanRegister(
+        "RegisterVerticalLayoutSubcategory", "RegisterProxySetting", "CreateCheckbox",
+        "CreateSlider", "CreateSliderOptions", "RegisterAddOnCategory"
+    ) then return self.registered == true end
+    local root = core:GetRootCategory()
+    if not root then return false end
+
+    local category = Settings.RegisterVerticalLayoutSubcategory(root, "Dark Mode")
+    local header=SettingsHelpers:AddHeader(category, "Dark Mode")
+    if header then header.layoutFullWidth=true;header.layoutColumnFlow=true end
+    SettingsHelpers:AddSlider(
+        category,
+        "WHATEVROCD_DARK_MODE_INTENSITY",
+        "Brightness",
+        DarkMode.DEFAULTS.intensity,
+        function() return DarkMode.db.intensity end,
+        function(value)
+            DarkMode.db.intensity = math.max(0, math.min(1, value))
+            DarkMode.Controller:RequestApply()
+        end,
+        0, 1, 0.01,
+        "Brightness multiplier used for darkened Blizzard artwork. The default is 0.18."
+    )
+
+    local options={
+        {"unitFrames", "Unit Frames", "Darkens player, target, focus, pet, party, boss, and alternate-power frame artwork."},
+        {"raidFrames", "Party And Raid Borders", "Darkens Blizzard compact party and raid frame borders and dividers."},
+        {"damageMeter", "Damage Meter Headers", "Darkens Blizzard's original Damage Meter window headers."},
+        {"objectiveTracker", "Objective Tracker Headers", "Darkens Blizzard Objective Tracker section headers."},
+        {"auras", "Aura Borders", "Uses cropped icons with dark borders for player and compact-party auras."},
+        {"classResources", "Class Resources", "Darkens supported class-resource backgrounds and borders."},
+        {"cooldownManager", "Cooldown Manager Buff Bars", "Darkens the background artwork of Blizzard Cooldown Manager buff bars."},
+        {"tooltips", "Tooltips", "Darkens Blizzard tooltip artwork."},
+        {"minimap", "Minimap", "Darkens the minimap border, compass, zoom buttons, and expansion button artwork."},
+    }
+    table.sort(options,function(left,right) return left[2]:lower()<right[2]:lower() end)
+    for _,option in ipairs(options) do Checkbox(category,unpack(option)) end
+
+    Settings.RegisterAddOnCategory(category)
+    self.registered = true
+    return true
+end
+-- END FEATURE: WhatevrDarkMode_options.lua
+  end
+  InitializeFeature(...)
+end

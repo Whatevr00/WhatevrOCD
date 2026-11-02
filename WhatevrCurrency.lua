@@ -1,3 +1,64 @@
+-- Feature bundle. Sections keep independent local scopes and original load order.
+
+do
+  local function InitializeFeature(...)
+-- BEGIN FEATURE: WhatevrCurrency_data.lua
+-- WhatevrCurrency_data.lua
+-- Authoritative seasonal content, display order, and section definitions.
+
+local _, core = ...
+
+core.CurrencyData = {
+  { name="Crests", entries={
+    {type="currency",id=3442,labelOverride="Adventurer",color={1.000,0.965,0.620},isCrest=true},
+    {type="currency",id=3443,labelOverride="Veteran",color={0.192,1.000,0.000},isCrest=true},
+    {type="currency",id=3444,labelOverride="Champion",color={0.000,0.929,1.000},isCrest=true},
+    {type="currency",id=3445,labelOverride="Hero",color={0.808,0.373,1.000},isCrest=true},
+    {type="currency",id=3446,labelOverride="Myth",color={1.000,0.576,0.121},isCrest=true},
+  }},
+  { name="Seasonal", entries={
+    {type="item",id=269862,labelOverride="Vault Token",color={1.000,0.890,0.486}},
+    {type="item",id=274476,labelOverride="Spark",color={0.631,0.949,0.631}},
+    {type="item",id=280562,labelOverride="Venomstone",color={0.300,0.700,0.200}},
+    {type="currency",id=3418,labelOverride="Bonus Roll",color={1.000,0.396,0.388}},
+    {type="currency",id=3465,labelOverride="Catalyst",color={0.949,0.639,0.357}},
+  }},
+  { name="World", entries={
+    {type="currency",id=3316,labelOverride="Voidlight",color={0.196,0.384,0.886}},
+    {type="currency",id=3392,labelOverride="Anguish",color={0.914,0.212,0.212}},
+    {type="currency",id=3400,labelOverride="Void Sample",color={0.686,0.373,0.949}},
+    {type="currency",id=3405,labelOverride="Field Accolade",color={0.898,1.000,0.784}},
+    {type="currency",id=3376,labelOverride="DunDun",color={0.729,0.965,0.298}},
+    {type="currency",id=3377,labelOverride="Abundance",color={0.141,0.749,0.580}},
+    {type="item",id=245345,labelOverride="Fused Vitality",color={0.631,0.949,0.631}},
+  }},
+  { name="Delve", entries={
+    {type="currency",id=3310,labelOverride="Coffer Keys",color={0.898,1.000,0.784},isCofferKeys=true},
+    {type="currency",id=3028,labelOverride="Bountiful Keys",color={1.000,0.890,0.486}},
+    {type="currency",id=3356,labelOverride="Untainted Mana",color={0.812,0.686,0.980}},
+  }},
+  { name="Moxie", entries={
+    {type="currency",id=3262,labelOverride="Jewelcrafting",color={0.898,0.357,0.659},professionSkillLine=755},
+    {type="currency",id=3266,labelOverride="Tailoring",color={0.898,0.357,0.659},professionSkillLine=197},
+    {type="currency",id=3258,labelOverride="Enchanting",color={0.898,0.357,0.659},professionSkillLine=333},
+    {type="currency",id=3256,labelOverride="Alchemy",color={0.898,0.357,0.659},professionSkillLine=171},
+    {type="currency",id=3261,labelOverride="Inscription",color={0.898,0.357,0.659},professionSkillLine=773},
+    {type="currency",id=3257,labelOverride="Blacksmithing",color={0.898,0.357,0.659},professionSkillLine=164},
+    {type="currency",id=3263,labelOverride="Leatherworking",color={0.898,0.357,0.659},professionSkillLine=165},
+    {type="currency",id=3259,labelOverride="Engineering",color={0.898,0.357,0.659},professionSkillLine=202},
+    {type="currency",id=3264,labelOverride="Mining",color={0.898,0.357,0.659},professionSkillLine=186},
+    {type="currency",id=3260,labelOverride="Herbalism",color={0.898,0.357,0.659},professionSkillLine=182},
+    {type="currency",id=3265,labelOverride="Skinning",color={0.898,0.357,0.659},professionSkillLine=393},
+  }},
+}
+-- END FEATURE: WhatevrCurrency_data.lua
+  end
+  InitializeFeature(...)
+end
+
+do
+  local function InitializeFeature(...)
+-- BEGIN FEATURE: WhatevrCurrency.lua
 -- WhatevrCurrency: compact currency/item tracker above the bag bar.
 local _, core = ...
 local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
@@ -462,3 +523,164 @@ function module:OnDisable()
   if slashRegistered then slashRegistered = not core:UnregisterSlashSubcommand("currency", HandleSlash) end
 end
 core:RegisterModule(module.id,module)
+-- END FEATURE: WhatevrCurrency.lua
+  end
+  InitializeFeature(...)
+end
+
+do
+  local function InitializeFeature(...)
+-- BEGIN FEATURE: WhatevrCurrency_options.lua
+-- WhatevrCurrency_options.lua
+-- Native Settings UI for the Currency tracker.
+
+local _, core = ...
+local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
+local SettingsPanel = core.SettingsPanel or SettingsPanel
+local shared = assert(core.CurrencyShared, "WhatevrCurrency.lua must load before its options file")
+local SettingsHelpers = core.SettingsHelpers
+
+local settingsCategory
+
+local function MakeSettingID(prefix, entry)
+  local entryType = entry.type == "item" and "ITEM" or "CURR"
+  return string.format("WC_%s_%s_%d", prefix, entryType, entry.id)
+end
+
+local function AddBooleanSetting(category, settingID, label, defaultValue, getter, setter, tooltip)
+  SettingsHelpers:AddCheckbox(category, settingID, label, defaultValue, getter, setter, tooltip)
+end
+
+local function AddEntryControls(category, entry)
+  AddBooleanSetting(
+    category,
+    MakeSettingID("ENABLED", entry),
+    shared.GetEntrySettingLabel(entry),
+    true,
+    function() return shared.GetEntryConfig(entry).enabled ~= false end,
+    function(value)
+      shared.GetEntryConfig(entry).enabled = value == true
+      shared.RequestRefresh()
+    end,
+    "Enable or disable this entry."
+  )
+
+  if entry.isMoxie then
+    AddBooleanSetting(
+      category,
+      MakeSettingID("MOXIE_MIN_600", entry),
+      "        Only display if 600+",
+      false,
+      function() return shared.GetEntryConfig(entry).moxieMin600 == true end,
+      function(value)
+        shared.GetEntryConfig(entry).moxieMin600 = value == true
+        shared.RequestRefresh()
+      end,
+      "Only show this Moxie currency when it is 600 or higher."
+    )
+  end
+
+  if entry.isCofferKeys then
+    AddBooleanSetting(
+      category,
+      MakeSettingID("COFFER_MIN_100", entry),
+      "        Only display if 100+",
+      false,
+      function() return shared.GetEntryConfig(entry).cofferMin100 == true end,
+      function(value)
+        shared.GetEntryConfig(entry).cofferMin100 = value == true
+        shared.RequestRefresh()
+      end,
+      "Only show Coffer Keys when the quantity is 100 or higher."
+    )
+  end
+
+  if entry.isCrest and Settings.CreateSlider and Settings.CreateSliderOptions then
+    local setting = SettingsHelpers:RegisterProxy(
+      category,
+      MakeSettingID("MIN", entry),
+      Settings.VarType.Number,
+      "        Minimum to Display:",
+      0,
+      function() return shared.GetEntryConfig(entry).crestMin or 0 end,
+      function(value)
+        shared.GetEntryConfig(entry).crestMin = math.max(0, math.min(100, math.floor(tonumber(value) or 0)))
+        shared.RequestRefresh()
+      end
+    )
+    local options = Settings.CreateSliderOptions(0, 100, 1)
+    if options and options.SetLabelFormatter and MinimalSliderWithSteppersMixin and MinimalSliderWithSteppersMixin.Label then
+      options:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right, function(value)
+        return tostring(math.floor((value or 0) + 0.5))
+      end)
+    end
+    if options then
+      Settings.CreateSlider(category, setting, options, "0 disables minimum. Crest shows only when quantity is at least this value.")
+    end
+  end
+end
+
+function shared.InitializeSettings()
+  if settingsCategory then return true end
+  if not SettingsHelpers:CanRegister(
+      "RegisterVerticalLayoutSubcategory", "RegisterProxySetting", "CreateCheckbox",
+      "CreateSlider", "CreateSliderOptions", "RegisterAddOnCategory"
+    )
+    or not SettingsPanel
+    or not SettingsPanel.GetLayout then
+    return false
+  end
+
+  local rootCategory = core.GetRootCategory and core:GetRootCategory()
+  if not rootCategory then return false end
+
+  local category = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "Currency")
+
+  SettingsHelpers:AddHeader(category, "General")
+  AddBooleanSetting(
+    category,
+    "WC_GENERAL_DEBUG_SHOW_ALL",
+    "Show zero-quantity currencies",
+    false,
+    function() return shared.GetGeneralConfig().debugShowAll == true end,
+    function(value)
+      shared.GetGeneralConfig().debugShowAll = value == true
+      shared.RequestRefresh()
+    end,
+    "Show all currencies even when they are 0."
+  )
+  AddBooleanSetting(
+    category,
+    "WC_GENERAL_SHOW_TOOLTIP",
+    "Show icon tooltip on hover",
+    true,
+    function() return shared.GetGeneralConfig().showTooltip ~= false end,
+    function(value) shared.GetGeneralConfig().showTooltip = value == true end,
+    "Show a tooltip when hovering an icon."
+  )
+  AddBooleanSetting(
+    category,
+    "WC_GENERAL_CLICK_OPEN_CURRENCY",
+    "Open currency tab when clicked",
+    true,
+    function() return shared.GetGeneralConfig().clickOpenCurrency ~= false end,
+    function(value) shared.GetGeneralConfig().clickOpenCurrency = value == true end,
+    "Clicking a currency icon opens the currency pane."
+  )
+
+  for _, section in ipairs(shared.sections) do
+    SettingsHelpers:AddHeader(category, section.name)
+    for _, entry in ipairs(section.entries) do
+      AddEntryControls(category, entry)
+    end
+  end
+
+  Settings.RegisterAddOnCategory(category)
+  settingsCategory = category
+  shared.settingsCategoryID = category:GetID()
+  return true
+end
+-- END FEATURE: WhatevrCurrency_options.lua
+  end
+  InitializeFeature(...)
+end

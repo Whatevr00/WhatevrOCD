@@ -8,6 +8,10 @@ local DEFAULTS = {
   cleanObjectiveTracker = true,
   enhanceErrorText = false,
   hideBagBar = false,
+  hideBossBanner = true,
+  hideEventToasts = true,
+  currentExpansionAuctionHouse = true,
+  currentExpansionCraftingOrders = true,
   hideMinimapCoordinates = true,
   customizeXPBar = false,
   xpBarWidth = 571,
@@ -22,6 +26,8 @@ local hookFlags = {}
 local pendingApply = false
 local errorState
 local minimapCoordinatesState
+local toastEventFrame
+local toastHooks = setmetatable({}, { __mode = "k" })
 local bagStates = setmetatable({}, { __mode = "k" })
 local layoutStates = setmetatable({}, { __mode = "k" })
 local altPowerStates = setmetatable({}, { __mode = "k" })
@@ -102,6 +108,46 @@ local function ApplyBagBar()
       if hidden then frame:Hide() else frame:SetShown(bagStates[frame]) end
     end
   end
+end
+
+local function ApplyBossBanner()
+  if not Enabled("hideBossBanner") or not _G.BossBanner then return end
+  if not hookFlags.bossBanner and type(BossBanner.PlayBanner) == "function" then
+    hookFlags.bossBanner = pcall(hooksecurefunc, BossBanner, "PlayBanner", function(banner)
+      if Enabled("hideBossBanner") then SafeMethod(banner, "Hide") end
+    end)
+  end
+  SafeMethod(BossBanner, "Hide")
+end
+
+local function SuppressEventToast(frame)
+  if not Enabled("hideEventToasts") then return end
+  if frame.currentDisplayingToast and C_EventToastManager and C_EventToastManager.RemoveCurrentToast then
+    core.SafeCall(C_EventToastManager.RemoveCurrentToast)
+  end
+  SafeMethod(frame, "ReleaseToasts")
+  frame.currentDisplayingToast = nil
+  if not SafeMethod(frame, "StopToasting") then SafeMethod(frame, "Hide") end
+end
+
+local function RestoreEventToasts()
+  if not toastEventFrame then return end
+  SafeMethod(toastEventFrame, "RegisterEvent", "DISPLAY_EVENT_TOASTS")
+  toastEventFrame = nil
+end
+
+local function ApplyEventToasts()
+  if not Enabled("hideEventToasts") then RestoreEventToasts(); return end
+  local frame = _G.EventToastManagerFrame
+  if not frame then return end
+  if not toastHooks[frame] and type(frame.DisplayToast) == "function" then
+    toastHooks[frame] = pcall(hooksecurefunc, frame, "DisplayToast", SuppressEventToast)
+  end
+  local checked, registered = SafeMethod(frame, "IsEventRegistered", "DISPLAY_EVENT_TOASTS")
+  if checked and registered and SafeMethod(frame, "UnregisterEvent", "DISPLAY_EVENT_TOASTS") then
+    toastEventFrame = frame
+  end
+  SuppressEventToast(frame)
 end
 
 local function RestoreStatusBars()
@@ -289,19 +335,56 @@ local function ApplyAll()
   RunFeature("errorText", ApplyErrorFrame)
   RunFeature("objectiveTracker", ApplyObjectiveTracker)
   RunFeature("bagBar", ApplyBagBar)
+  RunFeature("bossBanner", ApplyBossBanner)
+  RunFeature("eventToasts", ApplyEventToasts)
   RunFeature("xpBars", ApplyXPBars)
   RunFeature("altPower", ApplyAltPower)
   RunFeature("minimapCoordinates", ApplyMinimapCoordinates)
 end
 
+local function QueueExpansionFilter(key, remaining)
+  if not Enabled(key) then return end
+  core:Defer("blizzardUI." .. key, 0, function()
+    if not Enabled(key) then return end
+    local filter = Enum and Enum.AuctionHouseFilter and Enum.AuctionHouseFilter.CurrentExpansionOnly
+    if not filter then return end
+    local auction = key == "currentExpansionAuctionHouse"
+    local frame
+    if auction then frame = _G.AuctionHouseFrame else frame = _G.ProfessionsCustomerOrdersFrame end
+    if frame then
+      local checked, shown = SafeMethod(frame, "IsShown")
+      if checked and not shown then return end
+    end
+    local searchBar = frame and (auction and frame.SearchBar or frame.BrowseOrders and frame.BrowseOrders.SearchBar)
+    local dropdown = searchBar and (auction and searchBar.FilterButton or searchBar.FilterDropdown)
+    if auction and dropdown then
+      local checked, filters = SafeMethod(dropdown, "GetFilters")
+      if checked and type(filters) == "table" then
+        if not filters[filter] then SafeMethod(dropdown, "ToggleFilter", filter) end
+        return
+      end
+    elseif dropdown and type(dropdown.filters) == "table" then
+      dropdown.filters[filter] = true
+      SafeMethod(dropdown, "ValidateResetState")
+      return
+    end
+    if remaining > 0 then QueueExpansionFilter(key, remaining - 1) end
+  end, "blizzardUI")
+end
+
 local function DispatchEvent(_, event, ...)
   if not domains.active then return end
-  if event == "PLAYER_REGEN_ENABLED" then if pendingApply then ApplyAll() end
+  if event == "AUCTION_HOUSE_SHOW" then QueueExpansionFilter("currentExpansionAuctionHouse", 3)
+  elseif event == "CRAFTINGORDERS_SHOW_CUSTOMER" then QueueExpansionFilter("currentExpansionCraftingOrders", 3)
+  elseif event == "AUCTION_HOUSE_CLOSED" then core:CancelDeferred("blizzardUI.currentExpansionAuctionHouse")
+  elseif event == "PLAYER_REGEN_ENABLED" then if pendingApply then ApplyAll() end
   elseif event == "PLAYER_ENTERING_WORLD" then core:Defer("blizzardUI.apply", 0, function() if domains.active then ApplyAll() end end, "blizzardUI")
   elseif event == "ADDON_LOADED" then
     local addonName = ...
     if addonName == "Blizzard_ObjectiveTracker" or addonName == "Blizzard_ChatFrameBase"
-      or addonName == "Blizzard_PlayerFrame" or addonName == "Blizzard_ActionBar" then
+      or addonName == "Blizzard_PlayerFrame" or addonName == "Blizzard_ActionBar"
+      or (Enabled("hideBossBanner") and not hookFlags.bossBanner)
+      or (Enabled("hideEventToasts") and (not _G.EventToastManagerFrame or not toastHooks[EventToastManagerFrame])) then
       core:Defer("blizzardUI.apply", 0, function() if domains.active then ApplyAll() end end, "blizzardUI")
     end
   end
@@ -315,7 +398,7 @@ eventFrame:SetScript("OnEvent",function(frame,event,...)
 end)
 
 local APPEARANCE_KEYS = {
-  "alwaysShowAltPowerText", "cleanObjectiveTracker", "enhanceErrorText", "hideBagBar", "customizeXPBar", "hideMinimapCoordinates",
+  "alwaysShowAltPowerText", "cleanObjectiveTracker", "enhanceErrorText", "hideBagBar", "customizeXPBar", "hideMinimapCoordinates", "hideBossBanner", "hideEventToasts",
 }
 
 local function AnyEnabled(keys)
@@ -326,6 +409,13 @@ end
 local function RefreshEvents()
   eventFrame:UnregisterAllEvents()
   if not domains.active then return end
+  if Enabled("currentExpansionAuctionHouse") then
+    eventFrame:RegisterEvent("AUCTION_HOUSE_SHOW")
+    eventFrame:RegisterEvent("AUCTION_HOUSE_CLOSED")
+  end
+  if Enabled("currentExpansionCraftingOrders") then
+    eventFrame:RegisterEvent("CRAFTINGORDERS_SHOW_CUSTOMER")
+  end
   local appearanceEnabled = AnyEnabled(APPEARANCE_KEYS)
   if appearanceEnabled then
     eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -342,7 +432,7 @@ domains:RegisterController("blizzardUI", {
     eventFrame:UnregisterAllEvents()
     pendingApply = false
     local restore = {
-      ApplyErrorFrame, ApplyObjectiveTracker, ApplyBagBar, RestoreStatusBars, RestoreMinimapCoordinates,
+      ApplyErrorFrame, ApplyObjectiveTracker, ApplyBagBar, RestoreStatusBars, RestoreMinimapCoordinates, RestoreEventToasts,
       function() for _, frame in ipairs(AltPowerFrames()) do RestoreAltPower(frame) end end,
     }
     for _, operation in ipairs(restore) do pcall(operation) end

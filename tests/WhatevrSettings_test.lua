@@ -1,3 +1,4 @@
+local loadfile=dofile("tests/helpers/AddonSource.lua").LoadFile
 local function Check(condition, message)
   if not condition then error(message, 2) end
 end
@@ -18,7 +19,7 @@ Settings = {
     return category
   end,
   RegisterProxySetting=function(category, id, _, label, default, getter, setter) return { category=category, id=id, label=label, default=default, getter=getter, setter=setter } end,
-  CreateCheckbox=function(category, setting) checkboxes[#checkboxes + 1] = { category=category.name, label=setting.label }; return { SetParentInitializer=function() end } end,
+  CreateCheckbox=function(category, setting) checkboxes[#checkboxes + 1] = { category=category.name, label=setting.label, setting=setting }; return { SetParentInitializer=function() end } end,
   CreateSliderOptions=function() return {} end,
   CreateSlider=function() return { SetParentInitializer=function() end } end,
   CreateDropdown=function() return { SetParentInitializer=function() end } end,
@@ -94,7 +95,7 @@ core.generalSettings.DISCOVERED = {
 }
 function domains:RegisterDomain(id, _, values) self.definitions[id]={defaults=values} end
 function domains:RegisterController() end
-for _, file in ipairs({"WhatevrLeatrix_data.lua", "WhatevrQualityOfLife.lua", "WhatevrAudio.lua", "WhatevrAppearance.lua", "WhatevrDressingRoom.lua", "WhatevrQueueTimers.lua"}) do
+for _, file in ipairs({"WhatevrPresets.lua", "WhatevrQualityOfLife.lua", "WhatevrAudio.lua", "WhatevrAppearance.lua", "WhatevrDressingRoom.lua", "WhatevrQueueTimers.lua", "WhatevrGroupDeathAlerts.lua", "WhatevrKeystone.lua", "WhatevrVendorBulkBuy.lua", "WhatevrMinimap.lua", "WhatevrUnitTooltips.lua", "WhatevrTooltipRealm_data.lua", "WhatevrTooltipRealms.lua", "WhatevrTooltipDetails.lua", "WhatevrDurabilityWarning.lua", "WhatevrShortcuts.lua", "WhatevrHealerMana.lua"}) do
   assert(loadfile(file))("WhatevrOCD", core)
 end
 assert(loadfile("WhatevrFeatureDomains_options.lua"))("WhatevrOCD", core)
@@ -102,14 +103,62 @@ domains:RegisterSettings()
 local found
 for _, entry in ipairs(checkboxes) do if entry.label == "Automatically Discovered" and entry.category == "Automation" then found=true end end
 Check(found, "settings metadata must automatically place registered settings in the declared section")
+Check(domains.definitions.audio.defaults.dungeonSounds and domains.definitions.audio.defaults.classSounds,
+  "migrated sound sections must default enabled")
 local migrated={}
 for _, entry in ipairs(checkboxes) do migrated[entry.category .. ":" .. entry.label]=true end
-Check(migrated["Blizzard UI:Maximum Camera Zoom"] and migrated["Blizzard UI:Set Weather Density"]
-  and migrated["Blizzard UI:Disable Preview Combat Animation"] and migrated["HUD Indicators:Queue Entry Countdowns"]
+Check(migrated["Blizzard UI:Enhanced Vendor Purchases"],"bulk vendor purchases must register under Vendors")
+Check(migrated["Automation:Keystone Helper"],"keystone helper must register under Instance Automation")
+Check(migrated["Automation:Start Keystone After Pull Countdown"],"automatic keystone start must register under instance automation")
+Check(migrated["Tooltips:Group Death Alerts"],"group death alerts must register alongside Group Finder controls")
+Check(migrated["Audio:Mute Dungeon Dialogue"] and migrated["Audio:Mute Profession Sounds"]
+  and migrated["Audio:Mute Warlock Sounds"] and migrated["Audio:Mute Other Sounds"],"migrated sound sections must be accessible")
+Check(migrated["Map:Hide Minimap Coordinates"] and not migrated["Blizzard UI:Hide Minimap Coordinates"],
+  "coordinate visibility must live with the minimap controls")
+Check(migrated["Map:Prefer Zygor Waypoints"] and not migrated["Integrations:Prefer Zygor Waypoints"],
+  "Zygor waypoint preference must live with waypoint commands")
+Check(migrated["HUD Indicators:Show Healer Mana"] and migrated["HUD Indicators:Healer Mana in Dungeons"] and migrated["HUD Indicators:Healer Mana in Raids"], "Healer mana controls must appear under HUD Indicators")
+Check(migrated["Blizzard UI:Pull Countdown Command"], "Pull command settings must be available under Blizzard UI")
+Check(migrated["HUD Indicators:Low-Durability Warning"] and migrated["HUD Indicators:Warn During Ready Checks"], "Durability warning settings must appear under HUD Indicators")
+Check(migrated["Tooltips:Use Coloured Names"] and migrated["Tooltips:Show Player Item Level"] and migrated["Tooltips:Show Mythic+ Information"]
+  and migrated["Tooltips:Connected Realms"] and migrated["Tooltips:Group Finder Realm Flags"], "Migrated tooltip features must share the Tooltips settings page")
+Check(migrated["Blizzard UI:Maximum Camera Zoom"] and migrated["Blizzard UI:Weather Density"]
+  and migrated["Blizzard UI:Disable Preview Combat Animation"] and migrated["Tooltips:Queue Entry Countdowns"] and not migrated["HUD Indicators:Queue Entry Countdowns"]
   and migrated["Audio:Follow System Audio Output"] and migrated["Appearance:Remove Selected Transformations"]
-  and migrated["Dressing Room:Enhance Dressing Room"], "All migrated features must expose settings in their intended categories")
+  and migrated["Dressing Room:Dressing Room"] and migrated["Map:Minimap"]
+  and migrated["Map:Addon Buttons on Mouseover"], "All migrated features must expose settings in their intended categories")
 for _, group in ipairs(core.LeatrixPreset.sounds) do Check(migrated["Audio:" .. group.label], "Every selected sound group must be configurable") end
-for _, group in ipairs(core.LeatrixPreset.transforms) do Check(migrated["Appearance:" .. group.label], "Every selected transform group must be configurable") end
+local professionLabels={Alchemy=true,Blacksmithing=true,Cooking=true,Enchanting=true,Engineering=true,Fishing=true,
+  Herbalism=true,Inscription=true,Jewelcrafting=true,Leatherworking=true,Mining=true,Skinning=true,Tailoring=true}
+Check(migrated["Appearance:Profession Equipment"],"profession appearances must share one control")
+local appearanceCategory
+for _,category in ipairs(categories) do if category.name=="Appearance" then appearanceCategory=category end end
+Check(appearanceCategory and appearanceCategory.layout=="optionsInset","Appearance must use the master-toggle and inset layout")
+for _,group in ipairs(core.LeatrixPreset.transforms) do
+  Check(migrated["Appearance:"..group.label]==(not professionLabels[group.label] or nil),
+    "only non-profession transforms should retain individual controls")
+end
+local professionSetting
+for _,entry in ipairs(checkboxes) do if entry.category=="Appearance" and entry.label=="Profession Equipment" then professionSetting=entry.setting end end
+local previousGet,previousSet,previousApply=domains.Get,domains.Set,domains.Apply
+local values,applications={},0
+domains.Get=function(_,_,key) if values[key]~=nil then return values[key] end return true end
+domains.Set=function(_,_,key,value) values[key]=value end
+domains.Apply=function() applications=applications+1;return true end
+Check(professionSetting.getter(),"combined profession control must reflect existing enabled settings")
+professionSetting.setter(false)
+Check(not professionSetting.getter() and applications==1,"combined change must apply all professions once")
+local count=0
+for key,value in pairs(values) do count=count+1;Check(value==false,"every profession must be disabled together") end
+Check(count==13 and values.TransAtomic==nil,"combined control must affect exactly the thirteen professions")
+professionSetting.setter(true)
+Check(professionSetting.getter(),"combined control must re-enable every profession")
+values.TransFishing=false
+Check(not professionSetting.getter(),"mixed legacy profession settings must remain unchanged until toggled")
+domains.Apply=function() return false end
+professionSetting.setter(false)
+Check(values.TransAlchemy==true and values.TransFishing==false,"failed apply must restore the previous profession selections")
+domains.Get,domains.Set,domains.Apply=previousGet,previousSet,previousApply
 
 local attempts = 0
 Settings.RegisterAddOnCategory = function() attempts = attempts + 1; if attempts == 1 then error("simulated currency settings failure") end end
