@@ -284,13 +284,32 @@ function Controller:RefreshVisibleTooltips()
     if _G.GameTooltip and not trackedTooltips[_G.GameTooltip] then
         visible[#visible + 1] = _G.GameTooltip
     end
+    local refreshComparison = false
     for _, tooltip in ipairs(visible) do
         local succeeded, shown = SafeMethod(tooltip, "IsShown")
         if succeeded and not IsSecretValue(shown) and shown == true then
-            ClearProcessedState(tooltip)
-            -- Blizzard rebuilds from its original tooltip source; this removes
-            -- our ID line without disturbing or blanking individual lines.
-            SafeMethod(tooltip, "RebuildFromTooltipInfo")
+            local readable, header = SafeField(tooltip, "CompareHeader")
+            if readable and header ~= nil then
+                -- ShoppingTooltipTemplate clears handler info in ClearLines.
+                -- A generic rebuild changes append to false and then loses its
+                -- infoList while processing. The comparison owner must rebuild it.
+                refreshComparison = true
+            else
+                ClearProcessedState(tooltip)
+                SafeMethod(tooltip, "RebuildFromTooltipInfo")
+            end
+        end
+    end
+    if refreshComparison then
+        local manager = _G.TooltipComparisonManager
+        local ownerOK, owner = SafeField(manager, "tooltip")
+        local itemOK, item = SafeField(manager, "comparisonItem")
+        local shownOK, shown = SafeMethod(owner, "IsShown")
+        if ownerOK and itemOK and item and shownOK and shown == true then
+            local anchorOK, anchor = SafeField(manager, "anchorFrame")
+            -- Use the public comparison entry point to retain headers, deltas,
+            -- and paired-item selection, after all source tooltips are refreshed.
+            SafeMethod(manager, "CompareItem", item, owner, anchorOK and anchor or nil)
         end
     end
 end

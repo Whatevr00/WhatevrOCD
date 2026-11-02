@@ -91,6 +91,54 @@ Check(normal.lines == 0 and nativeValue == "0", "Releasing Shift must remove the
 Shift(true)
 Check(normal.lines == 1, "Pressing Shift again must restore exactly one ID")
 
+-- ShoppingTooltipTemplate clears handler state when lines are cleared. A generic
+-- rebuild sets append=false, clears that state, then inserts into a nil infoList.
+local shopping, paired = Tooltip(), Tooltip()
+local function Shopping(tooltip, id)
+  tooltip.CompareHeader={}
+  tooltip.data={id=id,dataInstanceID=id}
+  function tooltip:ClearLines()
+    self.infoList=nil;self.lines=0;self.headerVisible=false;self.deltas=nil
+    if self.hooks.OnTooltipCleared then self.hooks.OnTooltipCleared(self) end
+  end
+  function tooltip:ProcessInfo(info)
+    if not info.append then self.infoList={};self:ClearLines()
+    elseif not self.infoList then self.infoList={} end
+    table.insert(self.infoList,info)
+    callbacks[Enum.TooltipDataType.Item](self,info.tooltipData)
+  end
+  function tooltip:RebuildFromTooltipInfo()
+    self.rebuilds=self.rebuilds+1
+    self:ProcessInfo({tooltipData=self.data,append=false})
+  end
+end
+Shopping(shopping,211016);Shopping(paired,211017)
+local comparisonItem,anchor={},{}
+local comparisonRefreshes=0
+TooltipComparisonManager={tooltip=normal,comparisonItem=comparisonItem,anchorFrame=anchor}
+function TooltipComparisonManager:CompareItem(item,owner,frame)
+  Check(item==comparisonItem and owner==normal and frame==anchor,"comparison ownership and anchor must be preserved")
+  comparisonRefreshes=comparisonRefreshes+1
+  for _,tooltip in ipairs({shopping,paired}) do
+    tooltip:ClearLines();tooltip.headerVisible=true
+    tooltip:ProcessInfo({tooltipData=tooltip.data,append=true})
+    tooltip.deltas="native comparison deltas"
+  end
+end
+TooltipComparisonManager:CompareItem(comparisonItem,normal,anchor)
+comparisonRefreshes=0
+Shift(false)
+Check(comparisonRefreshes==1 and shopping.lines==0 and paired.lines==0,"releasing Shift must refresh both comparison windows through their owner")
+Shift(true)
+Check(comparisonRefreshes==2 and shopping.lines==1 and paired.lines==1,"holding Shift must restore one ID in each comparison window")
+Check(shopping.rebuilds==0 and paired.rebuilds==0,"comparison windows must never enter the unsafe generic rebuild")
+Check(shopping.headerVisible and paired.headerVisible and shopping.deltas and paired.deltas,"comparison refresh must retain native headers and deltas")
+normal.visible=false
+Shift(false)
+Check(comparisonRefreshes==2,"a hidden comparison owner must not be refreshed or shown again")
+normal.visible=true
+Shift(true)
+
 local forbidden = Tooltip()
 function forbidden:IsForbidden() error("protected object") end
 Check(pcall(callbacks[Enum.TooltipDataType.Item], forbidden, { id=123 }), "a protected tooltip check must not escape as an error")
@@ -113,6 +161,7 @@ Shift(true)
 Check(aura.lines == 1, "Holding Shift must restore the native aura ID")
 module:OnDisable()
 Check(normal.lines == 0 and aura.lines == 0 and nativeValue == "0", "Disabling must remove our IDs and restore the original aura setting")
+Check(shopping.lines==0 and paired.lines==0,"disabling must also remove comparison IDs without a generic rebuild")
 Check(not eventFrame.events.MODIFIER_STATE_CHANGED, "Disabled module must stop listening for modifier changes")
 
 -- Preserve the user's pre-existing native aura ID preference on disable/logout.
