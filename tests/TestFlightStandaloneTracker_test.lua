@@ -3,7 +3,7 @@ local frames,callbacks=0,0
 CreateFrame=function() frames=frames+1;error("TestFlight must not create the migrated reagent window") end
 local addon={GUI={objectiveTrackerIntegrationEnabled=false},DB={Account={reagents=true},Char={}},RegisterCallback=function() callbacks=callbacks+1 end}
 local warnings=0
-function addon:Print(message) assert(message:find("WhatevrProfs",1,true));warnings=warnings+1 end
+function addon:Print(message) assert(message:find("Professions module",1,true));warnings=warnings+1 end
 WhatevrProfsReagentTracker=nil
 assert(loadfile("local-addons/TestFlight/src/gui/StandaloneTracker.lua"))("TestFlight",addon)
 local bridge=addon.GUI.StandaloneTracker

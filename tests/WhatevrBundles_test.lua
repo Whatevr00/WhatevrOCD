@@ -97,6 +97,11 @@ local expected={
   "WhatevrPetReminder.lua",
   "WhatevrActionBarTweaks.lua",
   "WhatevrActionBarTweaks_options.lua",
+  "WhatevrProfs.lua",
+  "WhatevrProfs_ProfessionTracker.lua",
+  "WhatevrProfs_MoxieVendor.lua",
+  "WhatevrProfs_ReagentTracker.lua",
+  "WhatevrProfs_Settings.lua",
 }
 
 assert(#Source.Bundles<48,"runtime file count must be less than half of the prior 96 files")

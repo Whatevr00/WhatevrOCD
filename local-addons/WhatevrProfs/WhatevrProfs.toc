@@ -1,0 +1,9 @@
+## Interface: 120105
+## Title: WhatevrProfs (Compatibility)
+## Notes: Imports existing profession settings into WhatevrOCD. Profession features are provided by its Professions module.
+## Author: Whatevr
+## Version: 4.1210.10
+## Dependencies: WhatevrOCD
+## SavedVariables: WhatevrProfsDB
+
+WhatevrProfs.lua

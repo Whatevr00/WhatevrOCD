@@ -12,6 +12,6 @@ GUI.StandaloneTracker={
     Toggle=function()
         local tracker=Tracker()
         if tracker then tracker:Toggle()
-        elseif Addon.Print then Addon:Print("The reagent panel is now provided by WhatevrProfs. Enable WhatevrProfs to use it.") end
+        elseif Addon.Print then Addon:Print("The reagent panel is now provided by WhatevrOCD. Enable its Professions module to use it.") end
     end,
 }

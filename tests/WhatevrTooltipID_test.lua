@@ -55,7 +55,14 @@ local function Tooltip()
   function tooltip:IsForbidden() return false end
   function tooltip:HasScript() return true end
   function tooltip:HookScript(event, callback) self.hooks[event] = callback end
-  function tooltip:AddDoubleLine() self.lines = self.lines + 1 end
+  function tooltip:AddDoubleLine()
+    self.lines = self.lines + 1
+    local function Text()
+      return {visible=true,Show=function(self) self.visible=true end,Hide=function(self) self.visible=false end}
+    end
+    self["TextLeft"..self.lines],self["TextRight"..self.lines]=Text(),Text()
+  end
+  function tooltip:NumLines() return self.lines end
   function tooltip:Show() self.shown = true end
   function tooltip:IsShown() return self.visible end
   function tooltip:SetData(tooltipType, data)
@@ -186,5 +193,47 @@ Check(aura.lines == 1, "Fallback aura IDs must appear while Shift is held")
 Shift(false)
 Check(aura.lines == 0, "Fallback aura IDs must disappear on release")
 module:OnDisable()
+
+-- Unit tooltip replay can send secret line-unit arguments through tainted
+-- Blizzard rules. Even a readable GetUnit result is not permission to replay it.
+C_CVar=nil
+local combat=false
+InCombatLockdown=function() return combat end
+module:OnEnable()
+local npc=Tooltip()
+function npc:GetUnit() return "NPC","mouseover" end
+local replayFailures=0
+function npc:RebuildFromTooltipInfo() replayFailures=replayFailures+1;error("secret unit reached UnitPlayerControlled") end
+shiftHeld=false
+npc:SetData(Enum.TooltipDataType.Unit,{guid="Creature-0-0-0-0-1234-0000000000",dataInstanceID=50})
+local nativeRow={text="native unit information"};npc.nativeRow=nativeRow
+Shift(true)
+Check(npc.lines==1 and npc.TextRight1.visible and replayFailures==0,"NPC IDs must appear without replaying native unit data")
+Shift(false)
+Check(not npc.TextLeft1.visible and not npc.TextRight1.visible and npc.nativeRow==nativeRow,
+  "releasing Shift must hide only our unit ID row")
+Shift(true)
+Check(npc.lines==1 and npc.TextRight1.visible,"repeated Shift presses must reuse the existing ID row")
+local secret={secret=true}
+function npc:GetUnit() return secret,secret end
+Shift(false);Shift(true)
+Check(replayFailures==0 and npc.lines==1,"secret unit tokens must never enter a tooltip rebuild")
+-- GameTooltip can be visible without ever reaching our data callback.
+local restricted=Tooltip()
+function restricted:GetUnit() return secret,secret end
+function restricted:RebuildFromTooltipInfo() replayFailures=replayFailures+1 end
+GameTooltip=restricted
+Shift(false);Shift(true)
+Check(replayFailures==0,"untracked restricted GameTooltip must also be left to Blizzard")
+local itemRebuilds=normal.rebuilds
+local compareRebuilds=comparisonRefreshes
+combat=true
+Shift(false);Shift(true)
+Check(normal.rebuilds==itemRebuilds and comparisonRefreshes==compareRebuilds,
+  "combat must not force replay of item or comparison tooltip data either")
+combat=false
+module:OnDisable()
+Check(not npc.TextRight1.visible and replayFailures==0,"disabling must hide our unit IDs without replay")
+GameTooltip=nil
 
 print("WhatevrTooltipID tests passed")

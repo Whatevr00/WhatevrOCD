@@ -90,7 +90,7 @@ jobs:
           done
 
           # Ship personal addon copies as separate, installable top-level addons.
-          for companion in TestFlight FarmHud; do
+          for companion in TestFlight FarmHud WhatevrProfs; do
             if [[ ! -f "local-addons/${companion}/${companion}.toc" ]]; then
               echo "Missing companion addon: ${companion}" >&2
               exit 1
@@ -101,8 +101,8 @@ jobs:
           # Remove Finder cruft if it exists anywhere in the package.
           find "dist/${ADDON_NAME}" -name ".DS_Store" -type f -delete
 
-          # Extract this archive into Interface/AddOns to install all three.
-          (cd dist && zip -r "../${ASSET_NAME}" "${ADDON_NAME}" TestFlight FarmHud)
+          # Includes the saved-variable compatibility bridge for WhatevrProfs.
+          (cd dist && zip -r "../${ASSET_NAME}" "${ADDON_NAME}" TestFlight FarmHud WhatevrProfs)
 
       - name: Verify release contents
         run: python3 scripts/check_release_assets.py "${{ env.ASSET_NAME }}"

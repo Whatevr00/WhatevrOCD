@@ -29,7 +29,7 @@ function Self:RegisterGeneralSettings()
         "Toggle reagent tooltip info."
     )
 
-    -- The standalone reagent panel is configured by WhatevrProfs.
+    -- The standalone reagent panel is configured by WhatevrOCD's Professions module.
     if GUI.objectiveTrackerIntegrationEnabled~=false then
         self:CreateCheckbox(
             "reagents",

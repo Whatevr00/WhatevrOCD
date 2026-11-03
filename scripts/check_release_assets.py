@@ -21,7 +21,7 @@ def expected_files(root):
         for source in sorted((root / directory).rglob("*")):
             if source.is_file():
                 yield f"{addon}/{source.relative_to(root).as_posix()}", source
-    for companion in ("FarmHud", "TestFlight"):
+    for companion in ("FarmHud", "TestFlight", "WhatevrProfs"):
         directory = root / "local-addons" / companion
         for source in sorted(directory.rglob("*")):
             if source.is_file():

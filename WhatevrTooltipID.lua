@@ -160,6 +160,11 @@ local function ClearProcessedState(tooltip)
         state.dataInstanceID = nil
         state.tooltipType = nil
         state.id = nil
+        state.sourceType = nil
+        state.definition = nil
+        state.unitData = nil
+        state.left = nil
+        state.right = nil
     end
 end
 
@@ -242,6 +247,21 @@ function Controller:AddID(tooltip, tooltipData, definition, tooltipType)
     -- Remember tooltips even while Shift is up so pressing it can rebuild the
     -- tooltip under the cursor without requiring another mouseover.
     trackedTooltips[tooltip] = true
+    state.sourceType = tooltipType
+    if definition.npc then
+        -- Retain only readable source values for our own ID row. Never cache
+        -- Blizzard's complete tooltip data, which can contain secret line units.
+        local readable, guid = SafeField(tooltipData, "guid")
+        if readable and not IsSecretValue(guid) and type(guid) == "string" then
+            state.unitData = state.unitData or {}
+            state.unitData.guid = guid
+            local instanceOK, instance = SafeField(tooltipData, "dataInstanceID")
+            state.unitData.dataInstanceID = instanceOK and SafeNumber(instance) or nil
+            state.definition = definition
+        else
+            state.unitData, state.definition = nil, nil
+        end
+    end
     if not ShiftHeld() then return end
     if definition.aura and self.nativeAuraAvailable then
         return
@@ -273,6 +293,47 @@ function Controller:AddID(tooltip, tooltipData, definition, tooltipType)
         state.dataInstanceID = dataInstanceID
         state.tooltipType = tooltipType
         state.id = id
+        local countOK, count = SafeMethod(tooltip, "NumLines")
+        if countOK and not IsSecretValue(count) and type(count) == "number" then
+            local leftOK, left = SafeField(tooltip, "TextLeft" .. count)
+            local rightOK, right = SafeField(tooltip, "TextRight" .. count)
+            if not leftOK then left = nil end
+            if not rightOK then right = nil end
+            local nameOK, name = SafeMethod(tooltip, "GetName")
+            if nameOK and not IsSecretValue(name) and type(name) == "string" then
+                left = left or _G[name .. "TextLeft" .. count]
+                right = right or _G[name .. "TextRight" .. count]
+            end
+            state.left, state.right = left, right
+        end
+    end
+end
+
+local function CanReplayTooltip(tooltip)
+    if InCombatLockdown and InCombatLockdown() then return false end
+    local stateOK, state = SafeField(tooltip, "__WhatevrTooltipIDState")
+    if stateOK and state and Enum.TooltipDataType.Unit and state.sourceType == Enum.TooltipDataType.Unit then
+        return false
+    end
+    local fieldOK, getter = SafeField(tooltip, "GetUnit")
+    if not fieldOK then return false end
+    if type(getter) == "function" then
+        local unitOK, name, unit = SafeMethod(tooltip, "GetUnit")
+        if not unitOK or IsSecretValue(name) or IsSecretValue(unit) or unit ~= nil then return false end
+    end
+    return true
+end
+
+function Controller:RefreshOwnedID(tooltip)
+    local readable, state = SafeField(tooltip, "__WhatevrTooltipIDState")
+    if not readable or not state then return end
+    if self.active and ShiftHeld() then
+        if state.unitData and state.definition then
+            self:AddID(tooltip, state.unitData, state.definition, state.sourceType)
+        end
+        if state.id then SafeMethod(state.left, "Show");SafeMethod(state.right, "Show") end
+    else
+        SafeMethod(state.left, "Hide");SafeMethod(state.right, "Hide")
     end
 end
 
@@ -293,10 +354,15 @@ function Controller:RefreshVisibleTooltips()
                 -- ShoppingTooltipTemplate clears handler info in ClearLines.
                 -- A generic rebuild changes append to false and then loses its
                 -- infoList while processing. The comparison owner must rebuild it.
-                refreshComparison = true
-            else
+                if CanReplayTooltip(tooltip) then refreshComparison = true
+                else self:RefreshOwnedID(tooltip) end
+            elseif CanReplayTooltip(tooltip) then
                 ClearProcessedState(tooltip)
                 SafeMethod(tooltip, "RebuildFromTooltipInfo")
+            else
+                -- Restricted/unit tooltip data must be rebuilt by Blizzard.
+                -- Touch only our appended ID text; leave native rows intact.
+                self:RefreshOwnedID(tooltip)
             end
         end
     end
@@ -305,7 +371,7 @@ function Controller:RefreshVisibleTooltips()
         local ownerOK, owner = SafeField(manager, "tooltip")
         local itemOK, item = SafeField(manager, "comparisonItem")
         local shownOK, shown = SafeMethod(owner, "IsShown")
-        if ownerOK and itemOK and item and shownOK and shown == true then
+        if ownerOK and itemOK and item and shownOK and shown == true and CanReplayTooltip(owner) then
             local anchorOK, anchor = SafeField(manager, "anchorFrame")
             -- Use the public comparison entry point to retain headers, deltas,
             -- and paired-item selection, after all source tooltips are refreshed.

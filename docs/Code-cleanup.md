@@ -1,6 +1,6 @@
 # Runtime code cleanup
 
-WhatevrOCD ships **36 addon Lua files**, down from 96 immediately before bundling: a **62.5% reduction**. The earlier cleanup reduced the count from 104 to 96.
+The initial consolidation reduced WhatevrOCD from 96 to 36 addon Lua files (62.5%). The Professions migration adds one bundle, bringing the current count to **37**, still more than 50% below the prior 96. The earlier cleanup reduced the count from 104 to 96.
 
 ## Feature bundles
 
@@ -46,6 +46,7 @@ Section boundary comments identify the original feature names inside a bundle. T
 | `WhatevrAutoPotion.lua` | AutoPotion_data, AutoPotion_store, AutoPotion_macros, AutoPotion_options, AutoPotion |
 | `WhatevrPetReminder.lua` | PetReminder_model, PetReminder_ui, PetReminder |
 | `WhatevrActionBarTweaks.lua` | ActionBarTweaks, ActionBarTweaks_options |
+| `WhatevrProfessions.lua` | Profs, Profs_ProfessionTracker, Profs_MoxieVendor, Profs_ReagentTracker, Profs_Settings |
 
 ## Tests and packaging
 

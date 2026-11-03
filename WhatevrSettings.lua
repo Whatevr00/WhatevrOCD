@@ -728,7 +728,7 @@ local panel=assert(core.SettingsPanel)
 local definitions={
   {"general","General"},{"actionBars","Action Bars"},{"appearance","Appearance"},
   {"audio","Audio & Sounds"},{"combat","Combat & HUD"},{"tooltips","Tooltips"},
-  {"autoPotion","Auto Potion",true},{"currency","Currency"},{"inventory","Inventory Manager"},{"stackTracker","Stack Tracker"},
+  {"autoPotion","Auto Potion",true},{"currency","Currency"},{"inventory","Inventory Manager"},{"professions","Professions"},{"stackTracker","Stack Tracker"},
   {"compatibility","Compatibility Checks",true},
 }
 local sources={
@@ -740,7 +740,7 @@ local sources={
   ["Stack Tracker"]={"stackTracker",10},["Pet Reminder"]={"combat",40},
   ["Inventory Automation"]={"inventory",10},Junk={"inventory",20},
   Deposits={"inventory",30},Gold={"inventory",40},["Auction Mail"]={"inventory",50},
-  ["Auto Potion"]={"autoPotion",10},Currency={"currency",10},Map={"general",60},
+  ["Auto Potion"]={"autoPotion",10},Currency={"currency",10},Map={"general",60},Professions={"professions",10},
   Integrations={"combat",60},Tooltips={"tooltips",10},Audio={"audio",10},
 }
 

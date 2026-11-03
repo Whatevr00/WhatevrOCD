@@ -66,7 +66,7 @@ echo "[${ADDON_NAME}] Synced to ${DEST_DIR}"
 # Personal working copies remain separate addons and are never packaged inside
 # WhatevrOCD. Missing copies are optional; copy without deleting destination files.
 ADDONS_DIR="$(cd "${DEST_DIR}/.." && pwd -P)"
-for PERSONAL_ADDON in TestFlight FarmHud; do
+for PERSONAL_ADDON in TestFlight FarmHud WhatevrProfs; do
   PERSONAL_SRC="${SRC_DIR}/local-addons/${PERSONAL_ADDON}"
   [[ -d "${PERSONAL_SRC}" ]] || continue
   if [[ ! -f "${PERSONAL_SRC}/${PERSONAL_ADDON}.toc" ]]; then

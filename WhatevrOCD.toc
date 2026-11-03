@@ -2,10 +2,10 @@
 ## Title: WhatevrOCD
 ## Notes: Core addon with module pages.
 ## Author: Jeremy Batten
-## Version: 2.1210.19
+## Version: 2.1210.20
 ## SavedVariables: WhatevrOCDDB
 ## SavedVariablesPerCharacter: WhatevrOCDCharDB
-## OptionalDeps: Baganator, Masque, WhatevrProfs
+## OptionalDeps: Baganator, Masque, TestFlight, Auctionator
 
 WhatevrSettings.lua
 WhatevrOCD.lua
@@ -43,3 +43,4 @@ WhatevrFeatureOverlaps.lua
 WhatevrAutoPotion.lua
 WhatevrPetReminder.lua
 WhatevrActionBarTweaks.lua
+WhatevrProfessions.lua

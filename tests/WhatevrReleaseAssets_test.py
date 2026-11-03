@@ -18,6 +18,7 @@ class ReleaseAssetsTests(unittest.TestCase):
             "Textures/Normal.tga": "texture data",
             "local-addons/FarmHud/FarmHud.toc": "## Title: FarmHud\n",
             "local-addons/TestFlight/TestFlight.toc": "## Title: TestFlight\n",
+            "local-addons/WhatevrProfs/WhatevrProfs.toc": "## Dependencies: WhatevrOCD\n",
         }
         for name, content in files.items():
             path = self.root / name
@@ -43,7 +44,7 @@ class ReleaseAssetsTests(unittest.TestCase):
         self.assertTrue(all((root / entry).is_file() for entry in entries))
 
     def test_complete_package(self):
-        self.assertEqual(verify_archive(self.package(), self.root), 6)
+        self.assertEqual(verify_archive(self.package(), self.root), 7)
 
     def test_missing_font(self):
         with self.assertRaisesRegex(ValueError, "Missing release file: .*MyFont.ttf"):
@@ -60,6 +61,10 @@ class ReleaseAssetsTests(unittest.TestCase):
     def test_missing_companion(self):
         with self.assertRaisesRegex(ValueError, "Missing release file: FarmHud"):
             verify_archive(self.package(omit="FarmHud/FarmHud.toc"), self.root)
+
+    def test_missing_professions_bridge(self):
+        with self.assertRaisesRegex(ValueError, "Missing release file: WhatevrProfs"):
+            verify_archive(self.package(omit="WhatevrProfs/WhatevrProfs.toc"), self.root)
 
 
 if __name__ == "__main__":
