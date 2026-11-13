@@ -36,16 +36,6 @@ local function newCharacterDB()
   return { characterJunk = {} }
 end
 
-local function validateItemSet(value)
-  if type(value) ~= "table" then return {} end
-  for itemID, selected in pairs(value) do
-    if type(itemID) ~= "number" or itemID < 1 or itemID % 1 ~= 0 or selected ~= true then
-      value[itemID] = nil
-    end
-  end
-  return value
-end
-
 function junk:InitializeStore()
   if accountDB and characterDB then return end
 
@@ -71,24 +61,10 @@ function junk:InitializeStore()
   local maxQuality = tonumber(accountDB.itemLevelMaxQuality)
   if not maxQuality or maxQuality < 0 or maxQuality > 5 then maxQuality = defaults.itemLevelMaxQuality end
   accountDB.itemLevelMaxQuality = math.floor(maxQuality)
-  accountDB.warbandJunk = validateItemSet(accountDB.warbandJunk)
-  characterDB.characterJunk = validateItemSet(characterDB.characterJunk)
-  core:PruneDatabaseTable(accountDB, {
-    autoSell=true,
-    autoRepair=true,
-    repairGuildFunds=true,
-    showSummary=true,
-    includeArtifactRelics=true,
-    includeGreyItems=true,
-    protectEquipmentSets=true,
-    protectUnboundEquipment=true,
-    showMerchantButton=true,
-    itemLevelEnabled=true,
-    itemLevelThreshold=true,
-    itemLevelMaxQuality=true,
-    warbandJunk=true,
-  })
-  core:PruneDatabaseTable(characterDB, { characterJunk=true })
+  accountDB.warbandJunk = core:ValidateItemSet(accountDB.warbandJunk)
+  characterDB.characterJunk = core:ValidateItemSet(characterDB.characterJunk)
+  core:PruneDatabaseTable(accountDB, defaults)
+  core:PruneDatabaseTable(characterDB, newCharacterDB())
 
   for itemID in pairs(accountDB.warbandJunk) do
     characterDB.characterJunk[itemID] = nil

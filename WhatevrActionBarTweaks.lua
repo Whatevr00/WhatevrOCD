@@ -1054,7 +1054,9 @@ local function HookButton(btn)
             if not runtimeEnabled then return end
             local owner = cooldown:GetParent()
             if owner then
-                SafelyRefreshButtonCooldownVisual(owner)
+                -- Completion may fire inside Blizzard's Clear/SetCooldown path.
+                -- Finish that update before reading or restyling its frames.
+                QueueCooldownVisualRefresh(owner)
             end
         end)
         btn.cooldown.__WAB_DoneHooked = true

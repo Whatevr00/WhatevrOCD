@@ -259,16 +259,16 @@ Check(core.InventoryManager:GetItemDisplay(503) == stableDisplay,
   "tooltip item-data events must preserve completed display cache entries")
 
 Enum = { ItemQuality={ Uncommon=2 } }
-WhatevrOCDDB = { junkSeller={ neverSell={ [999]=true }, warbandJunk={} } }
+WhatevrOCDDB = { junkSeller={ neverSell={ [999]=true }, warbandJunk={}, itemLevelEnabled=true, autoSell=false } }
 WhatevrOCDCharDB = { junkSeller={ characterJunk={} } }
-local storeCore = {
-  RegisterDatabaseRootKey=function() end,
-  PruneDatabaseTable=function(_, database, allowed) for key in pairs(database) do if not allowed[key] then database[key] = nil end end end,
-  ItemOwnership={},
-}
-storeCore.ParseItemID = core.ParseItemID
+local storeCore = { ItemOwnership={} }
+SlashCmdList = SlashCmdList or {}
+CreateFrame = function() return managerEventFrame end
+assert(loadfile("WhatevrOCD.lua"))("WhatevrOCD", storeCore)
 assert(loadfile("WhatevrAutoJunkLoot_store.lua"))("WhatevrOCD", storeCore)
 storeCore.AutoJunkLoot:InitializeStore()
 Check(WhatevrOCDDB.junkSeller.neverSell == nil, "obsolete Never Sell data must be pruned")
+Check(WhatevrOCDDB.junkSeller.itemLevelEnabled == true and WhatevrOCDDB.junkSeller.autoSell == false,
+  "defaults-based pruning must preserve saved choices that differ from boolean defaults")
 
 print("WhatevrInventoryAutomation tests passed")

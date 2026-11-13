@@ -104,7 +104,8 @@ function Self:GetOrderAllocation(order, tx, extraSkill)
     -- Try without concentration
     if not applyConcentration then
         local operations = self:GetTransactionAllocations(recipe, self.Method.Profit, tx, order, extraSkill)
-        if not operations then return end
+        -- Some orders have no viable quality allocations, even when a table is cached.
+        if not operations or not next(operations) then return end
 
         local operation = operations[math.max(quality, Util:TblMinKey(operations))]
         do return operation end ---@todo
@@ -113,7 +114,7 @@ function Self:GetOrderAllocation(order, tx, extraSkill)
 
     -- Try with concentration
     local operations = self:GetTransactionAllocations(recipe, self.Method.ProfitPerConcentration, tx, order, extraSkill)
-    if not operations then return end
+    if not operations or not next(operations) then return end
 
     return operations[math.max(quality - 1, Util:TblMinKey(operations))]
 end

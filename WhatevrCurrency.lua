@@ -474,7 +474,7 @@ end
 local function HandleSlash(message)
   local namespace,command=Trim((message or ""):lower()):match("^(%S+)%s*(.-)$")
   if namespace~="currency" then return end
-  if command=="" or command=="settings" then OpenSettingsPage(); return
+  if command=="" then OpenSettingsPage(); return
   elseif command=="show" then SetVisibilityMode(SHOWN)
   elseif command=="hide" then SetVisibilityMode(HIDDEN)
   elseif command=="auto" then SetVisibilityMode(AUTOMATIC)

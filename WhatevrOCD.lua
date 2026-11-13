@@ -288,6 +288,17 @@ function core:ParseItemID(value)
   return itemID and itemID > 0 and itemID < math.huge and math.floor(itemID) or nil
 end
 
+-- Saved sets use numeric IDs and true values; repair them in place.
+function core:ValidateItemSet(value)
+  if type(value) ~= "table" then return {} end
+  for itemID, selected in pairs(value) do
+    if type(itemID) ~= "number" or self:ParseItemID(itemID) ~= itemID or selected ~= true then
+      value[itemID] = nil
+    end
+  end
+  return value
+end
+
 function core:RegisterInventoryBatchListener(id, handler)
   if type(id) ~= "string" or id == "" or type(handler) ~= "function" then return end
   local registered = registerUnique(self.inventoryBatchListeners, "inventory batch listener", id, handler)
@@ -437,7 +448,8 @@ SlashCmdList.WHATEVROCD = dispatchWhatCommand
 function core:PruneDatabaseTable(database, allowedKeys)
   if type(database) ~= "table" or type(allowedKeys) ~= "table" then return end
   for key in pairs(database) do
-    if not allowedKeys[key] then database[key] = nil end
+    -- A defaults table may declare a valid setting with a false default.
+    if allowedKeys[key] == nil then database[key] = nil end
   end
 end
 
@@ -664,6 +676,13 @@ local function InitializeButtonRow(frame, data)
   end
   controls.left:SetText(data.leftText or ""); controls.left:SetScript("OnClick", data.leftCallback); controls.left:SetShown(data.leftText ~= nil)
   controls.right:SetText(data.rightText or ""); controls.right:SetScript("OnClick", data.rightCallback); controls.right:SetShown(data.rightText ~= nil)
+  for _, side in ipairs({ "left", "right" }) do
+    local predicate = data[side .. "Enabled"]
+    if predicate ~= nil then
+      local enabled = type(predicate) == "function" and predicate() == true or predicate == true
+      if controls[side]:IsEnabled() ~= enabled then controls[side]:SetEnabled(enabled) end
+    end
+  end
   controls.hint:SetText(data.hint or ""); controls.hint:SetShown(data.hint ~= nil)
   LayoutButtonRow(frame)
 end
@@ -680,7 +699,7 @@ end
 
 function core:AddSettingsSummary(category, text)
   if not category
-    or type(text) ~= "string"
+    or (type(text) ~= "string" and type(text) ~= "function")
     or not Settings
     or not Settings.CreateElementInitializer
     or not SettingsPanel
@@ -691,9 +710,9 @@ function core:AddSettingsSummary(category, text)
   -- Summary rows need their own frame pool. Reusing
   -- SettingsListSectionHeaderTemplate here and changing its font/anchors causes
   -- Blizzard to recycle those changes into ordinary section headers elsewhere.
-  local initializer = Settings.CreateElementInitializer("WhatevrOCD_SettingsSummaryTemplate", { text = text })
+  local initializer = Settings.CreateElementInitializer("WhatevrOCD_SettingsSummaryTemplate", { text = text, dynamicHeight = type(text) == "function" })
   function initializer:GetExtent()
-    return 90
+    return self.extent or 90
   end
   function initializer:InitFrame(frame)
     if not frame.cbrHandles then
@@ -704,7 +723,9 @@ function core:AddSettingsSummary(category, text)
       return
     end
 
-    title:SetText(self:GetData().text or "")
+    local value = self:GetData().text
+    if type(value) == "function" then value = value() end
+    title:SetText(value or "")
     title:SetFontObject(GameFontHighlightSmall)
     title:SetTextColor(1, 0.82, 0)
     title:SetJustifyH("LEFT")
@@ -716,9 +737,61 @@ function core:AddSettingsSummary(category, text)
     title:ClearAllPoints()
     title:SetPoint("TOPLEFT", frame, "TOPLEFT", 35, 0)
     title:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -20, 0)
+    if self:GetData().dynamicHeight then
+      title:SetWidth(math.max(40, frame:GetWidth() - 55))
+      self.extent = math.max(36, title:GetStringHeight() + 12)
+      frame:SetHeight(self.extent)
+    end
   end
 
   SettingsPanel:GetLayout(category):AddInitializer(initializer)
+  return initializer
+end
+
+function core.SettingsHelpers:AddCheckboxRow(category, entries)
+  if not category or not self:CanRegister("CreateElementInitializer") or not SettingsPanel or not SettingsPanel.GetLayout then return end
+  local options = {}
+  for _, entry in ipairs(entries) do
+    local setting = self:RegisterProxy(category, entry.id, Settings.VarType.Boolean, entry.label, false, entry.get, entry.set)
+    if not setting then return end
+    options[#options + 1] = { setting = setting }
+  end
+  if #options == 0 then return end
+  local row = Settings.CreateElementInitializer("WhatevrOCD_SettingsButtonRowTemplate", { options = options, dynamicHeight = true })
+  function row:GetExtent() return self.extent or 38 end
+  function row:InitFrame(frame)
+    if frame.Title then frame.Title:Hide() end
+    frame.whatevrCheckboxRow = frame.whatevrCheckboxRow or {}
+    local width = math.max(160, frame:GetWidth() - 32)
+    local columns = math.min(#options, math.max(1, math.floor(width / 165)))
+    local cellWidth = width / columns
+    for index, option in ipairs(options) do
+      local control = frame.whatevrCheckboxRow[index]
+      if not control then
+        local setting = option.setting
+        control = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
+        control:SetSize(30, 30)
+        control.label = control:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        control.label:SetPoint("TOPLEFT", 32, -7); control.label:SetJustifyH("LEFT"); control.label:SetWordWrap(true)
+        control.label:SetText(setting.label)
+        control.hit = CreateFrame("Button", nil, frame)
+        control.hit:SetScript("OnClick", function() if row:IsEnabled() then setting:SetValue(not setting:GetValue()) end end)
+        control:SetScript("OnClick", function(self) if row:IsEnabled() then setting:SetValue(self:GetChecked() == true) end end)
+        frame.whatevrCheckboxRow[index] = control
+      end
+      control:ClearAllPoints(); control:SetPoint("TOPLEFT", 16 + ((index - 1) % columns) * cellWidth, -math.floor((index - 1) / columns) * 38)
+      control.label:SetWidth(math.max(40, cellWidth - 36))
+      control.hit:ClearAllPoints(); control.hit:SetPoint("TOPLEFT", control, "TOPRIGHT", 0, 0); control.hit:SetSize(cellWidth - 32, 34)
+      local enabled, checked = row:IsEnabled() == true, option.setting:GetValue() == true
+      if control:IsEnabled() ~= enabled then control:SetEnabled(enabled) end
+      if control.hit:IsEnabled() ~= enabled then control.hit:SetEnabled(enabled) end
+      if control:GetChecked() ~= checked then control:SetChecked(checked) end
+    end
+    self.extent = math.ceil(#options / columns) * 38
+    frame:SetHeight(self.extent)
+  end
+  SettingsPanel:GetLayout(category):AddInitializer(row)
+  return row
 end
 
 local coreSettingsCategory

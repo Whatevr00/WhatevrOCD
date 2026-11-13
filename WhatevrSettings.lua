@@ -49,6 +49,11 @@ function API.CreateHeader(category, text)
   category:AddInitializer(row)
   return row
 end
+function API.CreateText(category, text, description)
+  local row = Initializer("text", { text=text, tooltip=description })
+  category:AddInitializer(row)
+  return row
+end
 function API.RegisterProxySetting(_, id, valueType, label, default, getter, setter)
   local setting = { id=id, label=TitleCaseLabel(label), default=default, valueType=valueType }
   function setting:GetValue() return getter() end
@@ -159,7 +164,7 @@ local function LayoutRow(row, width)
     frame.description:ClearAllPoints()
     frame.description:SetPoint("TOPLEFT", inset, -12-frame.label:GetStringHeight())
     local textHeight = 18+frame.label:GetStringHeight()+(row.data.tooltip and frame.description:GetStringHeight() or 0)
-    frame:SetHeight(textHeight+(checkbox and 10 or 42))
+    frame:SetHeight(textHeight+(row.kind=="text" and 0 or checkbox and 10 or 42))
     if row.data.moveOrder then frame:SetHeight(math.max(48,frame:GetHeight())) end
     if row.kind == "slider" then
       frame.control:ClearAllPoints()
@@ -201,13 +206,13 @@ local function CreateRow(row, parent, width)
   else
     local checkbox = row.kind == "checkbox"
     local inset = (checkbox or row.kind=="slider") and 36 or 8
-    local label = Text(frame, "GameFontHighlight", data.setting.label, inset, -8, width-inset-12)
+    local label = Text(frame, "GameFontHighlight", row.kind=="text" and data.text or data.setting.label, inset, -8, width-inset-12)
     label:SetTextColor(1, 1, 1)
     local description = Text(frame, "GameFontHighlightSmall", data.tooltip, inset, -12-label:GetStringHeight(), width-inset-12)
     frame.label, frame.description = label, description
     description:SetTextColor(0.6, 0.6, 0.6)
     local textHeight = 18+label:GetStringHeight()+(data.tooltip and description:GetStringHeight() or 0)
-    frame:SetHeight(textHeight+(checkbox and 10 or 42))
+    frame:SetHeight(textHeight+(row.kind=="text" and 0 or checkbox and 10 or 42))
     if checkbox then
       local check = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
       check:SetSize(30, 30); check:SetPoint("TOPLEFT", 0, -2)
@@ -261,7 +266,7 @@ local function CreateRow(row, parent, width)
         data.setting:SetValue(value)
       end)
       frame.control, frame.valueText = slider, valueText
-    else
+    elseif row.kind == "dropdown" then
       local dropdown = CreateFrame("DropdownButton", nil, frame, "WowStyle1DropdownTemplate")
       dropdown:SetPoint("TOPLEFT", 8, -textHeight); dropdown:SetWidth(math.min(width-24, 390))
       dropdown:SetupMenu(function(_, root)
@@ -310,7 +315,9 @@ function Panel:RefreshValues()
         else frame.control:GenerateMenu() end
         frame.refreshing = false
       elseif row.kind == "custom" and row.InitFrame then
+        local oldHeight = data.dynamicHeight and frame:GetHeight()
         row:InitFrame(frame)
+        if oldHeight and frame:GetHeight() ~= oldHeight then relayout = true end
         frame.blocker:SetShown(not enabled)
       end
     end
@@ -475,7 +482,7 @@ function Panel:Layout()
       y=y+Place(master,x+padding,y,blockWidth-padding*2)+16
     elseif block.header then y=y+Place(block.header,x+4,y,blockWidth-8)+8 end
     local innerWidth = blockWidth-padding*2
-    local paired = full and columns==2
+    local paired = full and columns==2 and not (block.header and block.header.layoutSingleColumn)
     local cellWidth = paired and (innerWidth-gap)/2 or innerWidth
     local pending, pendingHeight
     -- A toggle and its dependent fields belong in the same column. Treat them
@@ -728,19 +735,19 @@ local panel=assert(core.SettingsPanel)
 local definitions={
   {"general","General"},{"actionBars","Action Bars"},{"appearance","Appearance"},
   {"audio","Audio & Sounds"},{"combat","Combat & HUD"},{"tooltips","Tooltips"},
-  {"autoPotion","Auto Potion",true},{"currency","Currency"},{"inventory","Inventory Manager"},{"professions","Professions"},{"stackTracker","Stack Tracker"},
-  {"compatibility","Compatibility Checks",true},
+  {"autoPotion","Auto Potion",true},{"autoFlask","Auto Flask"},{"currency","Currency"},{"inventory","Inventory Manager"},{"professions","Professions"},{"stackTracker","Stack Tracker"},
+  {"compatibility","Compatibility Checks",true},{"commands","/Commands"},
 }
 local sources={
   General={"general",10},["Blizzard UI"]={"general",20},Automation={"general",30},
-  ["Feature Overlaps"]={"compatibility",10},["Action Bars"]={"actionBars",10},
+  ["Feature Overlaps"]={"compatibility",10},["/Commands"]={"commands",10},["Action Bars"]={"actionBars",10},
   Appearance={"appearance",10},["Character Sheet"]={"general",40},
   ["Dressing Room"]={"general",50},["Dark Mode"]={"appearance",20},
   ["HUD Indicators"]={"combat",10},["Damage Meter"]={"general",70},
   ["Stack Tracker"]={"stackTracker",10},["Pet Reminder"]={"combat",40},
   ["Inventory Automation"]={"inventory",10},Junk={"inventory",20},
   Deposits={"inventory",30},Gold={"inventory",40},["Auction Mail"]={"inventory",50},
-  ["Auto Potion"]={"autoPotion",10},Currency={"currency",10},Map={"general",60},Professions={"professions",10},
+  ["Auto Potion"]={"autoPotion",10},["Auto Flask"]={"autoFlask",10},Currency={"currency",10},Map={"general",60},Professions={"professions",10},
   Integrations={"combat",60},Tooltips={"tooltips",10},Audio={"audio",10},
 }
 
@@ -777,12 +784,115 @@ local function Route(source,heading,row)
   return key,title,order
 end
 
+-- Keep the reference available even when optional command owners are disabled.
+local commandSections={
+  {"General",{
+    {"/what","List the currently registered /what commands in chat. Feature commands require their module or setting to be enabled. [Brackets] mark optional arguments; <angle brackets> mark required values."},
+    {"/what settings","Open the WhatevrOCD settings panel."},
+    {"/what overlaps","Open Compatibility Checks to review overlapping addon features."},
+    {"/what scale","Open the temporary UI scale panel."},
+    {"/what codex","Refresh the ST and AoE labels on the Corrosive Codex while it is open at the altar."},
+    {"/what contacts","Open the Favorite Contacts manager."},
+  }},
+  {"Settings Shortcuts",{
+    {"/what editmode  |  /em  |  /edit  |  /editmode","Toggle Blizzard Edit Mode outside combat."},
+    {"/what keybind  |  /kb","Toggle Blizzard Quick Keybind Mode outside combat."},
+    {"/what cdm  |  /cdm  |  /wa","Toggle Blizzard Cooldown Manager settings outside combat. /wa is available only when WeakAuras is not loaded."},
+    {"/what reload  |  /rl","Reload the UI."},
+    {"/what pull [seconds]  |  /pull [seconds]","Start a pull countdown outside combat. Omit seconds to use the configured duration; use 0 to cancel. Shortcut aliases are registered only when another addon has not claimed them."},
+  }},
+  {"Waypoints",{
+    {"/what way [zone or mapID] <x> <y> [title]","Place and track a waypoint, using the current zone when omitted. Aliases: /zway and /way with the same arguments. /way is available when unclaimed. Uses Zygor when that integration is enabled."},
+    {"/what clearway  |  /cway  |  /clearway","Clear the active waypoint, or Zygor waypoints when preferred. /clearway is available when unclaimed."},
+  }},
+  {"Inventory Manager",{
+    {"/what inventory","Toggle Inventory Manager."},
+    {"/what junk","Toggle Inventory Manager on its Junk tab."},
+    {"/what warbank","Toggle Inventory Manager on its Deposits tab."},
+    {"/what restock","Toggle Inventory Manager on its Restocking tab."},
+    {"/what gold","Toggle Inventory Manager on its Gold tab."},
+    {"/what auctionmail","Toggle Inventory Manager on its Auction Mail tab."},
+  }},
+  {"Auto Quest",{
+    {"/what autoquest","Print Auto Quest command help."},
+    {"/what autoquest status","Report Auto Quest's saved setting, floating checkbox, module and quest listener status."},
+    {"/what autoquest list","List NPCs excluded from Auto Quest."},
+    {"/what autoquest ignore [NPC ID]","Exclude an NPC from Auto Quest on all characters. Omit the ID to use your target."},
+    {"/what autoquest allow [NPC ID]","Remove an NPC's Auto Quest exclusion. Omit the ID to use your target."},
+  }},
+  {"Currency",{
+    {"/what currency","Open Currency settings."},
+    {"/what currency show","Show the currency display until your resting state changes."},
+    {"/what currency hide","Hide the currency display until your resting state changes."},
+    {"/what currency toggle","Toggle the currency display until your resting state changes."},
+    {"/what currency auto","Return the currency display to automatic visibility."},
+  }},
+  {"Action Bar Profiles",{
+    {"/what barprofiles","Print Action Bar Profiles status and any issues."},
+    {"/what barprofiles enable","Enable Action Bar Profiles."},
+    {"/what barprofiles disable","Disable Action Bar Profiles."},
+    {"/what barprofiles main","Assign this character as the main source for the current specialization."},
+    {"/what barprofiles save","Save the current main's action bars, keybinds and macros now."},
+    {"/what barprofiles apply","Request application of the configured main setup, with confirmation when required."},
+    {"/what barprofiles recover","Recreate missing macros from the current saved main profile."},
+    {"/what barprofiles recoverprevious","Recreate missing macros from the previous saved main profile."},
+    {"/what barprofiles previous","Restore the previous saved version on the main and save it as the current version."},
+  }},
+  {"Interface Sync",{
+    {"/what interfacesync","Print Interface Sync status and any issues."},
+    {"/what interfacesync apply","Apply shared interface settings to this character."},
+    {"/what interfacesync save","Capture eligible interface settings from this character."},
+    {"/what interfacesync camera","Capture Whutevr's camera settings on Tichondrius and apply shared settings. Requires a safe state outside combat, vehicles, flight and pet battles."},
+  }},
+  {"Professions",{
+    {"/profs  |  /whatevrprofs  |  /what profs","Open Professions settings. Use any of these prefixes with the profession commands below. The Professions module must be enabled."},
+    {"/profs help","Print profession command help."},
+    {"/profs <item>","Add a usable item button. Supply an item ID or shift-click an item link."},
+    {"/profs <item> glow <count>","Set the glow threshold for one usable item button."},
+    {"/profs remove <item>","Remove one usable item button."},
+    {"/profs status","List usable item buttons, their counts and glow thresholds, and the empty-button setting."},
+    {"/profs clear","Remove all usable item buttons."},
+    {"/profs show  |  /profs hide","Enable usable item buttons while resting, or hide them."},
+    {"/profs show empty  |  /profs hide empty","Show or hide usable item buttons whose item count is zero."},
+    {"/profs reagents","Toggle the reagent tracker window."},
+    {"/profs open","Toggle all profession tracker windows."},
+    {"/profs concentration","Open the Concentration tracker."},
+    {"/profs dundun","Open the Shard of Dundun tracker."},
+    {"/profs fused","Open the Fused Vitality tracker."},
+    {"/profs launcher show","Enable the floating profession launcher while resting."},
+    {"/profs launcher hide","Hide the floating profession launcher."},
+    {"/profs scan","Save the current character's profession snapshot and refresh visible trackers."},
+    {"/profs reset","Clear saved profession tracker snapshots."},
+    {"/profs unhide","Restore hidden profession tracker rows."},
+  }},
+  {"Stack Tracker",{
+    {"/stacktrack [help]","Print Stack Tracker command help. Requires the Stack Tracker module."},
+    {"/stacktrack <item>","Track an item by item ID or shift-clicked item link."},
+    {"/stacktrack status","Print the tracked item, its count and the count scope."},
+    {"/stacktrack clear","Stop tracking the current item."},
+    {"/stacktrack show  |  /stacktrack hide","Show or hide the tracked-item button."},
+    {"/stacktrack settings","Open Stack Tracker settings."},
+  }},
+}
+
+local function CreateCommandsCategory(root)
+  local api=core.SettingsAPI
+  local category=api.RegisterVerticalLayoutSubcategory(root,"/Commands")
+  for _,section in ipairs(commandSections) do
+    local header=api.CreateHeader(category,section[1])
+    header.layoutColumnFlow=true
+    for _,command in ipairs(section[2]) do api.CreateText(category,command[1],command[2]) end
+  end
+  return category
+end
+
 function panel:GetDisplayPages()
   self.pageCache=self.pageCache or {}
   local pages,root,unknown={},nil,{}
   for _,category in ipairs(self.categories) do
     if not category.parent then root=category end
   end
+  if root and not self.commandsCategory then self.commandsCategory=CreateCommandsCategory(root) end
   for _,definition in ipairs(definitions) do
     local key,name=unpack(definition)
     local page=self.pageCache[key]
@@ -818,6 +928,7 @@ function panel:GetDisplayPages()
               header.layoutFullWidth=originalHeader and originalHeader.layoutFullWidth
               header.layoutColumnFlow=originalHeader and originalHeader.layoutColumnFlow
               header.layoutBalancedColumns=originalHeader and originalHeader.layoutBalancedColumns
+              header.layoutSingleColumn=originalHeader and originalHeader.layoutSingleColumn
               if key=="inventory" then
                 if source.name=="Inventory Automation" then header.layoutFullWidth=true end
                 header.layoutCompact=source.name~="Inventory Automation"

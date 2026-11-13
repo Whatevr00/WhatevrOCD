@@ -27,7 +27,7 @@ Existing settings, defaults, and enabled states must remain unchanged by layout.
 ## Sidebar organization
 
 The settings registry retains feature-owned categories and their IDs. The sidebar
-combines their sections into twelve pages; existing numeric links open the new page
+combines their sections into pages by task; existing numeric links open the new page
 and scroll to the original feature's section. No settings or storage keys move.
 
 | Page | Contents |
@@ -39,17 +39,22 @@ and scroll to the original feature's section. No settings or storage keys move.
 | Combat & HUD | Indicators, durability and mana displays, pet reminders, keystone automation, BigWigs integration |
 | Tooltips | Unit details, styling, realm information, Group Finder flags, chat-link tooltips, IDs |
 | Auto Potion | Macro status and potion selection/priorities |
+| Auto Flask | Macro status, default flask priorities, and optional spec overrides |
 | Currency | Currency display and per-currency controls |
 | Inventory Manager | Inventory Manager, junk, deposits, gold, Auction Mail |
 | Stack Tracker | Tracked auras, stack thresholds, and display settings |
 | Compatibility Checks | Overlapping features from other addons |
+| /Commands | Read-only command reference, including aliases, arguments, and feature requirements |
 | Modules | Module enable switches |
 
 Small sidebar gaps separate Auto Potion and Compatibility Checks from the preceding groups.
 
 Use **Jump to section** for individual features on the combined pages. Currency,
 Tooltips, and Audio retain separate pages because their detailed controls warrant
-dedicated space. Auto Potion also keeps its own page. Smaller related features and inventory sub-tabs stay grouped.
+dedicated space. Auto Potion and Auto Flask also keep their own pages. Smaller related features and inventory sub-tabs stay grouped.
+
+Ordered editors can set `layoutSingleColumn` on their section header to keep
+priority rows vertical even when the settings window has room for two columns.
 
 Inventory Manager keeps its shortcut full width, then packs its sections into
 the shorter of two columns. Its export buttons and item-level editor fit within

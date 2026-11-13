@@ -19,7 +19,7 @@ end
 function domains:Set(name,key,value) self.values[name]=self.values[name] or {};self.values[name][key]=value end
 function domains:Apply() return true end
 core.FeatureDomains=domains
-for _,file in ipairs({"WhatevrDurabilityWarning.lua","WhatevrHealerMana.lua","WhatevrTooltipDetails.lua","WhatevrUnitTooltips.lua"}) do
+for _,file in ipairs({"WhatevrCache.lua","WhatevrDurabilityWarning.lua","WhatevrHealerMana.lua","WhatevrTooltipDetails.lua","WhatevrUnitTooltips.lua","WhatevrCollectionStatus.lua"}) do
   assert(loadfile(file))("WhatevrOCD",core)
 end
 assert(loadfile("WhatevrFeatureDomains_options.lua"))("WhatevrOCD",core)
@@ -45,13 +45,15 @@ for _,page in ipairs(panel.categories) do
 end
 local tooltipHeaders=0
 for _,row in ipairs(tooltipPage.rows) do if row.kind=="header" then tooltipHeaders=tooltipHeaders+1 end end
-assert(tooltipHeaders==2 and tooltipPage.rows[1].layoutFullWidth and tooltipPage.rows[1].layoutColumnFlow,
-  "Tooltips must use one full-width inset with controls flowing down its columns")
+assert(tooltipHeaders==3 and tooltipPage.rows[1].layoutFullWidth and tooltipPage.rows[1].layoutColumnFlow,
+  "Tooltips must retain their column flow and add a separate collection-status section")
 local function Row(domain,key) return assert(controls[("WHATEVROCD_%s_%s"):format(domain,key):upper()]) end
 assert(tooltipSections.WHATEVROCD_BLIZZARDUI_CHATLINKTOOLTIPS=="Enhance Tooltip Details","chat link tooltips must live in Unit Tooltips")
 assert(tooltipSections.WHATEVROCD_TOOLTIPDETAILS_COLOUREDNAMES=="Enhance Tooltip Details","guild coloring must live in the Unit Tooltips inset")
 assert(tooltipSections.WHATEVROCD_TOOLTIPDETAILS_LFGTOOLTIP=="Group Finder" and tooltipSections.WHATEVROCD_TOOLTIPDETAILS_LFGFLAGS=="Group Finder",
   "Group Finder controls must share their own section")
+assert(tooltipSections.WHATEVROCD_COLLECTIONSTATUS_ENABLED=="Collection Status" and tooltipSections.WHATEVROCD_COLLECTIONSTATUS_DECOR=="Collection Status",
+  "collection tooltips need their own section independent of unit tooltip enhancements")
 assert(Row("tooltipDetails","colouredNames").alignWith==Row("tooltipDetails","enabled"),"guild coloring must align with other top-level checkboxes")
 for _,key in ipairs({"mountableIndicator","mountHideWhenMounted","mountHideInCombat"}) do
   assert(combatSections[("WHATEVROCD_COMBATINDICATORS_%s"):format(key):upper()]=="Mountable Area Indicator",
@@ -59,6 +61,10 @@ for _,key in ipairs({"mountableIndicator","mountHideWhenMounted","mountHideInCom
 end
 local function Set(domain,key,value) Row(domain,key).data.setting:SetValue(value) end
 local function Enabled(domain,key) return Row(domain,key):IsEnabled() end
+Set("collectionStatus","enabled",false)
+assert(not Enabled("collectionStatus","decor"),"decor ownership must follow collection tooltips")
+Set("collectionStatus","enabled",true)
+assert(Enabled("collectionStatus","decor"),"collection tooltip re-enablement must restore the decor control")
 for _,key in ipairs({"autoConfirmDecorPurchases","autoConfirmHighCostPurchases","autoConfirmTradeTimerRemoval","fillDeleteConfirmation"}) do
   assert(purchaseSection[("WHATEVROCD_AUTOMATION_%s"):format(key):upper()]=="Automations",
     "purchase confirmations and item automation must share the Automations inset")

@@ -16,6 +16,8 @@ local function Domain(domain,key)
   return core.FeatureDomains and core.FeatureDomains:IsEnabled(domain,key)==true or false
 end
 local function Setting(root,key)
+  -- Equipment status tooltips have no master switch in CanIMogIt.
+  if root=="CanIMogIt" and key=="equipmentTooltips" then return true end
   local db=root=="EnhanceQoL" and Profile() or root=="EnhanceQoLPrivate" and _G.EnhanceQoLDBPrivate
     or root=="Leatrix" and _G.LeaPlusDB or root=="Plumber" and _G.PlumberDB
   if type(db)~="table" then return nil end
@@ -39,6 +41,9 @@ local function Active()
   return core.InventoryManager and core.InventoryManager:IsEnabled()
 end
 local definitions={
+  {"Appearance collection tooltips","CanIMogIt","CanIMogIt","equipmentTooltips","Disable Can I Mog It? and reload to use WhatevrOCD's collection tooltips",function()
+    return core.CollectionStatus and core.CollectionStatus:IsActive()==true
+  end},
   {"Healer mana display","EnhanceQoL","EnhanceQoL","groupToolsHealerManaEnabled","Group Tools > Healer Mana",function() return Domain("healerMana","enabled") end},
   {"Pull countdown command","EnhanceQoL","EnhanceQoL","enablePullTimerSlashCommand","System > Pull timer slash command",function() return Domain("shortcuts","pullTimer") end},
   {"Combat self-highlight","EnhanceQoL","EnhanceQoL","combatSelfHighlight","UI & Input > Combat self-highlight",function() return Domain("qualityOfLife","combatSelfHighlight") end},

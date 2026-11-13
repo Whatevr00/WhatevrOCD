@@ -437,7 +437,7 @@ local function SlashHandler(message)
     PrintMessage("/stacktrack clear - Stop tracking")
     PrintMessage("/stacktrack show - Show button")
     PrintMessage("/stacktrack hide - Hide button")
-    PrintMessage("/stacktrack config - Open WhatevrOCD Stack Tracker settings")
+    PrintMessage("/stacktrack settings - Open WhatevrOCD Stack Tracker settings")
   elseif command == "status" then
     if trackedItemID then
       PrintMessage("Tracking: " .. (trackedItemName or trackedItemID))
@@ -451,7 +451,7 @@ local function SlashHandler(message)
     GetDatabase().showButton = command == "show"
     UpdateButtonVisibility()
     RefreshSettings()
-  elseif command == "config" or command == "options" or command == "settings" then
+  elseif command == "settings" then
     OpenSettingsPanel()
   else
     local itemID = core:ParseItemID(message)

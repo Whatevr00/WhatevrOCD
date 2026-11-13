@@ -28,6 +28,19 @@ Check(core:ParseItemID("|Hitem:321:0|h[Test]|h") == 321, "core item parsing must
 Check(core:ParseItemID(math.huge) == nil and core:ParseItemID(-math.huge) == nil
   and core:ParseItemID(0/0) == nil and core:ParseItemID(string.rep("9", 400)) == nil,
   "item IDs must reject non-finite numbers and overflowing numeric strings")
+local itemSet = { [123]=true, [456]=false, [789]=1, ["123"]=true,
+  [0]=true, [-1]=true, [1.5]=true, [math.huge]=true, [-math.huge]=true }
+Check(core:ValidateItemSet(itemSet) == itemSet and itemSet[123] == true and next(itemSet, 123) == nil,
+  "saved item validation must preserve table identity and only retain positive integer IDs with true values")
+for _, malformed in ipairs({false, 1, "invalid"}) do
+  Check(next(core:ValidateItemSet(malformed)) == nil, "malformed item sets must become empty tables")
+end
+Check(next(core:ValidateItemSet(nil)) == nil, "missing item sets must become empty tables")
+local settingsToPrune = { enabled=true, threshold=12, items={}, obsolete=true }
+core:PruneDatabaseTable(settingsToPrune, { enabled=false, threshold=0, items={} })
+Check(settingsToPrune.enabled == true and settingsToPrune.threshold == 12
+  and type(settingsToPrune.items) == "table" and settingsToPrune.obsolete == nil,
+  "defaults-based pruning must preserve false-default settings and their saved values")
 local safeObject={ Read=function() return "visible",nil,{ secret=true } end }
 Check(core.SafeMethod(safeObject,"Read") == false,"safe object calls must reject secret values in any return position")
 Check(core.SafeField({ value={ secret=true } },"value") == false,"safe field reads must reject secret values")

@@ -1,0 +1,216 @@
+<div id="auto-flask-plan" class="viz-dotted-background">
+  <section class="af-window" aria-label="Auto Flask Settings Preview">
+    <header class="af-page-header">
+      <h2>Auto Flask</h2>
+      <span class="af-muted">Planning Preview</span>
+    </header>
+    <section class="af-inset" aria-label="Macro Status">
+      <div class="af-section-header">
+        <label class="af-check"><input id="af-enabled" type="checkbox" checked> Enable Auto Flask</label>
+      </div>
+      <div class="af-body">
+        <div class="af-summary"><span>Active Spec: <strong id="af-active">Blood</strong></span><span>Priorities: <strong id="af-source">Blood Override</strong></span></div>
+        <div class="af-selection" aria-live="polite"><span class="af-macro">AutoFlask</span><strong id="af-selected">Crit Flask (Rank 2)</strong><span id="af-count" class="af-muted">8 In Bags</span></div>
+        <div id="af-status" class="af-state">Ready</div>
+      </div>
+    </section>
+    <section class="af-inset" aria-label="Flask Priorities">
+      <div class="af-section-header">Flask Priorities</div>
+      <div class="af-body">
+        <div class="af-edit-line">
+          <label for="af-editor">Edit Priorities For</label>
+          <select id="af-editor"><option value="default">Default (All Specs)</option value="blood" selected>Blood</option><option value="frost">Frost</option><option value="unholy">Unholy</option></select>
+        </div>
+        <div class="af-override-line" id="af-override-line">
+          <label class="af-check"><input id="af-custom" type="checkbox" checked> Use Custom Priorities For This Spec</label>
+          <button id="af-copy" type="button">Copy Default</button>
+        </div>
+        <div class="af-list-meta"><span id="af-mode">Blood Custom Priorities</span><span class="af-muted">In Bags</span></div>
+        <div id="af-items"></div>
+      </div>
+    </section>
+    <footer class="af-footer">Example: Death Knight · Illustrative Flask Names And Counts</footer>
+  </section>
+</div>
+<style>
+  #auto-flask-plan { padding: 10px; }
+  #auto-flask-plan .af-window {
+    --af-bg: light-dark(#efebe3, #211f1b);
+    --af-inset: light-dark(#faf7f1, #1e1d19);
+    --af-text: light-dark(#29251c, #f1eee6);
+    --af-muted: light-dark(#655c4d, #aaa396);
+    --af-gold: light-dark(#775619, #ffd100);
+    --af-line: light-dark(#c8b58d, #6f5d36);
+    --af-control: light-dark(#f3eee4, #302c23);
+    --af-green: light-dark(#2c6536, #95d69c);
+    color-scheme: light dark;
+    color: var(--af-text); background: var(--af-bg);
+    font: 14px/1.5 Arial, sans-serif; padding: 18px; border: 1px solid var(--af-line); border-radius: 5px;
+    display: grid; gap: 16px;
+  }
+  #auto-flask-plan * { box-sizing: border-box; }
+  #auto-flask-plan .af-page-header { display: grid; gap: 2px; padding-right: 80px; }
+  #auto-flask-plan h2 { font: 500 21px/1.4 Arial, sans-serif; color: var(--af-gold); margin: 0; }
+  #auto-flask-plan .af-muted, #auto-flask-plan .af-footer { color: var(--af-muted); }
+  #auto-flask-plan .af-page-header > span, #auto-flask-plan .af-footer { font-size: 12px; }
+  #auto-flask-plan .af-inset { background: var(--af-inset); border: 1px solid var(--af-line); padding: 14px; }
+  #auto-flask-plan .af-section-header { color: var(--af-gold); font-size: 17px; font-weight: 500; border-bottom: 1px solid var(--af-line); padding-bottom: 9px; }
+  #auto-flask-plan .af-body { display: grid; gap: 12px; padding-top: 12px; }
+  #auto-flask-plan .af-check { display: flex; gap: 8px; align-items: center; }
+  #auto-flask-plan input { width: 17px; height: 17px; flex: 0 0 17px; margin: 0; accent-color: var(--af-gold); }
+  #auto-flask-plan .af-summary { display: flex; gap: 6px 24px; flex-wrap: wrap; }
+  #auto-flask-plan strong { font-weight: 500; }
+  #auto-flask-plan .af-selection { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+  #auto-flask-plan .af-macro { color: var(--af-gold); font-weight: 500; }
+  #auto-flask-plan .af-state { color: var(--af-green); }
+  #auto-flask-plan .af-state[data-state="waiting"] { color: var(--af-gold); }
+  #auto-flask-plan .af-edit-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+  #auto-flask-plan select, #auto-flask-plan button { background: var(--af-control); color: var(--af-text); border: 1px solid var(--af-line); border-radius: 3px; font: inherit; }
+  #auto-flask-plan select { padding: 6px 10px; max-width: 100%; }
+  #auto-flask-plan button { padding: 5px 9px; min-height: 32px; }
+  #auto-flask-plan button:disabled { opacity: .38; }
+  #auto-flask-plan .af-override-line { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
+  #auto-flask-plan .af-list-meta { display: flex; justify-content: space-between; gap: 10px; color: var(--af-gold); padding-top: 3px; }
+  #auto-flask-plan .af-row { display: grid; grid-template-columns: minmax(0, 1fr) 28px 76px; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--af-line); }
+  #auto-flask-plan .af-item-label { display: flex; gap: 8px; align-items: center; min-width: 0; }
+  #auto-flask-plan .af-item-name { overflow-wrap: anywhere; }
+  #auto-flask-plan .af-number { color: var(--af-muted); }
+  #auto-flask-plan .af-stock { text-align: right; font-variant-numeric: tabular-nums; }
+  #auto-flask-plan .af-arrows { display: flex; gap: 4px; }
+  #auto-flask-plan .af-arrows button { width: 36px; }
+  #auto-flask-plan [hidden] { display: none !important; }
+  @media (max-width: 440px) {
+    #auto-flask-plan { padding: 5px; }
+    #auto-flask-plan .af-window { padding: 12px; }
+    #auto-flask-plan .af-inset { padding: 10px; }
+    #auto-flask-plan .af-row { grid-template-columns: minmax(0, 1fr) 24px; gap: 6px; }
+    #auto-flask-plan .af-arrows { grid-column: 1 / -1; justify-content: flex-end; }
+  }
+  @media (pointer: coarse) {
+    #auto-flask-plan button, #auto-flask-plan select { min-height: 44px; }
+    #auto-flask-plan select { font-size: 16px; }
+    #auto-flask-plan .af-arrows button { width: 44px; }
+    #auto-flask-plan .af-check, #auto-flask-plan .af-item-label { min-height: 44px; }
+    #auto-flask-plan .af-row { grid-template-columns: minmax(0, 1fr) 24px; }
+    #auto-flask-plan .af-arrows { grid-column: 1 / -1; justify-content: flex-end; }
+  }
+</style>
+<script>
+(() => {
+  const root = document.getElementById('auto-flask-plan');
+  const q = (id) => root.querySelector('#af-' + id);
+  const names = { blood: 'Blood', frost: 'Frost', unholy: 'Unholy' };
+  const catalog = {
+    crit2: { name: 'Crit Flask (Rank 2)', count: 8 },
+    haste2: { name: 'Haste Flask (Rank 2)', count: 4 },
+    haste1: { name: 'Haste Flask (Rank 1)', count: 12 },
+    mastery2: { name: 'Mastery Flask (Rank 2)', count: 0 }
+  };
+  const copy = (value) => JSON.parse(JSON.stringify(value));
+  const fresh = {
+    enabled: true, editor: 'blood', active: 'blood', stock: 'normal',
+    defaults: { order: ['haste2', 'haste1', 'crit2', 'mastery2'], disabled: ['mastery2'] },
+    specs: { blood: { useCustom: true, order: ['crit2', 'haste2', 'haste1', 'mastery2'], disabled: ['mastery2'] } }
+  };
+  let state = copy(fresh);
+  function restore(raw) {
+    const saved = raw?.privateContent ?? raw;
+    if (!saved || saved.version !== 1 || !saved.demo) return;
+    const candidate = saved.demo;
+    const validProfile = (p) => p && Array.isArray(p.order) && p.order.length === 4
+      && new Set(p.order).size === 4 && p.order.every((id) => Object.hasOwn(catalog, id))
+      && Array.isArray(p.disabled) && p.disabled.every((id) => Object.hasOwn(catalog, id));
+    if (!validProfile(candidate.defaults) || !candidate.specs || !Object.keys(candidate.specs).every((id) =>
+      Object.hasOwn(names, id) && validProfile(candidate.specs[id]) && typeof candidate.specs[id].useCustom === 'boolean')) return;
+    if (!Object.hasOwn(names, candidate.active) || !(candidate.editor === 'default' || Object.hasOwn(names, candidate.editor))) return;
+    if (!['normal', 'crit-missing', 'empty'].includes(candidate.stock) || typeof candidate.enabled !== 'boolean') return;
+    state = copy(candidate);
+  }
+  restore(window.openai?.widgetState);
+  function save() {
+    window.openai?.setWidgetState?.({
+      modelContent: { proposal: 'Default priorities with optional account-wide spec overrides', exampleActiveSpec: names[state.active], exampleEditor: state.editor },
+      privateContent: { version: 1, demo: copy(state) }
+    })?.catch(() => {});
+  }
+  function profile(id) {
+    return state.specs[id]?.useCustom ? state.specs[id] : state.defaults;
+  }
+  function count(id) {
+    return state.stock === 'empty' || (state.stock === 'crit-missing' && id === 'crit2') ? 0 : catalog[id].count;
+  }
+  function render() {
+    q('enabled').checked = state.enabled;
+    q('editor').value = state.editor;
+    q('active').textContent = names[state.active];
+    const runtime = profile(state.active);
+    const activeCustom = !!state.specs[state.active]?.useCustom;
+    q('source').textContent = activeCustom ? names[state.active] + ' Override' : 'Default';
+    const allowed = runtime.order.filter((id) => !runtime.disabled.includes(id));
+    const selected = allowed.find((id) => count(id) > 0);
+    q('selected').textContent = selected ? catalog[selected].name : allowed.length ? catalog[allowed[0]].name : 'No Flasks Enabled';
+    q('count').textContent = selected ? count(selected) + ' In Bags' : '';
+    q('status').textContent = !state.enabled ? 'Module Disabled' : selected ? 'Ready' : allowed.length ? 'No Allowed Flasks In Bags' : 'No Flasks Enabled';
+    q('status').dataset.state = state.enabled && selected ? 'ready' : 'waiting';
+    const isDefault = state.editor === 'default';
+    const custom = !isDefault && !!state.specs[state.editor]?.useCustom;
+    const editable = state.enabled && (isDefault || custom);
+    q('editor').disabled = !state.enabled;
+    q('override-line').hidden = isDefault;
+    q('custom').checked = custom;
+    q('custom').disabled = !state.enabled;
+    q('copy').disabled = !editable;
+    q('mode').textContent = isDefault ? 'Default Priorities' : custom ? names[state.editor] + ' Custom Priorities' : 'Using Default Priorities';
+    const editing = isDefault ? state.defaults : profile(state.editor);
+    q('items').replaceChildren();
+    editing.order.forEach((id, index) => {
+      const row = document.createElement('div'); row.className = 'af-row';
+      const label = document.createElement('label'); label.className = 'af-item-label';
+      const check = document.createElement('input'); check.type = 'checkbox'; check.checked = !editing.disabled.includes(id); check.disabled = !editable;
+      check.addEventListener('change', () => {
+        editing.disabled = check.checked ? editing.disabled.filter((key) => key !== id) : [...editing.disabled, id];
+        render(); save();
+      });
+      const text = document.createElement('span'); text.className = 'af-item-name';
+      const rank = document.createElement('span'); rank.className = 'af-number'; rank.textContent = (index + 1) + '. ';
+      text.append(rank, catalog[id].name); label.append(check, text);
+      const stock = document.createElement('span'); stock.className = 'af-stock'; stock.textContent = count(id);
+      const arrows = document.createElement('div'); arrows.className = 'af-arrows';
+      [-1, 1].forEach((direction) => {
+        const button = document.createElement('button'); button.type = 'button'; button.textContent = direction < 0 ? '↑' : '↓';
+        button.setAttribute('aria-label', 'Move ' + catalog[id].name + (direction < 0 ? ' Up' : ' Down'));
+        button.disabled = !editable || index + direction < 0 || index + direction >= editing.order.length;
+        button.addEventListener('click', () => {
+          [editing.order[index], editing.order[index + direction]] = [editing.order[index + direction], editing.order[index]];
+          render(); save();
+        });
+        arrows.append(button);
+      });
+      row.append(label, stock, arrows); q('items').append(row);
+    });
+  }
+  q('enabled').addEventListener('change', () => { state.enabled = q('enabled').checked; render(); save(); });
+  q('editor').addEventListener('change', () => { state.editor = q('editor').value; render(); save(); });
+  q('custom').addEventListener('change', () => {
+    if (state.editor === 'default') return;
+    if (!state.specs[state.editor]) state.specs[state.editor] = { ...copy(state.defaults), useCustom: false };
+    state.specs[state.editor].useCustom = q('custom').checked; render(); save();
+  });
+  q('copy').addEventListener('click', () => {
+    if (state.editor === 'default') return;
+    state.specs[state.editor] = { ...copy(state.defaults), useCustom: true }; render(); save();
+  });
+  window.addEventListener('openai:set_globals', (event) => {
+    restore(event.detail?.globals?.widgetState); render();
+  });
+  render();
+  if (globalThis.Tweak) {
+    const simulation = { active: state.active, stock: state.stock };
+    const tweak = new Tweak({ container: root.querySelector('.af-window'), onChange: () => {
+      state.active = simulation.active; state.stock = simulation.stock; render(); save();
+    } });
+    tweak.addSelect(simulation, 'active', { label: 'Example Active Spec', options: Object.entries(names).map(([value, label]) => ({value, label})) });
+    tweak.addSelect(simulation, 'stock', { label: 'Example Bag Stock', options: [{label: 'Normal Stock', value: 'normal'}, {label: 'Crit Flask Missing', value: 'crit-missing'}, {label: 'No Flasks', value: 'empty'}] });
+  }
+})();
+</script>

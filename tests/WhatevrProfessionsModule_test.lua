@@ -60,32 +60,47 @@ end
 function api.CreateElementInitializer(_,data) return {data=data} end
 function api.RegisterAddOnCategory(category) api.category=category end
 function api.OpenToCategory(id) api.opened=id end
-local module
+local module,profsCommand
 local core={SettingsAPI=api,SettingsPanel={GetLayout=function() return {AddInitializer=function(_,row) rows[#rows+1]=row end} end},
     SettingsHelpers={AddHeader=function() return {} end},GetRootCategory=function() return {} end,
     RegisterDatabaseRootKey=function(_,scope,key) assert(scope=="account" and key=="professions") end,
     RegisterModule=function(_,id,value) assert(id=="professions");module=value end,
-    RegisterSlashSubcommand=function() end,RunProtected=function(_,_,_,fn) fn() end}
+    RegisterSlashSubcommand=function(_,command,handler) assert(command=="profs");profsCommand=handler end,RunProtected=function(_,_,_,fn) fn() end}
 WhatevrOCDDB={}
 assert(loadfile("WhatevrProfessions.lua"))("WhatevrOCD",core)
 assert(module.defaultEnabled and not core.Professions.IsRuntimeEnabled())
 module:OnEnable()
 assert(not WhatevrOCDDB.professions,"data import must wait until legacy saved variables have loaded")
 local legacy={useItems={{itemID=123,glowCount=4}},professionTracker={launcherButton={hidden=true}},
-    reagentTracker={enabled=false,characters={legacy={trackerCollapsed=true}}}}
-WhatevrOCDDB.professions={reagentTracker={enabled=true,characters={current={trackerCollapsed=false}}}}
+    reagentTracker={enabled=false,characters={legacy={trackerCollapsed=true}}},
+    auctionMailItems={456},obsolete={large="old data"},itemButtonPos={"CENTER","CENTER",12,34}}
+WhatevrOCDDB.professions={reagentTracker={enabled=true,characters={current={trackerCollapsed=false}}},
+    auctionMailRecipient="Old-Realm",obsolete=true,useItemIDs={999}}
 WhatevrProfsDB=legacy
 assert(loadfile("local-addons/WhatevrProfs/WhatevrProfs.lua"))()
 standaloneLoaded=true;loggedIn=true
 frames[1].scripts.OnEvent(frames[1],"PLAYER_LOGIN")
 assert(core.Professions.IsRuntimeEnabled() and WhatevrOCDDB.professions.standaloneImported)
 assert(WhatevrOCDDB.professions.useItems[1].glowCount==4 and WhatevrOCDDB.professions~=legacy)
+assert(WhatevrOCDDB.professions.auctionMailItems==nil and WhatevrOCDDB.professions.auctionMailRecipient==nil
+    and WhatevrOCDDB.professions.obsolete==nil,"obsolete profession settings must not be imported or retained")
+assert(WhatevrOCDDB.professions.useItemIDs==nil and WhatevrOCDDB.professions.itemButtonPos[3]==12,
+    "canonical useItems must replace duplicate item IDs while preserving button positions")
+assert(legacy.auctionMailItems[1]==456 and legacy.obsolete.large=="old data",
+    "cleanup must preserve the standalone database for other feature migrations")
 assert(WhatevrOCDDB.professions.reagentTracker.characters.legacy.trackerCollapsed)
 assert(WhatevrOCDDB.professions.reagentTracker.enabled and WhatevrOCDDB.professions.reagentTracker.characters.current,
     "import must merge old character data while preserving existing module preferences")
 core.Professions.SetHideEmptyItems(true)
 assert(WhatevrOCDDB.professions.itemHideEmpty and not legacy.itemHideEmpty,"new preferences must not rewrite the legacy data")
 assert(api.category.name=="Professions" and #rows==1,"settings must belong to WhatevrOCD")
+profsCommand("profs")
+assert(api.opened=="Professions","/what profs must open profession settings without passing its own prefix")
+profsCommand("  profs hide empty  ")
+assert(WhatevrOCDDB.professions.itemHideEmpty,"/what profs must forward only the trimmed arguments")
+profsCommand("profs show empty")
+assert(not WhatevrOCDDB.professions.itemHideEmpty,"/what profs subcommands must reach the profession handler")
+core.Professions.SetHideEmptyItems(true)
 rows[1]:InitFrame(Frame())
 assert(WhatevrProfsItemButton1:IsShown())
 combat=true

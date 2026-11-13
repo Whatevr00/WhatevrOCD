@@ -38,19 +38,6 @@ local function newCharacterDB()
   }
 end
 
-local function validateItemSet(itemSet)
-  if type(itemSet) ~= "table" then
-    return {}
-  end
-
-  for itemID, selected in pairs(itemSet) do
-    if type(itemID) ~= "number" or itemID < 1 or itemID % 1 ~= 0 or selected ~= true then
-      itemSet[itemID] = nil
-    end
-  end
-  return itemSet
-end
-
 function bankDeposit:InitializeStore()
   if accountDB and characterDB then
     return
@@ -75,8 +62,8 @@ function bankDeposit:InitializeStore()
   if type(accountDB.warbandEnabled) ~= "boolean" then
     accountDB.warbandEnabled = true
   end
-  accountDB.warbandItems = validateItemSet(accountDB.warbandItems)
-  characterDB.personalItems = validateItemSet(characterDB.personalItems)
+  accountDB.warbandItems = core:ValidateItemSet(accountDB.warbandItems)
+  characterDB.personalItems = core:ValidateItemSet(characterDB.personalItems)
   core:PruneDatabaseTable(accountDB, {
     personalEnabled=true,
     warbandEnabled=true,

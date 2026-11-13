@@ -71,4 +71,31 @@ character = core.FavoriteContacts.Store:GetContactByID(characterID)
 Check(character.icon == 987654 and character.note == "Tank" and character.customIcon == true,
   "edited character icons and notes must survive automatic roster refreshes")
 
+local H = assert(loadfile("tests/helpers/InventoryHarness.lua"))()
+WhatevrProfsDB = nil
+WhatevrOCDDB.auctionMail = {
+  enabled=true, recipient=" Auctioneer-Realm ", migrated="invalid", obsolete=true,
+  items={ [100]=true, [200]=false, ["300"]=true },
+  ignored={
+    ["Player-Realm"]={ [100]=true, [200]=false },
+    ["Empty-Realm"]={}, ["Invalid-Realm"]={ bad=true }, broken=false,
+  },
+}
+-- Reload just the store feature so it reads the saved data above.
+H.core.databaseRootKeys.account.auctionMail = nil
+assert(loadfile("WhatevrAuctionMail.lua"))("WhatevrOCD", H.core)
+local mail = H.core.AuctionMail
+local settings = mail:GetSettings()
+Check(settings.enabled and settings.recipient == "Auctioneer-Realm" and settings.items[100],
+  "Auction Mail cleanup must preserve current settings")
+Check(settings.obsolete == nil and settings.migrated == nil and settings.items[200] == nil and settings.items["300"] == nil,
+  "Auction Mail must prune obsolete fields and malformed item entries")
+Check(settings.ignored["Player-Realm"][100] and settings.ignored["Player-Realm"][200] == nil
+  and settings.ignored["Empty-Realm"] == nil and settings.ignored["Invalid-Realm"] == nil and settings.ignored.broken == nil,
+  "Auction Mail cleanup must preserve valid exclusions and discard empty or malformed containers")
+WhatevrProfsDB = { auctionMailItems={400}, auctionMailRecipient="Stale-Realm" }
+mail:MigrateLegacy()
+Check(settings.migrated == true and settings.recipient == "Auctioneer-Realm" and not settings.items[400],
+  "late legacy imports must preserve current Auction Mail settings after cleanup")
+
 print("WhatevrSavedVariables tests passed")

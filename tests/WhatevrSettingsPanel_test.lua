@@ -371,3 +371,48 @@ assert(parent.frame.control:GetChecked()==parent.data.setting:GetValue() and sli
   "externally changed widget state must still be restored")
 assert(slider.frame.control:IsEnabled()==(slider:IsEnabled() and true or false) and writes==savedWrites,
   "visual refreshes must preserve enable state without writing saved values")
+
+-- Spec selections share a row, grey out with their parent, and gate only
+-- the backup button while the status text continues to refresh in place.
+do
+  local page=API.RegisterVerticalLayoutSubcategory(root,"Action Bars")
+  local mainEnabled=false
+  local chosen={[250]=false,[251]=true,[252]=false}
+  local master=core.SettingsHelpers:AddCheckbox(page,"TEST_MAIN_SPECS","Use This Character as Main for Specs",false,
+    function() return mainEnabled end,function(value) mainEnabled=value end)
+  local entries={}
+  for index,name in ipairs({"Blood","Frost","Unholy"}) do
+    local specID=249+index
+    entries[#entries+1]={id="TEST_SPEC_"..specID,label=name,get=function() return chosen[specID] end,
+      set=function(value) chosen[specID]=value end}
+  end
+  local specs=core.SettingsHelpers:AddCheckboxRow(page,entries)
+  specs:SetParentInitializer(master,function() return mainEnabled end)
+  local status="Blood: manual apply; last backup: Nov 07 14:35."
+  local inline=core:AddSettingsSummary(page,function() return status end)
+  local backups=0
+  local actions=core.SettingsHelpers:AddButtonRow(page,{leftText="Backup This Spec",leftEnabled=function() return mainEnabled and chosen[250] end,
+    leftCallback=function() backups=backups+1 end,rightText="Apply This Spec's Backup",rightEnabled=function() return true end,rightCallback=function() end})
+  API.OpenToCategory(page:GetID())
+  local checks=specs.frame.whatevrCheckboxRow
+  local controls=actions.frame.whatevrButtonRow
+  assert(#checks==3 and specs.frame.blocker:IsShown() and not checks[1]:IsEnabled() and not checks[2].hit:IsEnabled(),
+    "spec checkboxes and their labels must be disabled while the main parent is unchecked")
+  assert(not controls.left:IsEnabled() and controls.right:IsEnabled(),"backup enablement must not disable the neighboring apply button")
+  controls.left:Click();assert(backups==0,"a greyed-out backup button must ignore clicks")
+  assert(checks[1].point[3]==checks[2].point[3] and checks[2].point[3]==checks[3].point[3]
+    and checks[1].point[2]<checks[2].point[2] and checks[2].point[2]<checks[3].point[2],"spec choices must share a horizontal row when space permits")
+  master.frame.control:SetChecked(true);master.frame.control:Click()
+  assert(checks[1]:IsEnabled() and checks[2]:GetChecked() and not specs.frame.blocker:IsShown(),"enabling the parent must preserve selections and enable the whole spec row")
+  checks[1]:SetChecked(true);checks[1]:Click();checks[2].hit:Click()
+  assert(chosen[250] and not chosen[251] and not chosen[252] and controls.left:IsEnabled(),"spec controls must update their own independent values and refresh backup enablement")
+  controls.left:Click();assert(backups==1,"enabled backup actions must retain their callback")
+  status="Frost: main; last backup: Nov 07 14:36.\nA longer live status message can wrap without overlapping the controls below it."
+  Panel:RefreshValues()
+  assert(inline.frame.Title:GetText()==status and inline.frame:GetHeight()>=36,"inline status must refresh and resize without a status button")
+  master.frame.control:SetChecked(false);master.frame.control:Click()
+  checks[1].hit:Click()
+  assert(chosen[250] and not checks[1]:IsEnabled() and not controls.left:IsEnabled(),"disabling main mode must retain checked choices while blocking edits and backup clicks")
+  specs.frame:SetWidth(300);specs:InitFrame(specs.frame)
+  assert(specs:GetExtent()==114 and checks[2].point[3]<checks[1].point[3],"narrow settings panes must wrap the spec choices instead of clipping them")
+end

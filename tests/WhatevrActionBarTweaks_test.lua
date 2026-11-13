@@ -310,8 +310,13 @@ Check(b.icon.alpha == 0.10, "loss of control must work even without normal coold
 locState = nil
 cooldownState = {isActive=true, isOnGCD=false}
 remaining = 0
+cooldownReads = 0
 b.cooldown.scripts.OnCooldownDone(b.cooldown)
-Check(b.icon.alpha == 1 and b.icon.desaturation == 0, "completion must immediately restore the ready icon")
+b.cooldown.scripts.OnCooldownDone(b.cooldown)
+Check(cooldownReads == 0, "native cooldown completion must defer addon reads and styling until the callback returns")
+Check(#timers == 1, "completion callbacks must share one deferred refresh")
+Flush()
+Check(b.icon.alpha == 1 and b.icon.desaturation == 0, "queued completion must restore the ready icon")
 Check(b.alpha == 0.35, "cooldown completion must preserve external button fading")
 
 -- Count getter lookups, not just calls: even a cached property used to recheck

@@ -20,6 +20,13 @@ function Profs.RegisterProfessionLifecycle(enable,disable)
 end
 core:RegisterDatabaseRootKey("account","professions")
 
+-- Include old item formats until LoadComponents converts them to useItems.
+local DATABASE_KEYS={
+    standaloneImported=true,useItems=true,useItemIDs=true,useItemID=true,useItemName=true,
+    itemButtonPos=true,itemButtonHidden=true,itemHideEmpty=true,moxieAutoBuyEnabled=true,
+    professionTracker=true,reagentTracker=true,
+}
+
 local function Copy(value,seen)
     if type(value)~="table" then return value end
     seen=seen or {}
@@ -45,9 +52,16 @@ local function InitializeDatabase()
     if not root.standaloneImported then
         local legacy=_G.WhatevrProfsDB
         if type(legacy)=="table" then
-            ImportMissing(root,legacy)
+            for key,value in pairs(legacy) do
+                if DATABASE_KEYS[key] and key~="standaloneImported" then
+                    ImportMissing(root,{[key]=value})
+                end
+            end
             root.standaloneImported=true
         end
+    end
+    for key in pairs(root) do
+        if not DATABASE_KEYS[key] then root[key]=nil end
     end
     WhatevrProfsDB=root
 end
@@ -136,15 +150,7 @@ local function SaveUseItems()
         }
     end
 
-    if #useItems > 0 then
-        WhatevrProfsDB.useItemIDs = {}
-        for index, entry in ipairs(useItems) do
-            WhatevrProfsDB.useItemIDs[index] = entry.itemID
-        end
-    else
-        WhatevrProfsDB.useItemIDs = nil
-    end
-
+    WhatevrProfsDB.useItemIDs = nil
     WhatevrProfsDB.useItemID = nil
     WhatevrProfsDB.useItemName = nil
 end
@@ -619,6 +625,13 @@ local function SlashHandler(msg)
         Print("/whatevrprofs show           - Enable item buttons while resting")
         Print("/whatevrprofs hide           - Hide item buttons")
         Print("/whatevrprofs concentration|dundun|fused - Open a profession tracker")
+        Print("/whatevrprofs open           - Toggle all profession trackers")
+        Print("/whatevrprofs reagents       - Toggle the reagent tracker")
+        Print("/whatevrprofs launcher show  - Enable the launcher while resting")
+        Print("/whatevrprofs launcher hide  - Hide the launcher")
+        Print("/whatevrprofs scan           - Save this character's profession snapshot")
+        Print("/whatevrprofs reset          - Clear profession tracker snapshots")
+        Print("/whatevrprofs unhide         - Restore hidden profession tracker rows")
         return
     end
 
@@ -1991,18 +2004,18 @@ function Addon.HandleProfessionCommand(message)
     local command = message and message:match("^%s*(.-)%s*$") or ""
     local lower = command:lower()
 
-    if lower == "" or lower == "open" or lower == "show" then
+    if lower == "open" then
         ToggleAllWindows()
-    elseif lower == "concentration" or lower == "conc" then
+    elseif lower == "concentration" then
         OpenWindow("concentration")
-    elseif lower == "dundun" or lower == "shard" then
+    elseif lower == "dundun" then
         OpenWindow("dundun")
-    elseif lower == "fused" or lower == "vitality" then
+    elseif lower == "fused" then
         OpenWindow("fused")
-    elseif lower == "button hide" or lower == "launcher hide" then
+    elseif lower == "launcher hide" then
         HideLauncherButton()
         Print("Floating button hidden.")
-    elseif lower == "button show" or lower == "launcher show" or lower == "button" or lower == "launcher" then
+    elseif lower == "launcher show" then
         ShowLauncherButton()
         Print("Floating button enabled while resting.")
     elseif lower == "scan" then
@@ -2011,7 +2024,7 @@ function Addon.HandleProfessionCommand(message)
         Print("Current character snapshot saved.")
     elseif lower == "reset" then
         Addon.ClearProfessionSnapshots()
-    elseif lower == "show hidden" or lower == "unhide" or lower == "reset hidden" then
+    elseif lower == "unhide" then
         ClearHiddenRows()
         RefreshVisibleWindows()
         Print("Hidden tracker rows restored.")
@@ -3177,5 +3190,6 @@ startup:SetScript("OnEvent",function()
 end)
 core:RegisterModule(module.id,module)
 core:RegisterSlashSubcommand("profs",function(message)
-    if active and SlashCmdList.WHATEVRPROFS then SlashCmdList.WHATEVRPROFS(message or "") end
+    local arguments=type(message)=="string" and message:match("^%s*%S+%s*(.-)%s*$") or ""
+    if active and SlashCmdList.WHATEVRPROFS then SlashCmdList.WHATEVRPROFS(arguments or "") end
 end)

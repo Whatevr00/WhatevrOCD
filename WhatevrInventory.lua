@@ -237,21 +237,19 @@ function Mail:InitializeStore()
   store = type(WhatevrOCDDB.auctionMail) == "table" and WhatevrOCDDB.auctionMail or {}
   WhatevrOCDDB.auctionMail = store
   store.enabled = store.enabled == true
+  store.migrated = store.migrated == true or nil
   store.recipient = Trim(store.recipient)
-  store.items = type(store.items) == "table" and store.items or {}
+  store.items = core:ValidateItemSet(store.items)
   store.ignored = type(store.ignored) == "table" and store.ignored or {}
-  for id, value in pairs(store.items) do
-    if core:ParseItemID(id) ~= id or value ~= true then store.items[id] = nil end
-  end
   for character, items in pairs(store.ignored) do
     if type(character) ~= "string" or type(items) ~= "table" then store.ignored[character] = nil
     else
-      for id, value in pairs(items) do
-        if core:ParseItemID(id) ~= id or value ~= true then items[id] = nil end
-      end
+      core:ValidateItemSet(items)
+      if not next(items) then store.ignored[character] = nil end
     end
   end
   self:MigrateLegacy()
+  core:PruneDatabaseTable(store, { enabled=true, recipient=true, items=true, ignored=true, migrated=true })
 end
 function Mail:MigrateLegacy()
   local legacy = _G.WhatevrProfsDB

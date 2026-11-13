@@ -1418,3 +1418,297 @@ domains:RegisterController("tooltipDetails",{Initialize=Apply,Apply=Apply,Disabl
   end
   InitializeFeature(...)
 end
+
+do
+  local function InitializeFeature(...)
+-- BEGIN FEATURE: WhatevrCollectionStatus.lua
+-- Collection/source matching, binding colors, exceptions and icons adapted from
+-- Can I Mog It? 12.1.5-1 by RoseTwiddler/TorelTwiddler, Ami Yuy and gewoonnico.
+-- Whutevr's concise equipment + decor preset; no CanIMogIt runtime is required.
+local _, core = ...
+local domains = assert(core.FeatureDomains)
+local Read, Field, Method = core.SafeCallValues, core.SafeFieldValue, core.SafeMethod
+domains:RegisterDomain("collectionStatus", "collectionStatus", { enabled=true, decor=true })
+local Collection = {}
+core.CollectionStatus = Collection
+local events = CreateFrame("Frame")
+local entries, waiting = {}, {}
+local cache = core.CachePolicies:Register("tooltips.collections", entries, 512)
+local waitingCount = 0
+local states = setmetatable({}, { __mode="k" })
+local watched = setmetatable({}, { __mode="k" })
+local hooked, catalogSearcher
+local iconPath = "Interface\\AddOns\\WhatevrOCD\\Textures\\CollectionStatus\\"
+local SLOTS = {
+  INVTYPE_HEAD=true, INVTYPE_SHOULDER=true, INVTYPE_BODY=true, INVTYPE_CHEST=true,
+  INVTYPE_ROBE=true, INVTYPE_WAIST=true, INVTYPE_LEGS=true, INVTYPE_FEET=true,
+  INVTYPE_WRIST=true, INVTYPE_HAND=true, INVTYPE_CLOAK=true, INVTYPE_WEAPON=true,
+  INVTYPE_SHIELD=true, INVTYPE_2HWEAPON=true, INVTYPE_WEAPONMAINHAND=true,
+  INVTYPE_RANGED=true, INVTYPE_RANGEDRIGHT=true, INVTYPE_WEAPONOFFHAND=true,
+  INVTYPE_HOLDABLE=true, INVTYPE_TABARD=true,
+}
+local MISC_SLOTS = { INVTYPE_BODY=true, INVTYPE_TABARD=true, INVTYPE_HOLDABLE=true }
+local EXCEPTIONS = {
+  [133320]=false, [112450]=false, [119556]=false, [117106]=false,
+  [129714]=false, [150642]=false, [153810]=false, [162796]=false,
+  [119588]=false, [117138]=false, [129485]=false, [150658]=false,
+  [153842]=false, [162812]=false, [119585]=false, [117135]=false,
+  [129482]=false, [150655]=false, [153839]=false, [162809]=false,
+  [112462]=false, [134112]=true, [143539]=true,
+}
+
+function Collection:IsActive()
+  return domains:IsEnabled("collectionStatus", "enabled")
+    and Read(C_AddOns and C_AddOns.IsAddOnLoaded, "CanIMogIt") ~= true
+end
+
+local function Request(itemID)
+  if type(itemID) ~= "number" or waiting[itemID] or waitingCount >= 128 then return end
+  if type(C_Item and C_Item.RequestLoadItemDataByID) ~= "function" then return end
+  waiting[itemID], waitingCount = true, waitingCount + 1
+  if not core.SafeCall(C_Item.RequestLoadItemDataByID, itemID) then
+    waiting[itemID], waitingCount = nil, waitingCount - 1
+  end
+end
+
+function Collection:GetDecorOwnership(link)
+  local api = C_HousingCatalog
+  if not api or type(api.GetCatalogEntryInfoByItem) ~= "function" then return nil end
+  -- Legacy clients need a catalog searcher to populate ownership data after a
+  -- catalog reset. Retain one handle; do not run a whole-catalog search.
+  if not catalogSearcher then catalogSearcher = Read(api.CreateCatalogSearcher) end
+  local info = Read(api.GetCatalogEntryInfoByItem, link)
+  if not info then return nil end
+  local entryType = Field(info, "entryType") or Field(Field(info, "entryID"), "entryType")
+  local decorType = Enum and Enum.HousingCatalogEntryType and Enum.HousingCatalogEntryType.Decor or 1
+  if entryType ~= decorType then return nil end
+  -- Support the installed catalog shape and the newer aggregate variant counts.
+  local stored = Field(info, "totalNumStored") or Field(info, "quantity")
+  local placed = Field(info, "totalNumPlaced") or Field(info, "numPlaced")
+  local redeemable = Field(info, "remainingRedeemable")
+  if (type(stored)=="number" and stored>0) or (type(placed)=="number" and placed>0)
+    or (type(redeemable)=="number" and redeemable>0) then return true end
+  if type(stored)=="number" and type(placed)=="number" then return false end
+  return nil -- Missing ownership data must not become an uncollected result.
+end
+
+local function HasSource(sourceID)
+  local api = C_TransmogCollection
+  local known = Read(api and api.PlayerHasTransmogItemModifiedAppearance, sourceID)
+  if type(known)=="boolean" then return known end
+  return Field(Read(api and api.GetAppearanceInfoBySource, sourceID), "sourceIsCollected")
+end
+
+local function Classify(link)
+  local itemID, _, _, slot, _, classID, subclassID = Read(C_Item and C_Item.GetItemInfoInstant, link)
+  if type(itemID) ~= "number" then
+    Request(Read(C_Item and C_Item.GetItemIDForItemInfo, link) or tonumber(link:match("item:(%d+)")))
+    return nil
+  end
+  local housing = Enum and Enum.ItemClass and Enum.ItemClass.Housing or 20
+  if classID == housing or Read(C_Item and C_Item.IsDecorItem, link) == true then
+    local owned = Collection:GetDecorOwnership(link)
+    if owned == nil then Request(itemID); return nil end
+    return { kind="decor", status=owned and "known" or "unknown" }
+  end
+  if not SLOTS[slot] or (classID~=2 and classID~=4) then return false end
+  if classID==4 and subclassID==0 and not MISC_SLOTS[slot] then return false end
+  if EXCEPTIONS[itemID] ~= nil then
+    return EXCEPTIONS[itemID] and { kind="equipment", status="known", fixed=true } or false
+  end
+  if Read(C_Item and C_Item.GetItemInfo, link) == nil then Request(itemID); return nil end
+  local api = C_TransmogCollection
+  local appearanceID, sourceID = Read(api and api.GetItemInfo, link)
+  if type(sourceID)~="number" or sourceID<=0 or type(appearanceID)~="number" or appearanceID<=0 then return nil end
+  local known
+  if slot=="INVTYPE_TABARD" then known = Read(api.PlayerHasTransmog, itemID) end
+  if known == nil then known = HasSource(sourceID) end
+  if known == true then return { kind="equipment", status="known" } end
+  if known ~= false then return nil end
+  local sources = Read(api.GetAllAppearanceSources, appearanceID)
+  if type(sources)~="table" then return nil end
+  local pending = false
+  for _, otherID in ipairs(sources) do
+    local collected = HasSource(otherID)
+    if collected == true then
+      local info = Read(api.GetAppearanceSourceInfo, otherID)
+      local otherLink = Field(info, "itemLink") or Read(api.GetSourceItemID, otherID)
+      local otherItemID, _, _, _, _, otherClass, otherSubclass = Read(C_Item.GetItemInfoInstant, otherLink)
+      -- An appearance shared by another armor type does not collect this one.
+      -- Cosmetic sources are universal, as in CanIMogIt's source matching.
+      if (otherClass==4 and otherSubclass==5) or (otherClass==classID and otherSubclass==subclassID) then
+        return { kind="equipment", status="other" }
+      end
+      if otherClass==nil or otherSubclass==nil then Request(otherItemID or Read(api.GetSourceItemID, otherID)); pending=true end
+    elseif collected ~= false then pending=true end
+  end
+  if pending then return nil end
+  return { kind="equipment", status="unknown" }
+end
+
+function Collection:GetStatus(link)
+  if type(link)~="string" or (issecretvalue and issecretvalue(link)) then return nil end
+  local result = cache:Get(link)
+  if result == nil then
+    result = Classify(link)
+    if result ~= nil then cache:Set(link, result) end
+  end
+  return result
+end
+
+local function Binding(link, data)
+  local lines = Field(data, "lines")
+  local soulbound = false
+  if type(lines)=="table" then
+    for _, line in ipairs(lines) do
+      if TooltipUtil and TooltipUtil.SurfaceArgs then core.SafeCall(TooltipUtil.SurfaceArgs, line) end
+      for _, key in ipairs({ "leftText", "rightText" }) do
+        local text = Field(line, key)
+        if type(text)=="string" then
+          for _, constant in ipairs({ "ITEM_ACCOUNTBOUND", "ITEM_ACCOUNTBOUND_UNTIL_EQUIP", "ITEM_BIND_TO_ACCOUNT", "ITEM_BIND_TO_ACCOUNT_UNTIL_EQUIP" }) do
+            if type(_G[constant])=="string" and text==_G[constant] then return "warbound" end
+          end
+          if type(ITEM_SOULBOUND)=="string" and text==ITEM_SOULBOUND then soulbound=true end
+        end
+      end
+    end
+  end
+  if soulbound then return "bound" end
+  local bindType = Read(function() return (select(14, C_Item.GetItemInfo(link))) end)
+  if bindType==1 then return "bound" end
+  return "boe"
+end
+
+local function Text(result, link, data)
+  if result.status=="unknown" then return "|T"..iconPath.."UNKNOWN:0|t |cffe69f00Not learned.|r" end
+  local binding = (result.kind=="decor" or result.fixed) and "bound" or Binding(link, data)
+  local suffix, color = "", "|cff15abff"
+  if binding=="warbound" then suffix, color="_WARBOUND", "|cffcc79a7"
+  elseif binding=="boe" then suffix, color="_BOE", "|cfff0e442" end
+  local other = result.status=="other"
+  return "|T"..iconPath.."KNOWN"..suffix..(other and "_circle" or "")..":0|t "
+    ..color..(other and "Learned from another item." or "Learned.").."|r"
+end
+
+local function Line(tooltip, side, index)
+  local line = Field(tooltip, "Text"..side..index)
+  local name = Read(tooltip.GetName, tooltip)
+  return line or (type(name)=="string" and _G[name.."Text"..side..index])
+end
+
+local function HideOwned(state)
+  if state.right and Read(state.right.GetText, state.right)==state.text then
+    Method(state.left, "Hide"); Method(state.right, "Hide")
+  end
+end
+
+local Draw, QueueRefresh
+local function Refresh()
+  for tooltip, state in pairs(states) do
+    if Read(tooltip.IsShown, tooltip)==true then Draw(tooltip, state.data) end
+  end
+end
+QueueRefresh = function(delay)
+  core:Defer("collectionStatus.refresh", delay or 0, Refresh, "collectionStatus")
+end
+
+Draw = function(tooltip, data)
+  if not core.IsUsableObject(tooltip) then return end
+  local state = states[tooltip]
+  if not Collection:IsActive() then if state then HideOwned(state) end; return end
+  local _, _, link = Method(tooltip, "GetItem")
+  if type(link)~="string" then return end
+  if not watched[tooltip] then
+    local clear = function(self) states[self]=nil end
+    local cleared = Method(tooltip, "HookScript", "OnTooltipCleared", clear)
+    local hidden = Method(tooltip, "HookScript", "OnHide", clear)
+    if not cleared or not hidden then return end
+    watched[tooltip] = true
+  end
+  if not state or state.link~=link then
+    state = { link=link, retries=0 }
+    states[tooltip] = state
+  end
+  state.data = data
+  local result = Collection:GetStatus(link)
+  if result==nil then
+    if state.retries<3 then state.retries=state.retries+1; QueueRefresh(0.2) end
+    return
+  end
+  if result==false or (result.kind=="decor" and not domains:IsEnabled("collectionStatus", "decor")) then
+    HideOwned(state); return
+  end
+  local text = Text(result, link, data)
+  if state.text then
+    if Read(state.right and state.right.GetText, state.right)==state.text then
+      local changed = state.text~=text or Read(state.right.IsShown, state.right)~=true
+      if state.text~=text then Method(state.right, "SetText", text) end
+      Method(state.left, "Show"); Method(state.right, "Show")
+      state.text = text
+      if changed then Method(tooltip, "Show") end
+    end
+    return
+  end
+  if Method(tooltip, "AddDoubleLine", " ", text) then
+    state.text = text
+    local count = Read(tooltip.NumLines, tooltip)
+    if type(count)=="number" then state.left, state.right = Line(tooltip, "Left", count), Line(tooltip, "Right", count) end
+    Method(tooltip, "Show")
+  end
+end
+
+local function InstallHook()
+  if hooked then return end
+  local kind = Enum and Enum.TooltipDataType and Enum.TooltipDataType.Item
+  if kind and TooltipDataProcessor and type(TooltipDataProcessor.AddTooltipPostCall)=="function" then
+    hooked = core.SafeCall(TooltipDataProcessor.AddTooltipPostCall, kind, function(tooltip, data)
+      core:RunProtected("collectionStatus.tooltip", "Collection status tooltips", function() Draw(tooltip, data) end)
+    end)
+  end
+end
+
+local function Cleanup()
+  core:CancelDeferredOwner("collectionStatus")
+  for _, state in pairs(states) do HideOwned(state) end
+  cache:Clear(); wipe(waiting); waitingCount=0; catalogSearcher=nil
+end
+
+local function Apply()
+  events:UnregisterAllEvents()
+  Cleanup()
+  if not domains:IsEnabled("collectionStatus", "enabled") then return end
+  InstallHook()
+  events:RegisterEvent("ADDON_LOADED")
+  if not Collection:IsActive() then return end
+  for _, event in ipairs({ "GET_ITEM_INFO_RECEIVED", "TRANSMOG_COLLECTION_UPDATED",
+    "TRANSMOG_COLLECTION_SOURCE_ADDED", "TRANSMOG_COLLECTION_SOURCE_REMOVED", "BAG_UPDATE_DELAYED",
+    "HOUSE_DECOR_ADDED_TO_CHEST", "HOUSING_STORAGE_UPDATED", "HOUSING_STORAGE_ENTRY_UPDATED",
+    "PLAYER_ENTERING_WORLD", "GARRISON_HIDE_LANDING_PAGE" }) do
+    core.SafeCall(events.RegisterEvent, events, event)
+  end
+  QueueRefresh()
+end
+
+events:SetScript("OnEvent", function(_, event, itemID)
+  if event=="ADDON_LOADED" then
+    InstallHook()
+    if itemID=="CanIMogIt" then Apply() end
+    return
+  end
+  if event=="GET_ITEM_INFO_RECEIVED" then
+    if not waiting[itemID] then return end
+    waiting[itemID]=nil; waitingCount=waitingCount-1
+  end
+  if event~="BAG_UPDATE_DELAYED" then cache:Clear() end
+  if event=="GARRISON_HIDE_LANDING_PAGE" or event=="PLAYER_ENTERING_WORLD" then catalogSearcher=nil end
+  for _, state in pairs(states) do state.retries=0 end
+  if Collection:IsActive() then QueueRefresh() end
+end)
+domains:RegisterController("collectionStatus", {
+  Initialize=Apply, Apply=Apply,
+  Disable=function() events:UnregisterAllEvents(); Cleanup() end,
+})
+-- END FEATURE: WhatevrCollectionStatus.lua
+  end
+  InitializeFeature(...)
+end

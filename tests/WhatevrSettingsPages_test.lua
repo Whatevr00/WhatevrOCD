@@ -92,9 +92,9 @@ for _,name in ipairs({"Junk","Deposits"}) do
 end
 
 local pages=panel:GetDisplayPages()
-assert(#panel.categories==25 and #pages==12,"25 feature categories must consolidate to twelve sidebar pages")
+assert(#panel.categories==26 and #pages==13,"feature categories and the command reference must consolidate to thirteen sidebar pages")
 local expectedOrder={"General","Action Bars","Appearance","Audio & Sounds","Combat & HUD","Tooltips",
-  "Auto Potion","Currency","Inventory Manager","Stack Tracker","Compatibility Checks","Modules"}
+  "Auto Potion","Currency","Inventory Manager","Stack Tracker","Compatibility Checks","/Commands","Modules"}
 for index,name in ipairs(expectedOrder) do
   local page=pages[index]
   assert((page.parent and page.name or "Modules")==name,"sidebar page order: "..name)
@@ -181,8 +181,8 @@ api.OpenToCategory(originals.Junk:GetID())
 assert(WhatevrOCD_Settings.heading:GetText()=="Inventory Manager","legacy numeric links must open the consolidated page")
 local visible=0
 for _,button in ipairs(WhatevrOCD_Settings.navButtons) do if button:IsShown() then visible=visible+1 end end
-assert(visible==12,"sidebar must show twelve pages without nested feature tabs")
-for index=2,12 do
+assert(visible==13,"sidebar must show thirteen pages without nested feature tabs")
+for index=2,13 do
   local buttons=WhatevrOCD_Settings.navButtons
   local spacing=buttons[index-1].point[3]-buttons[index].point[3]
   assert(spacing==34+((index==7 or index==11) and 8 or 0),"rendered sidebar group spacing")

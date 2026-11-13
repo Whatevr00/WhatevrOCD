@@ -442,6 +442,12 @@ local function RegisterTooltips(root)
   Checkbox(category,"tooltipDetails","mythic","Show Mythic+ Information","Shows the friendly max-level player's overall Mythic+ rating. Hold Shift to show season dungeon runs.")
   Checkbox(category,"tooltipDetails","realm","Show Realm Information","Shows realm details from the bundled realm information snapshot.")
   Checkbox(category,"tooltipDetails","realmConnected","Connected Realms","Lists realms connected to the hovered realm.")
+  if domains.definitions.collectionStatus then
+    Header(category,"Collection Status")
+    Checkbox(category,"collectionStatus","enabled","Collection Status Tooltips","Shows concise learned status for equipment appearances. Can I Mog It? supplies these tooltips while it is loaded.")
+    Checkbox(category,"collectionStatus","decor","Decor Ownership","Also shows whether decor is owned, including pieces placed in a house.")
+    LinkDomain("collectionStatus")
+  end
   Header(category,"Group Finder")
   RegisteredSettings(category,"general","Group Finder")
   Checkbox(category,"tooltipDetails","lfgTooltip","Group Finder Realm Tooltips","Adds the selected realm details to group search tooltips.")

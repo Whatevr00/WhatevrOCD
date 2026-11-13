@@ -246,6 +246,8 @@ local updatePending = false
 local catalogCounts = {}
 local catalogCountsInitialized = false
 local IsSecretValue = issecretvalue or function() return false end
+local MacroConsts = Constants and Constants.MacroConsts
+local maxAccountMacros = (MacroConsts and MacroConsts.MAX_ACCOUNT_MACROS) or MAX_ACCOUNT_MACROS or 120
 
 local function printIssue(key, message)
   if reportedIssues[key] == message then return end
@@ -277,11 +279,14 @@ local function getMacroInfo(macroIndex)
   return true, name, icon, body
 end
 
-local function getAccountMacroCount()
-  if type(GetNumMacros) ~= "function" then return 0, false end
-  local succeeded, count = pcall(GetNumMacros)
-  if not succeeded or IsSecretValue(count) or type(count) ~= "number" then return 0, false end
-  return count, true
+local function getMacroCounts()
+  if type(GetNumMacros) ~= "function" then error("macro counts are unavailable", 0) end
+  local succeeded, account, character = pcall(GetNumMacros)
+  if not succeeded or IsSecretValue(account) or IsSecretValue(character)
+    or type(account) ~= "number" or (character ~= nil and type(character) ~= "number") then
+    error("macro counts are unavailable", 0)
+  end
+  return account, character or 0
 end
 
 function potion:HaveCatalogCountsChanged()
@@ -376,40 +381,99 @@ local function isRecognizedGeneratedBody(definition, body)
   if not definition.sequenceGroups then return false end
   local sequence = body:match("^#showtooltip\n/castsequence reset=combat (.+)$")
   if not sequence then return false end
-  local count = 0
+  local count, seen = 0, {}
   for token in sequence:gmatch("[^,]+") do
     local itemID = tonumber(token:match("^%s*item:(%d+)%s*$"))
     count = count + 1
     local item = itemID and getDefinitionItem(definition, itemID)
-    if not item or item.group ~= definition.sequenceGroups[count] then return false end
+    if not item or not item.group or seen[item.group] then return false end
+    seen[item.group] = true
   end
   return count > 0 and count <= #definition.sequenceGroups
 end
 
-local function findAccountMacro(macroName)
-  local cached = macroIndexes[macroName]
-  if cached then
-    local readable, currentName = getMacroInfo(cached)
-    if readable and currentName == macroName and cached <= (MAX_ACCOUNT_MACROS or 120) then return cached end
-    macroIndexes[macroName] = nil
+local function findMacros(macroName)
+  local accountCount, characterCount = getMacroCounts()
+  local matches = {}
+  local function addMatch(index)
+    local readable, name, _, body = getMacroInfo(index)
+    if readable and name == macroName then matches[#matches + 1] = { index=index, body=body } end
   end
-  local direct = 0
-  if type(GetMacroIndexByName) == "function" then
-    local succeeded, value = pcall(GetMacroIndexByName, macroName)
-    if succeeded and not IsSecretValue(value) and type(value) == "number" then direct = value end
-  end
-  if direct and direct > 0 and direct <= (MAX_ACCOUNT_MACROS or 120) then
-    macroIndexes[macroName] = direct
-    return direct
-  end
-  local accountCount = getAccountMacroCount()
-  for macroIndex = 1, accountCount do
-    local readable, currentName = getMacroInfo(macroIndex)
-    if readable and currentName == macroName then
-      macroIndexes[macroName] = macroIndex
-      return macroIndex
+  -- Prefer the first account macro. Character copies are only kept when no
+  -- account version exists, so importing character folders cannot create more.
+  for index = 1, accountCount do addMatch(index) end
+  for index = 1, characterCount do addMatch(maxAccountMacros + index) end
+  if #matches == 0 then
+    local direct = macroIndexes[macroName]
+    if type(GetMacroIndexByName) == "function" then
+      local succeeded, value = pcall(GetMacroIndexByName, macroName)
+      if succeeded and not IsSecretValue(value) and type(value) == "number" then direct = value end
+    end
+    if direct and direct > 0 then
+      local readable = getMacroInfo(direct)
+      if not readable then error("macro metadata is unavailable", 0) end
+      addMatch(direct)
     end
   end
+  macroIndexes[macroName] = matches[1] and matches[1].index
+  return matches, accountCount
+end
+
+local function isOwnedMacro(definition, body, desiredBody, ownership)
+  local normalized = normalizeMacroBody(body)
+  return normalized ~= nil and (normalized == normalizeMacroBody(desiredBody)
+    or (ownership and normalized == normalizeMacroBody(ownership.body))
+    or isRecognizedGeneratedBody(definition, body)
+    or (ownership and normalized == "#showtooltip"))
+end
+
+local function getActionInfo(slot)
+  local actionType, actionID = GetActionInfo(slot)
+  if IsSecretValue(actionType) or IsSecretValue(actionID) then error("action bar metadata is unavailable", 0) end
+  return actionType, actionID
+end
+
+local function removeDuplicates(matches)
+  if #matches < 2 then return true end
+  local cursorType = GetCursorInfo()
+  if IsSecretValue(cursorType) or cursorType ~= nil then return false end
+  local keeper = matches[1].index
+  local duplicates, slots = {}, {}
+  for index = 2, #matches do duplicates[matches[index].index] = true end
+  -- Check all player slots, including hidden stance pages and action bars 6-8.
+  -- Replace references before deleting anything: DeleteMacro clears its slots.
+  for slot = 1, 180 do
+    local actionType, actionID = getActionInfo(slot)
+    if actionType == "macro" and duplicates[actionID] then slots[#slots + 1] = slot end
+  end
+  if #slots > 0 then
+    for _, slot in ipairs(slots) do
+      local succeeded, message = pcall(function()
+        PickupMacro(keeper)
+        local cursorType, cursorID = GetCursorInfo()
+        if IsSecretValue(cursorType) or IsSecretValue(cursorID) or cursorType ~= "macro" or cursorID ~= keeper then
+          error("could not pick up the retained macro", 0)
+        end
+        PlaceAction(slot)
+      end)
+      ClearCursor()
+      if not succeeded then error(message, 0) end
+      local actionType, actionID = getActionInfo(slot)
+      if actionType ~= "macro" or actionID ~= keeper then error("could not restore the macro's action bar slot", 0) end
+    end
+  end
+  -- Removing higher indices first keeps the retained macro and remaining
+  -- duplicate indices stable in both macro lists.
+  for index = #matches, 2, -1 do
+    local accountBefore, characterBefore = getMacroCounts()
+    DeleteMacro(matches[index].index)
+    wipe(macroIndexes)
+    local accountAfter, characterAfter = getMacroCounts()
+    if accountAfter + characterAfter ~= accountBefore + characterBefore - 1 then
+      error("a duplicate macro could not be deleted", 0)
+    end
+  end
+  return true
 end
 
 local function setStatus(definition, state, message, selected)
@@ -426,11 +490,9 @@ end
 
 local function reconcileMacro(definition)
   local desiredBody, selected = buildMacro(definition)
-  local macroIndex = findAccountMacro(definition.name)
-  if not macroIndex then
-    local accountCount, countReadable = getAccountMacroCount()
-    if not countReadable then error("account macro count is unavailable", 0) end
-    if accountCount >= (MAX_ACCOUNT_MACROS or 120) then
+  local matches, accountCount = findMacros(definition.name)
+  if #matches == 0 then
+    if accountCount >= maxAccountMacros then
       local message = definition.name .. " could not be created because the account macro list is full."
       setStatus(definition, "error", message, selected)
       printIssue(definition.name, message)
@@ -450,23 +512,19 @@ local function reconcileMacro(definition)
     return
   end
 
-  local readable, _, _, currentBody = getMacroInfo(macroIndex)
-  if not readable then error("macro metadata is unavailable", 0) end
+  local macroIndex, currentBody = matches[1].index, matches[1].body
   local ownership = potion:GetMacroOwnership(definition.name)
   local normalizedCurrentBody = normalizeMacroBody(currentBody)
   local normalizedDesiredBody = normalizeMacroBody(desiredBody)
-  local normalizedOwnedBody = ownership and normalizeMacroBody(ownership.body)
   -- Account macros are shared across characters, whose saved ownership bodies
   -- can differ after another character updates the selected potion.
-  local owned = normalizedCurrentBody == normalizedDesiredBody
-    or (ownership and normalizedCurrentBody == normalizedOwnedBody)
-    or isRecognizedGeneratedBody(definition, currentBody)
-    or (ownership and normalizedCurrentBody == "#showtooltip")
-  if not owned then
-    local message = definition.name .. " already exists and is not owned by WhatevrOCD; it was left unchanged."
-    setStatus(definition, "conflict", message, selected)
-    printIssue(definition.name, message)
-    return
+  for _, match in ipairs(matches) do
+    if not isOwnedMacro(definition, match.body, desiredBody, ownership) then
+      local message = definition.name .. " already exists and is not owned by WhatevrOCD; it was left unchanged."
+      setStatus(definition, "conflict", message, selected)
+      printIssue(definition.name, message)
+      return
+    end
   end
 
   if normalizedCurrentBody ~= normalizedDesiredBody then
@@ -477,6 +535,11 @@ local function reconcileMacro(definition)
       printIssue(definition.name, message)
       return
     end
+  end
+  if not removeDuplicates(matches) then
+    updatePending = true
+    setStatus(definition, "waiting", "Duplicate cleanup deferred until the cursor is empty.", selected)
+    return
   end
   potion:SetOwnedMacroBody(definition.name, desiredBody)
   clearIssue(definition.name)
@@ -774,6 +837,8 @@ local function onEventUnsafe(_, event)
     scheduleInventoryUpdate()
   elseif event == "PLAYER_REGEN_ENABLED" then
     if potion:HasPendingMacroUpdate() then potion:ScheduleMacroUpdate() end
+  elseif event == "CURSOR_CHANGED" then
+    if potion:HasPendingMacroUpdate() then potion:ScheduleMacroUpdate() end
   elseif event == "UPDATE_MACROS" then
     potion:InvalidateMacroIndexes()
     potion:ScheduleMacroUpdate()
@@ -793,6 +858,7 @@ local function enableRuntime()
   eventFrame:RegisterEvent("PLAYER_LOGIN")
   eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
   eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+  eventFrame:RegisterEvent("CURSOR_CHANGED")
   eventFrame:RegisterEvent("UPDATE_MACROS")
   eventFrame:SetScript("OnEvent", onEvent)
 end

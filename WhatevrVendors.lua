@@ -56,13 +56,14 @@ local function KnownText(text, housing)
 end
 local function Known(index, link, classID)
   if not Enabled("knownCollectibles") then return false end
+  local housing=classID==(Enum and Enum.ItemClass and Enum.ItemClass.Housing or 20)
+  if housing and core.CollectionStatus and core.CollectionStatus:GetDecorOwnership(link)==true then return true end
   local info=Read(C_TooltipInfo and C_TooltipInfo.GetMerchantItem,index)
   if not info then info=Read(C_TooltipInfo and C_TooltipInfo.GetHyperlink,link) end
   if not info then return false end
   if TooltipUtil and TooltipUtil.SurfaceArgs then core.SafeCall(TooltipUtil.SurfaceArgs,info) end
   local lines=Field(info,"lines")
   if type(lines)~="table" then return false end
-  local housing=classID==(Enum and Enum.ItemClass and Enum.ItemClass.Housing or 20)
   for _,line in ipairs(lines) do
     if TooltipUtil and TooltipUtil.SurfaceArgs then core.SafeCall(TooltipUtil.SurfaceArgs,line) end
     if KnownText(Field(line,"leftText"),housing) or KnownText(Field(line,"rightText"),housing) then return true end
