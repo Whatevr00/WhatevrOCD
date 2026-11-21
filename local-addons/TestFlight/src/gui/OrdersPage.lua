@@ -1,3 +1,4 @@
+-- Extend the crafter order list with profit, reward costs, and tracking controls.
 ---@class Addon
 local Addon = select(2, ...)
 local Buffs, Cache, GUI, Optimization, Orders, Promise, Util = Addon.Buffs, Addon.Cache, Addon.GUI, Addon.Optimization, Addon.Orders, Addon.Promise, Addon.Util
@@ -8,8 +9,6 @@ local Self = GUI.OrdersPage
 
 ---@type Cache<Promise, fun(self: Cache, order: CraftingOrderInfo): number>
 Self.profitCache = Cache:Create(function (_, order) return order.orderID end, nil, 50, true)
-
--- Orders list
 
 function Self:AdjustOrdersList()
     local browseFrame = self.frame.BrowseFrame
@@ -27,8 +26,6 @@ function Self:AdjustOrdersList()
         root:SetSize(800, h - y)
     end
 end
-
--- Claim order button
 
 function Self:ClaimOrderButtonOnClick()
     local orders = C_CraftingOrders.GetCrafterOrders()
@@ -57,8 +54,6 @@ function Self:UpdateClaimOrderButton()
         self.claimOrderBtn:SetTextToFit("Start Next")
     end
 end
-
--- Track all orders checkbox
 
 ---@param frame CheckButton
 function Self:TrackAllOrdersBoxOnEnter(frame)
@@ -109,8 +104,6 @@ function Self:UpdateTrackAllOrdersBox()
             self.trackAllOrdersBox.text:SetText(color:WrapTextInColorCode("Track All"))
         end)
 end
-
--- Track all filters
 
 ---@param frame NumericInputSpinner
 function Self:TrackAllKnowledgeFiltersOnEnter(frame)
@@ -168,7 +161,6 @@ function Self:TrackAllFilterPerCharOnClick(frame)
 end
 
 function Self:InsertTrackAllFilters()
-    -- Knowledge
 
     self.trackAllKnowledgeFilter, self.trackAllKnowledgeFilterText = self:InsertTrackAllFilter(
         "Inv_cosmicvoid_orb",
@@ -177,8 +169,6 @@ function Self:InsertTrackAllFilters()
         "BOTTOMLEFT", self.frame.BrowseFrame.RecipeList, "BOTTOMRIGHT", 125, 3
     )
 
-    -- Artisan currency
-
     self.trackAllCurrencyFilter, self.trackAllCurrencyFilterText = self:InsertTrackAllFilter(
         "Inv_10_gearcraft_artisansmettle_color3",
         self.TrackAllCurrencyFiltersOnEnter,
@@ -186,16 +176,12 @@ function Self:InsertTrackAllFilters()
         "LEFT", self.trackAllKnowledgeFilterText, "RIGHT", 40, 0
     )
 
-    -- Artisan payout
-
     self.trackAllPayoutFilter, self.trackAllPayoutFilterText = self:InsertTrackAllFilter(
         "Inv_misc_bag_14",
         self.TrackAllPayoutFiltersOnEnter,
         self.TrackAllPayoutFiltersOnChange,
         "LEFT", self.trackAllCurrencyFilterText, "RIGHT", 40, 0
     )
-
-    -- Save per character
 
     local input = GUI:InsertCheckbox(
         self.frame.BrowseFrame,
@@ -263,9 +249,7 @@ function Self:UpdateTrackAllFilters()
     self.trackAllFilterPerCharBox.text:SetText(separateColor:WrapTextInColorCode("Separate"))
 end
 
----------------------------------------
---            Hooks
----------------------------------------
+-- Hooks
 
 ---@param cell ProfessionsCrafterTableCellItemNameFrame
 ---@param rowData ProfessionsCrafterOrderListRowData
@@ -315,10 +299,8 @@ function Self:CommissionCellPopulate(cell, rowData, dataIndex)
     local moneyFrame = cell.TipMoneyDisplayFrame
     local order = rowData.option
 
-    -- Don't run on customer order commission listings, bucket results, or our own orders
+    -- Apply patron-list changes only to crafter orders, excluding bucket and own-order rows.
     if dataIndex == 1 or not order.orderID or order.customerGuid == UnitGUID("player") then return end
-
-    -- Profit
 
     moneyFrame.SilverDisplay:SetShowsZeroAmount(false)
     moneyFrame.CopperDisplay:SetForcedHidden(false)
@@ -345,9 +327,7 @@ function Self:CommissionCellPopulate(cell, rowData, dataIndex)
         moneyFrame:UpdateAnchoring()
     end):Singleton(cell, "profitJob"):Start()
 
-    -- Rewards
-
-    -- "No Mats; No Make" shows rewards as well
+    -- Allow the reward display alongside No Mats; No Make's reward column.
     if C_AddOns.IsAddOnLoaded("PublicOrdersReagentsColumn") then return end
 
     local rewards = ""
@@ -377,9 +357,7 @@ function Self:CommissionCellPopulate(cell, rowData, dataIndex)
     cell.RewardIcon:Hide()
 end
 
----------------------------------------
---              Util
----------------------------------------
+-- Util
 
 ---@param order CraftingOrderInfo
 function Self:GetOrderProfit(order)
@@ -416,8 +394,6 @@ function Self:EnumerateOrders(isTracked, shouldTrack)
         until true end
     end
 end
-
--- Tracking
 
 ---@param order CraftingOrderInfo
 ---@param value? boolean
@@ -483,9 +459,7 @@ function Self:SetAllOrdersTracked(value)
     end
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 ---@param rowData ProfessionsCrafterOrderListElementMixin
 ---@param button "LeftButton" | "RightButton"
@@ -536,7 +510,7 @@ function Self:OnAddonLoaded(addonName)
     self:InsertTrackAllOrdersBox()
     self:InsertTrackAllFilters()
 
-    -- Add more space to the name column to fit the tracking checkbox
+    -- Widen the order-name column to fit the tracking checkbox.
     ProfessionsTableConstants.Name.Width = ProfessionsTableConstants.Name.Width + 20
     ProfessionsTableConstants.Tip.Width = ProfessionsTableConstants.Tip.Width - 20
 
@@ -556,7 +530,7 @@ function Self:OnAddonLoaded(addonName)
 
     Buffs:RegisterCallback(Buffs.Event.BuffChanged, self.OnBuffChanged, self)
 
-    -- "ProfessionShoppingList" also modifies the rewards column with this setting enabled
+    -- Avoid the competing rewards-column change when ProfessionShoppingList owns it.
     if C_AddOns.IsAddOnLoaded("ProfessionShoppingList") and ProfessionShoppingList_Settings.enhancedOrders then return end
 
     ProfessionsTableConstants.Tip.LeftCellPadding = ProfessionsTableConstants.NoPadding

@@ -1,3 +1,4 @@
+-- Represent and update selected reagent quantities.
 ---@class Addon
 local Addon = select(2, ...)
 local Util = Addon.Util

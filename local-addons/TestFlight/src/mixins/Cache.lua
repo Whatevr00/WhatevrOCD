@@ -1,3 +1,4 @@
+-- Cache keyed calculation results with context-sensitive invalidation.
 ---@class Addon
 local Addon = select(2, ...)
 local Util = Addon.Util

@@ -1,3 +1,4 @@
+-- Share recipe transaction, reagent allocation, and form lifecycle behavior.
 ---@class Addon
 local Addon = select(2, ...)
 local Buffs, Cache, GUI, Operation, Optimization, Orders, Reagents, Recipes, Util = Addon.Buffs, Addon.Cache, Addon.GUI, Addon.Operation, Addon.Optimization, Addon.Orders, Addon.Reagents, Addon.Recipes, Addon.Util
@@ -27,9 +28,7 @@ Self.operationCache = Cache:Create(
     true
 )
 
----------------------------------------
---             Tracking
----------------------------------------
+-- Tracking
 
 ---@return Recipes | Orders
 ---@return (CraftingRecipeSchematic | CraftingOrderInfo)?
@@ -50,9 +49,7 @@ function Self:UpdateTracking()
     Recipes:SetTrackedAllocation(recipe, operation)
 end
 
----------------------------------------
---               Util
----------------------------------------
+-- Util
 
 function Self:GetRecipe()
     if not self.form.transaction then return end
@@ -138,8 +135,6 @@ function Self:SetOperation(operation, owned)
     return res
 end
 
--- Set allocation
-
 ---@param slot ReagentSlot
 ---@param allocations ProfessionTransationAllocations
 ---@param silent? boolean
@@ -175,8 +170,6 @@ function Self:AllocateReagent(slot, allocations, owned, silent)
 
     return true
 end
-
--- Restore slots
 
 function Self:AllocateBasicReagents()
     local recipe = self:GetRecipe()
@@ -269,9 +262,7 @@ function Self:RestoreOriginalSlotReagent(slot)
     self.form:TriggerEvent(ProfessionsRecipeSchematicFormMixin.Event.AllocationsModified)
 end
 
----------------------------------------
---             Events
----------------------------------------
+-- Events
 
 function Self:OnRefresh()
     if self.form:IsVisible() then return end

@@ -78,11 +78,10 @@ assert(amount==7,"slider values must use the configured step")
 dropdown.frame.control.choices[2].callback()
 assert(choice=="b" and dropdown.frame.control.choices[2].isSelected(),"dropdown selection must persist and refresh")
 local storage={mode="a"}
-local bound=API.RegisterAddOnSetting(category,"BOUND","mode",storage,"string","Bound mode","a")
-local callbacks=0
-API.SetOnValueChangedCallback("BOUND",function() callbacks=callbacks+1 end)
+local bound=API.RegisterProxySetting(category,"BOUND","string","Bound mode","a",
+  function() return storage.mode end,function(value) storage.mode=value end)
 bound:SetValue("b")
-assert(storage.mode=="b" and callbacks==1,"bound settings must update storage and invoke callbacks")
+assert(storage.mode=="b" and bound:GetValue()=="b","proxy settings must write and read their feature-owned storage")
 Panel:Select(category)
 assert(parent.frame:IsShown() and section.frame:IsShown() and custom.frame:IsShown(),"all sections must stay together on the category page")
 for _,frame in ipairs(H.frames) do

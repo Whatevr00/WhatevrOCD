@@ -1,4 +1,4 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Register feature-domain controls and compose the General settings category.
 
 do
   local function InitializeFeature(...)
@@ -142,11 +142,11 @@ local function RegisterBlizzardUI(root)
   end
   if domains.definitions.shortcuts then
     Header(category,"Settings Shortcuts")
-    Checkbox(category,"shortcuts","editMode","Edit Mode Commands","Adds /em, /edit and /editmode when available. Also provides /what editmode.")
-    Checkbox(category,"shortcuts","quickKeybind","Quick Keybind Command","Adds /kb when available and /what keybind.")
-    Checkbox(category,"shortcuts","cooldownManager","Cooldown Manager Commands","Adds /cdm and, while WeakAuras is not loaded, /wa when available. Also provides /what cdm.")
-    Checkbox(category,"shortcuts","reloadUI","Reload UI Command","Adds /rl when available and /what reload. Existing command owners are preserved.")
-    local pull=Checkbox(category,"shortcuts","pullTimer","Pull Countdown Command","Adds /pull when available and /what pull. Uses Blizzard's group countdown. /pull 5 starts five seconds; /pull 0 cancels.")
+    Checkbox(category,"shortcuts","editMode","Edit Mode Commands","Adds /em, /edit and /editmode when available.")
+    Checkbox(category,"shortcuts","quickKeybind","Quick Keybind Command","Adds /kb when available.")
+    Checkbox(category,"shortcuts","cooldownManager","Cooldown Manager Commands","Adds /cdm and, while WeakAuras is not loaded, /wa when available.")
+    Checkbox(category,"shortcuts","reloadUI","Reload UI Command","Adds /rl when available. Existing command owners are preserved.")
+    local pull=Checkbox(category,"shortcuts","pullTimer","Pull Countdown Command","Adds /pull when available. Uses Blizzard's group countdown. /pull 5 starts five seconds; /pull 0 cancels.")
     local seconds=Slider(category,"shortcuts","pullSeconds","Default Pull Countdown",0,60,1,"Countdown length used when the command has no duration argument.")
     Link(seconds,pull,function() return domains:Get("shortcuts","pullTimer") end)
   end
@@ -489,8 +489,7 @@ end
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrGeneral.lua
--- WhatevrGeneral.lua
--- Composes the unified General Settings page from feature-owned definitions.
+-- Build the unified General page from feature-owned setting definitions.
 
 local _, core = ...
 local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })

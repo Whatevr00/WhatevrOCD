@@ -1,4 +1,4 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Coordinate acknowledged bank transfers and reconcile shared item ownership.
 
 do
   local function InitializeFeature(...)
@@ -471,8 +471,8 @@ Ownership.Priority = Ownership.Priority or {
   [Ownership.Owner.BANK] = 200,
   [Ownership.Owner.JUNK] = 100,
 }
--- Saved ownership remains authoritative while a feature is disabled. Disabling
--- a module pauses its behavior; it does not implicitly rewrite the user's lists.
+-- Use saved item ownership even while its feature is disabled. Pausing a
+-- runtime must retain the user's managed-item lists.
 Ownership.PERSIST_WHEN_DISABLED = true
 
 local pendingClaims = {}
@@ -717,8 +717,8 @@ local function DispatchNotificationBatch(affectedItems, retryNotifications)
   end
   table.sort(snapshot, function(left, right) return left.key < right.key end)
   for _, listener in ipairs(snapshot) do
-    -- A fresh notification supersedes older failures for the same items, but
-    -- must retain failed changes to other items until they are delivered.
+    -- Replace failed changes for items in the new notification while retaining
+    -- undelivered changes for other items.
     if listeners[listener.key] == listener.callback then
       local items = {}
       for itemID, owner in pairs(failedNotifications[listener.key] or {}) do items[itemID] = owner end
@@ -742,8 +742,8 @@ end
 DispatchNotifications = function(affectedItems, retryNotifications)
   notificationsDispatching = true
   DispatchNotificationBatch(affectedItems, retryNotifications)
-  -- Deliver reentrant changes after the current batch reaches every listener,
-  -- so a later listener never sees old ownership after receiving newer state.
+  -- Finish the current notification batch before dispatching reentrant
+  -- changes so every listener observes ownership updates in the same order.
   while transactionDepth == 0 and next(pendingNotifications) do
     local items = pendingNotifications
     pendingNotifications = {}
@@ -792,8 +792,8 @@ function Ownership:Reconcile()
   local bankDeposit = core.AutoBankDeposit
   local junk = core.AutoJunkLoot
   if not (restocking and bankDeposit and junk) then return 0 end
-  -- A bank-open reconciliation is an explicit new recovery opportunity. Once
-  -- the bounded background retries are exhausted, reopen their retry window.
+  -- Opening the bank starts a new bounded recovery window after earlier
+  -- background reconciliation retries have been exhausted.
   if next(pendingClaims) and retryAttempts >= 3 and not retryScheduled then ClearRetryState() end
 
   local corrected = 0

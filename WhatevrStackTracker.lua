@@ -1,11 +1,10 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Track selected item stacks with cached metadata and configurable alerts.
 
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrStackTracker.lua
 local _, core = ...
 local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
-local SettingsPanel = core.SettingsPanel or SettingsPanel
 local moduleEnabled = false
 local Unpack = unpack or table.unpack
 core:RegisterDatabaseRootKey("account", "stackTracker")
@@ -288,7 +287,7 @@ local function UpdateCooldown()
   end
 end
 
--- GetItemInfo's icon is its tenth result; SafeCall intentionally returns eight.
+-- Read the tenth GetItemInfo result directly because SafeCall retains only eight.
 local function ReadItemMetadata(itemID)
   local name, link, quality, _, _, _, _, _, _, icon = C_Item.GetItemInfo(itemID)
   return name, link, quality, icon

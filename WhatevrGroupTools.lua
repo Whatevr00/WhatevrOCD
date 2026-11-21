@@ -1,9 +1,9 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Queue timers, group death alerts, and keystone countdown controls.
 
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrQueueTimers.lua
--- Queue-entry countdown behavior adapted from Leatrix Plus by Leatrix.
+-- Queue-entry countdowns adapted from Leatrix Plus by Leatrix.
 local _, core = ...
 local domains = assert(core.FeatureDomains)
 domains.definitions.combatIndicators.defaults.queueEntryCountdown = true
@@ -110,9 +110,9 @@ end
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrGroupDeathAlerts.lua
--- Text-only GroupTools death alerts adapted from EnhanceQoL 13.16.1.
--- Fixed to the active profile captured 2026-10-31: all roles, two seconds,
--- white 28-point Friz Quadrata OUTLINE text, HIGH strata, CENTER +17,+232.
+-- Text-only death alerts adapted from EnhanceQoL 13.16.1.
+-- Display every role for two seconds using the fixed 2026-10-31 profile:
+-- white 28-point outlined Friz Quadrata at CENTER +17,+232 on HIGH strata.
 local _,core=...
 local domains=assert(core.FeatureDomains)
 local Read,Method=core.SafeCallValues,core.SafeMethod
@@ -210,14 +210,14 @@ end
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrKeystone.lua
--- Keystone countdown start and helper UI share one feature package.
+-- Register countdown-start automation and helper controls in the shared keystone domain.
 local _,core=...
 local domains=assert(core.FeatureDomains)
 local Read,Method=core.SafeCallValues,core.SafeMethod
 local CancelKeyStart
 
 do
--- Keystone start after a local pull countdown, adapted from EnhanceQoL 13.16.1.
+-- Local pull-countdown keystone activation adapted from EnhanceQoL 13.16.1.
 domains:RegisterDomain("autoKeystoneStart","autoKeystoneStart",{enabled=true})
 local events=CreateFrame("Frame")
 local hooked=setmetatable({}, {__mode="k"})
@@ -283,8 +283,9 @@ core:RegisterGeneralSetting({
 end
 
 do
--- Keystone ready-check/pull controls adapted from EnhanceQoL 13.16.1.
--- Captured configuration: left 10s, right 5s, Blizzard + DBM, party messages.
+-- Keystone ready-check and pull controls adapted from EnhanceQoL 13.16.1.
+-- Use the selected left-click 10s and right-click 5s timers, with Blizzard/DBM
+-- countdowns and party messages.
 local Helper={}
 core.KeystoneHelper=Helper
 domains:RegisterDomain("keystoneHelper","keystoneHelper",{enabled=true})

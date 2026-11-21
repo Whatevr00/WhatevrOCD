@@ -43,6 +43,7 @@ local expected={
   "WhatevrDarkMode_options.lua",
   "WhatevrRightClickModifier.lua",
   "WhatevrAuctionHouse.lua",
+  "WhatevrAnniversaryQuiz.lua",
   "WhatevrAutoQuest.lua",
   "WhatevrFriendNotes.lua",
   "WhatevrMasqueSkins.lua",

@@ -1,3 +1,4 @@
+-- Shared table, string, numeric, function, hook, and scheduling helpers.
 local Name = ...
 ---@class Addon
 local Addon = select(2, ...)
@@ -99,8 +100,6 @@ function Self:GetVal(val, ...)
     return val(...)
 end
 
--- WoW
-
 ---@param targetAddonName string
 ---@param addonName string
 function Self:IsAddonLoadingOrLoaded(targetAddonName, addonName)
@@ -135,8 +134,6 @@ function Self:IsRestricted()
     return false
 end
 
--- Tbl
-
 ---@param tbl table
 ---@param path string | any
 function Self:TblGet(tbl, path)
@@ -169,7 +166,6 @@ function Self:TblSetAll(tbl, val)
     return tbl
 end
 
--- Enumerate recursively over table
 ---@param tbl table
 ---@param n? number
 ---@param key? boolean
@@ -524,8 +520,6 @@ function Self:TblSortBy(tbl, by)
     return Self:TblSort(tbl, self:FnCompareBy(by))
 end
 
--- Tbl scan
-
 ---@generic T, K
 ---@param tbl table<K, T>
 ---@param fn fun(v: T, k: K, currV: T?, currK: K?, tbl: T[]): boolean
@@ -630,9 +624,7 @@ function Self:TblJoin(tbl, sep)
     return table.concat(tbl, sep)
 end
 
--- Mixin
-
--- Create a Mixin from all class methods
+-- Build a mixin from the supplied class methods.
 ---@generic T: table
 ---@param tbl T[] | Enumerator<T>
 ---@return T
@@ -646,7 +638,7 @@ function Self:TblCreateMixin(tbl)
     return t
 end
 
--- Like Mixin, but combines "OnXYZ" event handlers, instead of overriding them
+-- Combine OnXYZ handlers while merging mixins; ordinary methods use the later definition.
 ---@generic T: table
 ---@vararg T
 ---@return T
@@ -667,8 +659,6 @@ function Self:TblCombineMixins(...)
     end
     return r
 end
-
--- Hook
 
 ---@type table<table, table<string, function>>
 Self.hooks = {}
@@ -750,8 +740,6 @@ function Self:TblGetHooked(tbl, key)
     return tbl[key]
 end
 
--- Str
-
 ---@param str? string
 function Self:StrIsEmpty(str)
     return not str or str == "" or str:gsub("%s+", "") == ""
@@ -813,8 +801,6 @@ function Self:StrWrap(str, prefix, postfix)
     return (prefix or "") .. str .. (postfix or "")
 end
 
--- Num
-
 ---@param n number
 ---@param p? number
 function Self:NumRound(n, p)
@@ -873,11 +859,7 @@ function Self:NumMaskEvery(mask, ...)
     return bit.band(mask, self:NumMask(...)) == mask
 end
 
--- Bool
-
 function Self:BoolXor(a, b) return not a ~= not b end
-
--- Fn
 
 function Self.FnInfinite() return math.huge end
 
@@ -995,7 +977,7 @@ function Self:FnCapture(fn, onSuccess, onFailure, errorHandler)
     end
 end
 
--- General purpose function slow-down
+-- Schedule calls with shared throttle/debounce behavior and captured arguments.
 ---@param fn function
 ---@param n? number
 ---@param debounce? boolean
@@ -1037,7 +1019,7 @@ function Self:FnSlowDown(fn, n, debounce, leading, trailing, update)
     return scheduler
 end
 
--- Throttle a function, so it is executed at most every n seconds
+-- Limit calls to the configured interval, with optional leading and trailing execution.
 ---@param fn function
 ---@param n? number
 ---@param leading? boolean
@@ -1047,7 +1029,7 @@ function Self:FnThrottle(fn, n, leading, trailing, update)
     return self:FnSlowDown(fn, n, false, leading, trailing, update)
 end
 
--- Debounce a function, so it is executed only n seconds after the last call
+-- Restart the timer on each call and execute after calls have been quiet for n seconds.
 ---@param fn function
 ---@param n? number
 ---@param leading? boolean
@@ -1057,7 +1039,7 @@ function Self:FnDebounce(fn, n, leading, trailing, update)
     return self:FnSlowDown(fn, n, true, leading, trailing, update)
 end
 
--- Call immediately, at most every n seconds, and n seconds after the last call
+-- Combine interval updates with a final update after calls stop.
 ---@param fn function
 ---@param n? number
 ---@param update? boolean
@@ -1070,8 +1052,6 @@ function Self:FnOnce(fn)
     local call = true
     return function (...) if call then call = false return fn(...) end end
 end
-
--- DEBUG
 
 ---@param label? string
 ---@param level? number
@@ -1225,8 +1205,6 @@ function Self:DebugCountStop()
 
     wipe(counts)
 end
-
--- Chain
 
 local CHAIN_PREFIX = {
     table = "Tbl",

@@ -1,3 +1,4 @@
+-- Track the current crafting order and its selected allocation.
 ---@class Addon
 local Addon = select(2, ...)
 local GUI, Orders, Recipes, Util = Addon.GUI, Addon.Orders, Addon.Recipes, Addon.Util
@@ -9,8 +10,6 @@ local Parent = NS.RecipeForm
 ---@field trackOrderBox CheckButton
 ---@field GetTrackRecipeCheckbox fun(self: self): CheckButton
 local Self = NS.WithOrder
-
--- Track order checkbox
 
 ---@param frame CheckButton
 function Self:TrackOrderBoxOnClick(frame)
@@ -40,9 +39,7 @@ function Self:UpdateTrackOrderBox()
     self.trackOrderBox:SetChecked(order and Orders:IsTracked(order))
 end
 
----------------------------------------
---              Util
----------------------------------------
+-- Util
 
 function Self:GetQuality()
     local order = self:GetOrder()
@@ -52,8 +49,6 @@ function Self:GetQuality()
 
     return Parent.GetQuality(self)
 end
-
--- Tracking service
 
 function Self:GetTracking()
     return Orders, self:GetOrder()
@@ -66,9 +61,7 @@ function Self:UpdateTracking()
     Orders:SetTrackedAllocation(order, self:GetOperation())
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 ---@param recipeID number
 ---@param tracked boolean

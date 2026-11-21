@@ -1,4 +1,4 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Apply reversible dark styling to UI textures and auras with feature-owned settings.
 
 do
   local function InitializeFeature(...)
@@ -6,8 +6,8 @@ do
 local _, core = ...
 core:RegisterDatabaseRootKey("account", "darkMode")
 
--- Reimplementation of BetterBlizzFrames' dark-mode behavior, included with
--- permission from its author, Bodify. WhatevrOCD owns the lifecycle and data.
+-- Dark-mode behavior reimplemented with permission from Bodify, author of
+-- BetterBlizzFrames. WhatevrOCD manages the saved data and runtime lifecycle.
 
 local DarkMode = core.DarkMode or {}
 core.DarkMode = DarkMode
@@ -255,8 +255,8 @@ local function StyleAura(frame)
     if not frame then return end
     local icon = frame.Icon or frame.icon
     if not icon then return end
-    -- Aura animations can own TexCoords in 12.1.5. Do not crop or restore
-    -- coordinates while that aspect belongs to Blizzard's animation system.
+    -- Leave aura texture coordinates untouched while Blizzard's animation
+    -- system owns them, including during restoration.
     if type(icon.HasSecretAspect) == "function" and Enum and Enum.SecretAspect then
         local succeeded, restricted = SafeCall(icon, "HasSecretAspect", Enum.SecretAspect.TexCoords)
         if not succeeded or IsSecret(restricted) or restricted ~= false then return end
@@ -458,7 +458,7 @@ function Controller:RequestApply(group)
     if not self.active then return end
     if group and GROUP_APPLIERS[group] then self.dirty[group] = true
     else self.dirty.all = true end
-    -- Combat aura bursts need cosmetic styling only once per short batch.
+    -- Coalesce aura events into one deferred cosmetic styling pass.
     core:Defer("darkMode.apply", group == "auras" and 0.1 or 0, function()
         if not self.active then wipe(self.dirty); return end
         local dirty = self.dirty
@@ -571,7 +571,6 @@ do
 -- BEGIN FEATURE: WhatevrDarkMode_options.lua
 local _, core = ...
 local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
-local SettingsPanel = core.SettingsPanel or SettingsPanel
 
 local DarkMode = core.DarkMode
 local Options = {}

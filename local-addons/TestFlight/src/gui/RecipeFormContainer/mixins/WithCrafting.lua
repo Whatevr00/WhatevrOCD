@@ -1,3 +1,4 @@
+-- Coordinate recipe-container controls with crafting state.
 ---@class Addon
 local Addon = select(2, ...)
 local Buffs, GUI, Orders, Recipes, Util = Addon.Buffs, Addon.GUI, Addon.Orders, Addon.Recipes, Addon.Util
@@ -9,9 +10,7 @@ local Parent = Util:TblCombineMixins(NS.WithTools)
 ---@field form GUI.RecipeForm.WithCrafting
 local Self = Mixin(GUI.RecipeFormContainer.WithCrafting, Parent)
 
----------------------------------------
---            CreateButton
----------------------------------------
+-- CreateButton
 
 ---@param frame Button
 function Self:CreateButtonOnEnter(frame)
@@ -79,9 +78,7 @@ function Self:UpdateCreateButton()
     end
 end
 
----------------------------------------
---        ConcentrationDisplay
----------------------------------------
+-- ConcentrationDisplay
 
 function Self:InitConcentrationDisplay()
     hooksecurefunc(self.frame.ConcentrationDisplay, "OnQuantityChanged", Util:FnBind(self.UpdateConcentrationDisplay, self))
@@ -104,9 +101,7 @@ function Self:UpdateConcentrationDisplay()
     frame.Amount:SetText(frame.Amount:GetText() .. color:WrapTextInColorCode("  -" .. concentrationCost))
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 function Self:OnAuraChanged()
     if not self.frame:IsVisible() then return end
@@ -141,4 +136,3 @@ function Self:OnAddonLoaded()
     Orders:RegisterCallback(Orders.Event.TrackedAmountUpdated, OnTrackedOrderUpdated, self)
     Orders:RegisterCallback(Orders.Event.TrackedAllocationUpdated, OnTrackedOrderUpdated, self)
 end
-

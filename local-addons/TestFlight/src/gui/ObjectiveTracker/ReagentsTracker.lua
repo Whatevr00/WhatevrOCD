@@ -1,8 +1,7 @@
----@type string
-local Name = ...
+-- Render reagent blocks for the optional native objective-tracker integration.
 ---@class Addon
 local Addon = select(2, ...)
-local GUI, Orders, Reagents, Recipes, Util = Addon.GUI, Addon.Orders, Addon.Reagents, Addon.Recipes, Addon.Util
+local GUI, Reagents, Recipes, Util = Addon.GUI, Addon.Reagents, Addon.Recipes, Addon.Util
 local NS = GUI.ObjectiveTracker
 
 ---@type GUI.ObjectiveTracker.ProfessionsTrackerModule | ObjectiveTrackerModuleMixin
@@ -94,7 +93,7 @@ function Self:LayoutContents()
         self.continuableContainer:AddContinuable(Item:CreateFromItemID(itemID))
     end
 
-    -- On load add blocks if items were loaded already, refresh otherwise
+    -- Build blocks immediately when item data is ready; otherwise request a refresh.
     local wasLoaded = true
     wasLoaded = self.continuableContainer:ContinueOnLoad(function ()
         if not wasLoaded then return self:MarkDirty() end
@@ -148,13 +147,11 @@ function Self:AddReagents(key, header, reagents, providedOrTotal)
 
         local line = block:AddObjective(itemID, text, nil, nil, dashStyle, colorStyle)
 
-        -- Icon
         line.Icon:SetShown(complete)
         if complete then
             line.Icon:SetAtlas("ui-questtracker-tracker-check", false)
         end
 
-        -- Button
         self:SetReagentLineButton(line, name, key == "crafting" and itemID or nil)
     end
 
@@ -259,9 +256,7 @@ function Self:RemoveFromParent()
     NS.WorldQuestTracker:RefreshTrackerAnchor()
 end
 
----------------------------------------
---              Search
----------------------------------------
+-- Search
 
 function Self:InsertSearchButton()
     if not C_AddOns.IsAddOnLoaded("Auctionator") then return end
@@ -289,9 +284,7 @@ function Self:UpdateSearchButton()
     )
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 ---@param self ReagentsTrackerFrame
 function Self:OnEvent(event)

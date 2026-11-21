@@ -1,3 +1,4 @@
+-- Render tracked recipe details when native objective-tracker extensions are enabled.
 ---@class Addon
 local Addon = select(2, ...)
 local GUI, Orders, Recipes, Util = Addon.GUI, Addon.Orders, Addon.Recipes, Addon.Util
@@ -38,7 +39,6 @@ function Self:AddRecipe(_, recipeID, isRecraft)
 
     local block = self.module:GetExistingBlock(NegateIf(recipeID, isRecraft))
 
-    -- Set header
     local blockName = recipe.name
     if isRecraft then
         blockName = PROFESSIONS_CRAFTING_FORM_RECRAFTING_HEADER:format(blockName)
@@ -56,7 +56,6 @@ function Self:AddRecipe(_, recipeID, isRecraft)
 
     block:SetHeader(blockName);
 
-    -- Set reagents
     local slots = {};
     for j, schematic in ipairs(recipe.reagentSlotSchematics) do
         if ProfessionsUtil.IsReagentSlotRequired(schematic) then
@@ -96,23 +95,19 @@ function Self:AddRecipe(_, recipeID, isRecraft)
 
             local line = block:GetExistingLine(j)
 
-            -- Dash style
             if line.dashStyle ~= dashStyle then
                 line.Dash[metQuantity and "Hide" or "Show"](line.Dash)
                 line.Dash:SetText(QUEST_DASH);
                 line.dashStyle = dashStyle
             end
 
-            -- Text
             local oldHeight = line:GetHeight()
             local newHeight = block:SetStringText(line.Text, text, false, colorStyle, block.isHighlighted)
             line:SetHeight(newHeight)
             block.height = block.height - oldHeight + newHeight
 
-            -- Icon
             line.Icon:SetShown(metQuantity)
 
-            -- Button
             self:SetReagentLineButton(line, name)
         end
     end
@@ -130,9 +125,7 @@ function Self:EndLayout()
     Util:TblHook(ItemUtil, "GetCraftingReagentCount", Util.FnInfinite)
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 ---@param addonName string
 function Self:OnAddonLoaded(addonName)

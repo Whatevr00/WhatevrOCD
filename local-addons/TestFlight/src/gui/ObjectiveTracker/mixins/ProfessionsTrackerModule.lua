@@ -1,3 +1,4 @@
+-- Share recipe-block setup and lifecycle across optional objective-tracker extensions.
 ---@class Addon
 local Addon = select(2, ...)
 local GUI, Reagents, Util = Addon.GUI, Addon.Reagents, Addon.Util
@@ -37,7 +38,7 @@ end
 ---@param line ObjectiveTrackerLine
 ---@param itemName string
 function Self:SetReagentLineButton(line, itemName, itemID)
-    -- Name
+
     line.itemName = itemName
     line.itemID = itemID
 
@@ -45,7 +46,6 @@ function Self:SetReagentLineButton(line, itemName, itemID)
 
     local pool = Self:GetReagentLineButtonPool()
 
-    -- Button
     local btn = pool:Acquire() --[[@as Button]]
     btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     btn:SetScript("OnClick", Util:FnBind(self.LineOnClick, self))
@@ -54,7 +54,6 @@ function Self:SetReagentLineButton(line, itemName, itemID)
     btn:Show()
     line.Button = btn
 
-    -- OnFree
     local OnFree = line.OnFree
     function line:OnFree(...)
         pool:Release(self.Button)
@@ -64,9 +63,7 @@ function Self:SetReagentLineButton(line, itemName, itemID)
     end
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 function Self:OnAddonLoaded()
     Reagents:RegisterCallback(Reagents.Event.TrackedUpdated, self.module.MarkDirty, self.module)

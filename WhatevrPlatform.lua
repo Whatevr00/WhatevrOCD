@@ -1,11 +1,11 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- UI-scale presets, Corrosive Codex labels, bounded caches, and feature-domain lifecycle.
 
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrTempUIScale.lua
 local _, core = ...
 
--- Temporary scale experiment; remove this file and its TOC entry when finished.
+-- Persist scale presets used by the /what scale panel.
 core:RegisterDatabaseRootKey("account", "tempUIScale")
 local Scale = { enabled=false }
 core.TempUIScale = Scale
@@ -50,7 +50,7 @@ function Scale:Apply()
   if target and InCombat() then pending = true; RefreshPanel(); return end
   pending = nil
   if target and math.abs(UIParent:GetScale() - target) > 0.000001 then
-    -- Apply directly: the game's scale CVar can clamp the smaller presets.
+    -- Set UIParent's scale directly so the smaller presets are not clamped by the scale CVar.
     applying = true
     UIParent:SetScale(target)
     applying = nil
@@ -137,7 +137,7 @@ function module:OnEnable()
   if not hooked then
     hooksecurefunc(UIParent, "SetScale", function(_, value)
       if applying or not Scale.enabled or not FindPreset(Database().preset) then return end
-      -- Remember the scale chosen by the game so Off can restore it.
+      -- Capture the game-selected scale before applying a preset so Off can restore it.
       previousScale = value
       QueueApply()
     end)
@@ -203,7 +203,7 @@ local function ShowLabel(button, container, name, text)
     label:SetTextColor(0.75, 1, 0.15)
     labels[button] = label
   end
-  -- Follow the actual column positions rather than response order.
+  -- Place labels using the response buttons' current columns rather than response order.
   local buttonX = button:GetCenter()
   local containerX = container:GetCenter()
   local leftColumn = name == "ophidian maw"
@@ -311,7 +311,7 @@ local _, core = ...
 local Policies = { providers={} }
 core.CachePolicies = Policies
 
--- O(1) hits; sort only a small bounded cache when it reaches capacity.
+-- Track cache access in constant time; sort eviction candidates only at capacity.
 function Policies:Register(id, entries, limit, pending, removed)
   assert(not self.providers[id], "duplicate cache policy: " .. id)
   local policy = { count=0, peak=0, hits=0, misses=0, evictions=0, serial=0, access={} }
@@ -340,7 +340,7 @@ function Policies:Register(id, entries, limit, pending, removed)
         if not pending or not pending(cached) then candidates[#candidates+1]={key=candidate,age=self.access[candidate] or 0} end
       end
       table.sort(candidates,function(a,b) return a.age<b.age end)
-      if #candidates==0 then return false end -- Retain in-flight metadata.
+      if #candidates==0 then return false end -- Skip eviction while every candidate is still pending.
       for index=1,math.min(#candidates,math.max(1,math.floor(limit/8))) do self:Remove(candidates[index].key,true) end
     end
     if entries[key]==nil then self.count=self.count+1; self.peak=math.max(self.peak,self.count) end

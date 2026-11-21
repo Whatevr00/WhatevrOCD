@@ -1,3 +1,4 @@
+-- Create shared profession controls and coordinate optional native UI integrations.
 ---@type string
 local Name = ...
 ---@class Addon
@@ -27,9 +28,7 @@ Self.formContainers = {
     Self.RecipeFormContainer.OrdersView,
 }
 
----------------------------------------
---             Elements
----------------------------------------
+-- Elements
 
 ---@generic T
 ---@param frameType `T`
@@ -135,9 +134,7 @@ function Self:CreateMenuTitle(menuDescription, title)
     end)
 end
 
----------------------------------------
---              Tooltip
----------------------------------------
+-- Tooltip
 
 ---@param frame Frame
 ---@param text string
@@ -156,8 +153,6 @@ function Self:ShowErrorTooltip(frame, text, anchor)
     GameTooltip_AddErrorLine(GameTooltip, text)
     GameTooltip:Show()
 end
-
--- Reagent tooltip
 
 ---@param tooltip? GameTooltip
 function Self:TooltipPostCall(tooltip)
@@ -198,9 +193,7 @@ TooltipDataProcessor.AddTooltipPostCall(
     Util:FnBind(Self.TooltipPostCall, Self)
 )
 
----------------------------------------
---              Util
----------------------------------------
+-- Util
 
 ---@return GUI.RecipeForm.RecipeForm?
 function Self:GetVisibleForm()
@@ -225,9 +218,7 @@ function Self:SetTextToFit(fontString, text, maxWidth, multiline)
     fontString:SetHeight(fontString:GetStringHeight())
  end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 ---@class GUI.Event
 ---@field Refresh "Refresh"
@@ -267,16 +258,16 @@ function Self:OnDisabled()
 end
 
 function Self:Refresh()
-    -- Refresh can be queued before combat or while experimentation is suspended.
-    -- Do not enter Blizzard's tracker layout while aura access is restricted.
+    -- Recheck restricted state when deferred refresh runs before entering any
+    -- native tracker layout.
     if Addon.instanceSuspended or InCombatLockdown() or UnitAffectingCombat("player") or Util:IsRestricted() then
         self.refreshPending = true
         return
     end
     self.refreshPending = nil
 
-    -- Even a profession module's MarkDirty queues the entire parent container.
-    -- Do not schedule that shared callback on secret-aura clients.
+    -- Skip module MarkDirty on secret-aura clients because it queues the
+    -- shared parent tracker's callback too.
     if self.objectiveTrackerIntegrationEnabled ~= false then
         for _, tracker in ipairs(self.objectiveTrackers) do
             if tracker.module then tracker.module:MarkDirty() end
@@ -305,7 +296,7 @@ function Self:OnAddonLoaded(addonName)
     local LibAHTab = LibStub("LibAHTab-1-0", true)
     if not LibAHTab then return end
 
-    --- Fix ProfessionsFrame positioning with TSM auction house UI
+    -- Adjust ProfessionsFrame placement for the TSM Auction House layout.
     local tsmSelected = false
     local adjustFrame = function (selected)
         if tsmSelected == selected then return end

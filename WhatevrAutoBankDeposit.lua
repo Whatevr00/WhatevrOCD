@@ -1,4 +1,4 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Store deposit rules and queue validated bank transfers through the shared coordinator.
 
 do
   local function InitializeFeature(...)
@@ -244,7 +244,7 @@ function bankDeposit:ShowExport(destination)
   })
 end
 
--- Deposit settings live with their list UI.
+-- Register deposit controls beside the managed-item list.
 do
   local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
   local SettingsPanel = core.SettingsPanel or SettingsPanel
@@ -419,7 +419,7 @@ local function report(stats)
 end
 
 local function buildDepositAction(task, entry, stats)
-  -- The manager can change ownership or destinations while a transfer waits.
+  -- Validate ownership and destination again after a queued transfer waits.
   if not bankDeposit:IsDestinationEnabled(task.destination)
     or not bankDeposit:GetItemSet(task.destination)[entry.itemID] then return end
   local readInfo, info = safeCall(C_Container and C_Container.GetContainerItemInfo, entry.bag, entry.slot)
@@ -477,8 +477,8 @@ local function runDepositPhase(serial, done)
   end
 
   process = function()
-    -- Skip entries iteratively; a bag full of ineligible items must not grow
-    -- the Lua call stack. Confirmed transfers resume through the owned queue.
+    -- Advance past ineligible entries in a loop to bound stack usage;
+    -- confirmed transfers continue through the coordinator callback.
     while coordinator:IsCycleActive(serial) do
       if not runtimeEnabled then done(); return end
       local task = tasks[taskIndex]

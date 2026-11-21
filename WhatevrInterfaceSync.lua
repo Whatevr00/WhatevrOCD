@@ -1,4 +1,4 @@
--- Reviewed Account Wide sharing policies. Local settings are deliberately absent.
+-- Share the approved account-wide CVar policies and camera preferences.
 local _, core = ...
 local Sync = {}
 core.InterfaceSync = Sync
@@ -103,8 +103,8 @@ local function ValidMask(value)
     and not value:sub(2):find("[^\064-\127]")
 end
 
--- Blizzard_SharedXMLBase/CvarUtil.lua: version byte, then six bits per byte.
--- Only ever add seen bits; native SetCVarBitfield writes each new completion.
+-- Decode the CvarUtil.lua bitfield as a version byte followed by six-bit bytes.
+-- Merge seen tutorial bits monotonically through native SetCVarBitfield calls.
 local function MergeSeen(left, right)
   if not ValidMask(left) or not ValidMask(right) then return nil end
   local result = { string.char(2) }
@@ -297,8 +297,8 @@ function Sync:Apply()
       core.SafeCall(target>current and CameraZoomOut or CameraZoomIn,math.abs(target-current))
     end
   end
-  -- Native world/action-bar events apply visibility. Calling MultiActionBar_Update
-  -- here writes addon-tainted visibility state into Blizzard's protected bars.
+  -- Let native world and action-bar events update visibility; calling
+  -- MultiActionBar_Update here would taint protected action-bar state.
   if eligible.minimapZoom or eligible.minimapInsideZoom then
     core.SafeMethod(Minimap,"SetZoom",tonumber(db.values[Read(IsIndoors) and "minimapInsideZoom" or "minimapZoom"]))
   end

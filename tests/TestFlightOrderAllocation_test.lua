@@ -65,7 +65,8 @@ local higherOperation = { GetProfit = function() return 30000 end }
 allocations[100] = {}
 allocations[200] = { [3] = operation, [5] = higherOperation }
 local concentration = { IsApplyingConcentration = function() return true end }
-for _, tx in ipairs({ false, concentration }) do
+local noConcentration = { IsApplyingConcentration = function() return false end }
+for _, tx in ipairs({ false, noConcentration, concentration }) do
     assert(optimization:GetOrderAllocation(unavailable, tx or nil) == nil,
         "An empty allocation set must return no operation, with or without concentration")
     assert(optimization:GetOrderAllocation({ spellID = 300, minQuality = 3 }, tx or nil) == nil,

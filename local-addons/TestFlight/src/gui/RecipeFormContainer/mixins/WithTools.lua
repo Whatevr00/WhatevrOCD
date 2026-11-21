@@ -1,3 +1,4 @@
+-- Provide profession-tool controls for recipe containers.
 ---@class Addon
 local Addon = select(2, ...)
 local Buffs, GUI, Util = Addon.Buffs, Addon.GUI, Addon.Util
@@ -73,9 +74,7 @@ function Self:UpdateToolButtons()
     self:GetCurrentToolSlot():SetItem(C_Item.GetItemLinkByGUID(self.toolGUID))
 end
 
----------------------------------------
---             Util
----------------------------------------
+-- Util
 
 function Self:GetCurrentToolSlotID()
     local profInfo = C_TradeSkillUI.GetBaseProfessionInfo()
@@ -101,9 +100,7 @@ function Self:EquipTool()
     return Buffs:EquipTool(self.toolGUID, profInfo.profession)
 end
 
----------------------------------------
---             Events
----------------------------------------
+-- Events
 
 ---@param skillLineID number
 ---@param isTool boolean

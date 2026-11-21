@@ -1,3 +1,4 @@
+-- Manage recipe tracking, quantities, quality data, and crafting availability.
 ---@class Addon
 local Addon = select(2, ...)
 local C, Optimization, Orders, Promise, Reagents, Util = Addon.Constants, Addon.Optimization, Addon.Orders, Addon.Promise, Addon.Reagents, Addon.Util
@@ -9,11 +10,7 @@ local Self = Mixin(Addon.Recipes, CallbackRegistryMixin)
 ---@type table<boolean, table<number, Operation | Operation[]>>
 Self.trackedAllocations = { [false] = {}, [true] = {} }
 
----------------------------------------
---              Tracking
----------------------------------------
-
--- Get
+-- Tracking
 
 ---@param recipeOrOrder RecipeOrOrder
 ---@param isRecraftOrQuality? boolean|number
@@ -154,7 +151,7 @@ function Self:GetTrackedResultAmounts()
             local output = C_TradeSkillUI.GetRecipeOutputItemData(recipe.recipeID, nil, nil, quality ~= 0 and quality or nil)
             if not output or not output.itemID then break end
 
-            ---@todo Quality
+            -- Count the resolved quality output using the recipe's minimum yield.
             items[output.itemID] = (items[output.itemID] or 0) + amount * recipe.quantityMin
         until true end
     end
@@ -185,8 +182,6 @@ function Self:GetTrackedConcentrationCost(professionInfo)
     return cost
 end
 
--- Set
-
 ---@param recipeOrOrder RecipeOrOrder
 ---@param value? boolean
 ---@param isRecraftOrQuality? boolean|number
@@ -198,7 +193,7 @@ function Self:SetTracked(recipeOrOrder, value, isRecraftOrQuality)
     local recipeID, isRecraft = self:GetRecipeInfo(recipeOrOrder, isRecraftOrQuality)
     local quality = type(isRecraftOrQuality) == "number" and isRecraftOrQuality or nil
 
-    -- Don't completely untrack if a recipe has tracked orders or other qualities
+    -- Retain recipe tracking while another quality or tracked order still needs it.
     if not value and (Orders:GetTracked(recipeID, isRecraft) or quality and self:GetTrackedAmount(recipeID, quality) ~= self:GetTrackedAmountTotal(recipeID)) then
         return self:SetTrackedAmount(recipeID, 0, isRecraftOrQuality)
     end
@@ -303,8 +298,6 @@ function Self:SetTrackedPerQuality(recipeOrOrder, value, isRecraft)
     self:TriggerEvent(Self.Event.TrackedPerQualityChanged, recipeID, isRecraft, value)
 end
 
--- Clear
-
 ---@param recipeID number
 function Self:ClearTrackedByRecipeID(recipeID)
     for i=0,1 do
@@ -317,9 +310,7 @@ function Self:ClearTrackedByRecipeID(recipeID)
     end
 end
 
----------------------------------------
---              Stats
----------------------------------------
+-- Stats
 
 ---@param recipe CraftingRecipeSchematic
 ---@param stat BonusStatModifier
@@ -376,9 +367,7 @@ function Self:GetMulticraftFactor(recipe, operationInfo, optionalReagents)
     return chance * yield
 end
 
----------------------------------------
---              Util
----------------------------------------
+-- Util
 
 ---@param isRecraft? boolean
 ---@return fun(): CraftingRecipeSchematic?
@@ -422,7 +411,7 @@ end
 function Self:GetOperationInfo(recipe, reagents, orderOrRecraftGUID, applyConcentration)
     if not applyConcentration then applyConcentration = false end
 
-    -- Create operation info for recipe's that don't have any
+    -- Construct operation data for recipes without native crafting-operation info.
     if not recipe.hasCraftingOperationInfo then
         local profInfo = C_TradeSkillUI.GetProfessionInfoByRecipeID(recipe.recipeID)
         return  { recipeID = recipe.recipeID, baseSkill = profInfo.skillLevel, bonusSkill = profInfo.skillModifier, baseDifficulty = 0, bonusDifficulty = 1, isQualityCraft = false, quality = 1, craftingQuality = 1, craftingQualityID = 0, craftingDataID = 0, lowerSkillThreshold = 0, upperSkillTreshold = 0, guaranteedCraftingQualityID = 0, bonusStats = {}, concentrationCurrencyID = 0, concentrationCost = 0, ingenuityRefund = 0 }
@@ -497,10 +486,9 @@ function Self:GetResultQualityIcon(item, width, height, offsetX, offsetY)
     if qualityInfo then return CreateAtlasMarkup(qualityInfo.iconChat, width or 20, height or 20, offsetX, offsetY) end
 end
 
-
 ---@param recipe CraftingRecipeSchematic
 function Self:GetExpansionID(recipe)
-    -- Check reagents
+
     for _,slot in pairs(recipe.reagentSlotSchematics) do
         for _,reagent in pairs(slot.reagents) do repeat
             if not reagent.itemID then break end
@@ -509,7 +497,6 @@ function Self:GetExpansionID(recipe)
         until true end
     end
 
-    -- Check result
     local result = self:GetResult(recipe)
     if result then
         local expansionID = select(15, C_Item.GetItemInfo(result))
@@ -517,7 +504,7 @@ function Self:GetExpansionID(recipe)
     end
 end
 
----@todo Recraft allocations
+-- Load quality-reagent allocations through the normal transaction optimizer.
 function Self:LoadAllocations()
     return Promise:Async(function ()
         for recipe in self:Enumerate() do repeat
@@ -548,9 +535,7 @@ function Self:IsEqual(a, b)
     return a.recipeID == b.recipeID and a.isRecraft == b.isRecraft and a.nextRecipeID == b.nextRecipeID
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 ---@class Recipes.Event
 ---@field TrackedUpdated "TrackedUpdated"

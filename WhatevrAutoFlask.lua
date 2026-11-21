@@ -1,4 +1,4 @@
--- Priority-based flask macro with account-wide defaults and optional spec lists.
+-- Generate the flask macro from shared defaults or the active specialization's priority list.
 local _, core = ...
 local flask = { enabled=false }
 core.AutoFlask = flask
@@ -13,8 +13,8 @@ local db, eventFrame, category, statusFrame, itemRows, editorSpecID, navigationD
 local pending, inventoryPending, listening, generation, retries = false, false, false, 0, 0
 local status, lastApplied, lastCounts, reportedIssue, lastKnownSpecID
 
--- Verified from live item tooltips, November 6, 2026. Fleeting ranks are not
--- consistently ascending IDs. Keep each quality and source independently ordered.
+-- Quality and source order follows live tooltips checked on 2026-11-06;
+-- fleeting item IDs do not consistently increase with rank.
 flask.Catalog = {{ name=MACRO, label="Auto Flask", items={
   {id=245931, name="Fleeting Flask of the Blood Knights (Rank 2)"},
   {id=245930, name="Fleeting Flask of the Blood Knights (Rank 1)"},
@@ -186,8 +186,8 @@ function flask:GetActiveContext()
   local ok, index = core.SafeCall(SpecAPI("GetSpecialization"))
   if not ok then return nil end
   if index==nil or index==0 then
-    -- Initialized specialization data (or a low-level legacy client character)
-    -- distinguishes a real unspecced player from a transient spec transition.
+    -- Accept an unspecced context only after spec data initializes or for a
+    -- low-level character; retain the previous context during transient spec changes.
     local level=Read(UnitLevel,"player")
     if lastKnownSpecID then return nil end
     if initialized or (type(level)=="number" and level>0 and level<10) then

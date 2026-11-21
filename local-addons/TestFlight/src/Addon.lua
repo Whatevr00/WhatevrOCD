@@ -1,3 +1,4 @@
+-- Manage TestFlight state, saved options, commands, and addon callbacks.
 ---@type string
 local Name = ...
 ---@class Addon
@@ -157,9 +158,7 @@ function Self:SetCostsPerCharacter(value, profession)
     self:TriggerEvent(self.Event.CostPerCharacterUpdated)
 end
 
----------------------------------------
---             Lifecycle
----------------------------------------
+-- Lifecycle
 
 function Self:Load()
     self.DB = {
@@ -173,7 +172,7 @@ function Self:Load()
 end
 
 function Self:Migrate()
-    -- Account
+
     if not self.DB.Account.v then
         self.DB.Account.amounts = nil
         self.DB.Account.reagents = true
@@ -205,7 +204,6 @@ function Self:Migrate()
         self.DB.Account.v = 7
     end
 
-    -- Char
     if self.DB.Char.v < 2 then
         self.DB.Char.qualities = { [false] = {}, [true] = {} }
         self.DB.Char.v = 2
@@ -273,13 +271,10 @@ function Self:SetInstanceSuspended(suspended)
     end
 end
 
----------------------------------------
---              Console
----------------------------------------
+-- Console
 
 ---@type boolean
 Self.DEBUG = false
-
 
 ---@param data any
 ---@param name? string | number
@@ -326,12 +321,6 @@ function Self:PrintOption(cmd, short, opts, desc, curr, ...)
     Self:Print("  |cff00ccff%s|r%s: %s%s", cmd, opts or "", desc:format(...), s)
 end
 
----@param name string
----@param desc string
-function Self:PrintLegend(name, desc)
-    Self:Print("  |cffcccccc%s|r: %s", name, desc)
-end
-
 SLASH_TESTFLIGHT1 = "/testflight"
 SLASH_TESTFLIGHT2 = "/tf"
 
@@ -364,7 +353,6 @@ function SlashCmdList.TESTFLIGHT(input)
     local args = ParseArgs(input)
     local cmd = args[1]
 
-    -- Shorthands
     if cmd == "rc" then cmd = "recraft" end
 
     if cmd == "config" then
@@ -372,14 +360,13 @@ function SlashCmdList.TESTFLIGHT(input)
     elseif cmd == "tracker" and GUI.StandaloneTracker then
         GUI.StandaloneTracker:Toggle()
     elseif cmd == "recraft" then
-        -- Get item ID
+
         local id = GetItemId(args[2])
         if not id then
             Self:Error("Recraft: First parameter must be an item link.")
             return
         end
 
-        -- Make sure the crafting frame is open
         local frameOpen = ProfessionsFrame and ProfessionsFrame:IsShown()
         if not frameOpen then
             Self:Error("Recraft: Please open the crafting window first.")
@@ -407,9 +394,7 @@ function SlashCmdList.TESTFLIGHT(input)
     end
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 ---@class Addon.Event
 ---@field AddonLoaded "AddonLoaded"

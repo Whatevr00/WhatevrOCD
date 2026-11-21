@@ -1,9 +1,9 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Merchant collection markers and capacity-aware queued bulk purchases.
 
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrVendorMarkers.lua
--- Selected collection-state checks adapted from EnhanceQoL's merchant markers.
+-- Merchant collection checks adapted from EnhanceQoL's merchant markers.
 local _, core = ...
 local domains = assert(core.FeatureDomains)
 local Read, Field = core.SafeCallValues, core.SafeFieldValue
@@ -78,7 +78,7 @@ local function CollectedPet(itemID)
 end
 
 local function Refresh()
-  Clear() -- Merchant buttons are recycled across pages, tabs, and vendors.
+  Clear() -- Clear state before a merchant button is reused.
   if not Active() or not MerchantOpen() or MerchantFrame.selectedTab==2 then return end
   local perPage=MERCHANT_ITEMS_PER_PAGE or 10
   local page=tonumber(MerchantFrame.page) or 1
@@ -140,8 +140,8 @@ end
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrVendorBulkBuy.lua
--- Bulk purchase behavior and native dialog layout adapted from EnhanceQoL 13.16.1,
--- EnhanceQoLVendor/BulkBuy.lua. No EnhanceQoL libraries or runtime are required.
+-- Bulk purchases and dialog layout adapted from EnhanceQoL 13.16.1
+-- EnhanceQoLVendor/BulkBuy.lua, with lifecycle and UI owned by this module.
 local _,core=...
 local domains=assert(core.FeatureDomains)
 domains:RegisterDomain("vendorBulkBuy","vendorBulkBuy",{enabled=true})
@@ -168,7 +168,7 @@ function B:ItemCount(link, bank)
 	return C_Item.GetItemCount(link, bank or false, false, false)
 end
 
--- Link level, specialization, display name and unique instance IDs do not change stackability.
+-- Ignore link level, specialization, display name, and instance IDs when comparing stacks.
 function B:StackKey(link)
 	local item = link and link:match("item:([^|]+)")
 	if not item then return end
@@ -179,7 +179,7 @@ function B:StackKey(link)
 	return table.concat(fields, ":")
 end
 
--- Count only bags that can accept this item; occupied partial stacks remain usable.
+-- Count free slots in compatible bags and spare capacity in matching partial stacks.
 function B:Capacity(link, stack)
 	local capacity = 0
 	local stackKey = self:StackKey(link)
@@ -192,7 +192,7 @@ function B:Capacity(link, stack)
 		end
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do
 			local info = C_Container.GetContainerItemInfo(bag, slot)
-			-- Preserve variant fields; item IDs alone do not establish stackability.
+			-- Compare variant link fields as well as item IDs before combining stacks.
 			if info and not info.isLocked and self:StackKey(info.hyperlink) == stackKey then capacity = capacity + math.max(0, stack - info.stackCount) end
 		end
 	end
@@ -212,7 +212,7 @@ function B:Read(index)
 	end
 	if not info or not info.name or not info.stackCount or info.stackCount < 1 then return end
 	local stack = select(8, C_Item.GetItemInfo(link))
-	if not stack or stack < 1 then return end -- Item data must be cached before offering a quantity.
+	if not stack or stack < 1 then return end -- Wait for metadata before calculating a quantity.
 	local data = {
 		index = index, link = link, merchant = UnitGUID("npc"), bundle = info.stackCount,
 		stack = stack, price = info.price or 0, costs = {},
@@ -237,7 +237,7 @@ function B:Read(index)
 			elseif costLink:find("item:", 1, true) then
 				owned = self:ItemCount(costLink)
 			else
-				return -- Unknown cost types must never produce an unlimited MAX.
+				return -- Refuse MAX when a cost cannot be bounded.
 			end
 			limit = math.min(limit, math.floor(owned / amount) * data.bundle)
 			data.costs[#data.costs + 1] = { texture = texture, amount = amount, link = costLink, name = currencyName }
@@ -307,7 +307,7 @@ function B:LayoutDialog()
 		layout.regions[#layout.regions + 1] = record
 	end
 	for _, region in pairs(parts) do remember(region) end
-	-- Keep Blizzard's original artwork, stretched vertically to enclose the extra row.
+	-- Stretch the dialog's native artwork to contain the added quantity row.
 	local backgrounds = { frame.SingleItemSplitBackground, frame.MultiItemSplitBackground }
 	if not backgrounds[1] then
 		backgrounds = {}
@@ -405,8 +405,8 @@ function B:NextPurchase()
 	local amount = math.min(order.remaining, fresh.chunk, fresh.limit)
 	local delivery = { before = self:ItemCount(fresh.link), amount = amount }
 	order.pending = delivery
-	-- Arm before buying: delivery events may arrive during the native call.
-	-- CheckDelivery can then cancel this request's timer before scheduling the next.
+	-- Start the timeout before the purchase call because delivery may be
+	-- acknowledged synchronously and cancel it before the next request.
 	core:Defer("vendorBulkBuy.timeout",5,Guard(function()
 		if B.order == order and order.pending == delivery then B:Stop(L["vendorBulkBuyStopped"]) end
 	end),"vendorBulkBuy")
@@ -486,8 +486,8 @@ function B:CreateDialog()
 	local frame = _G.StackSplitFrame
 	if not frame then return end
 	self.frame = frame
-	-- A separate owner supplies the bulk callback without replacing any merchant
-	-- button's SplitStack handler or any of the shared dialog's native scripts.
+	-- Use a separate split-stack owner for bulk purchases while retaining the
+	-- merchant buttons' handlers and the shared dialog's native scripts.
 	self.proxy = CreateFrame("Frame", nil, UIParent)
 	self.proxy.SplitStack = Guard(function(_, quantity)
 		if B.offer then B:Start({ offer = B.offer, quantity = quantity }) end
@@ -519,8 +519,8 @@ function B:CreateDialog()
 		B.stack:Hide()
 		B.maximum:Hide()
 		local offer = B.offer
-		-- Blizzard hides the dialog before invoking owner.SplitStack on Okay.
-		-- Defer cancellation until that synchronous purchase callback has run.
+		-- Defer hide cancellation until Blizzard has invoked the synchronous
+		-- owner.SplitStack callback for the Okay button.
 		core:Defer("vendorBulkBuy.dialogClose",0,Guard(function() if B.offer == offer then B.offer = nil end end),"vendorBulkBuy")
 	end)
 	if frame.OpenStackSplitFrame then
@@ -545,7 +545,7 @@ function B:Open(button)
 	else
 		_G.OpenStackSplitFrame(math.max(data.bundle, data.limit), self.proxy, "BOTTOMLEFT", "TOPLEFT", data.bundle)
 	end
-	-- Keep exactly the merchant item's native anchoring, including page changes.
+	-- Anchor to the native merchant item so pagination keeps the dialog aligned.
 	self.frame:ClearAllPoints()
 	self.frame:SetPoint("BOTTOMLEFT", button, "TOPLEFT", 0, 0)
 	self:LayoutDialog()
@@ -559,7 +559,7 @@ function B:InstallHook()
 	self.hooked = true
 	hooksecurefunc("MerchantItemButton_OnModifiedClick", Guard(function(button)
 		if not B:Enabled() or not IsModifiedClick("SPLITSTACK") or IsModifiedClick("DRESSUP") or IsModifiedClick("EXPANDITEM") then return end
-		-- Preserve Shift-linking into chat and other focused text inputs.
+		-- Let Shift-click continue to insert item links into focused text fields.
 		local focus = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()
 		if focus and focus:GetObjectType() == "EditBox" then return end
 		B:Open(button)

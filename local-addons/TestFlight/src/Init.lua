@@ -1,3 +1,4 @@
+-- Create TestFlight namespaces and gate native objective-tracker extensions by client capability.
 ---@diagnostic disable: missing-fields
 
 ---@class Addon
@@ -98,16 +99,13 @@ Addon.GUI = {
 
     ---@type GUI.OrdersPage
     OrdersPage = {},
-    ---@type GUI.ItemFlyout
-    ItemFlyout = {},
     ---@type GUI.Auctionator
     Auctionator = {}
 }
 
--- These extensions mutate Blizzard's shared tracker modules and enqueue its
--- dirty callback under addon taint. On secret-aura clients that callback can
--- later reach ScenarioObjectiveTracker/ShouldShowMawBuffs during combat.
--- Keep native tracking intact; StandaloneTracker hosts the reagent list instead.
+-- Keep objective-tracker extensions off on secret-aura clients: their shared
+-- dirty callback can reach restricted native aura reads under addon taint.
+-- WhatevrOCD owns the reagent window; StandaloneTracker only bridges commands.
 Addon.GUI.objectiveTrackerIntegrationEnabled = select(4, GetBuildInfo()) < 120000
 
 TestFlight = Addon

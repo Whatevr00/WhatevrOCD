@@ -1,3 +1,4 @@
+-- Register enabled slash-command aliases while preserving existing command owners.
 local _, core = ...
 local domains = assert(core.FeatureDomains)
 domains:RegisterDomain("shortcuts", "shortcuts", {editMode=true, quickKeybind=true, cooldownManager=true, reloadUI=true,pullTimer=true,pullSeconds=10})
@@ -31,7 +32,6 @@ local function PullCountdown(message)
     return
   end
   local text=type(message)=="string" and message:match("^%s*(.-)%s*$") or ""
-  text=text:gsub("^[Pp][Uu][Ll][Ll]%s*","")
   local seconds=tonumber(text)
   if not seconds or seconds~=seconds then seconds=tonumber(domains:Get("shortcuts","pullSeconds")) or 10 end
   if seconds~=seconds then seconds=10 end
@@ -42,11 +42,11 @@ local function PullCountdown(message)
 end
 
 local definitions = {
-  {key="editMode", command="editmode", aliases={"/em","/edit","/editmode"}, action=function() Toggle("EditModeManagerFrame","Blizzard_EditMode","edit") end},
-  {key="quickKeybind", command="keybind", aliases={"/kb"}, action=function() Toggle("QuickKeybindFrame","Blizzard_QuickKeybind") end},
-  {key="cooldownManager", command="cdm", aliases={"/cdm","/wa"}, action=function() Toggle("CooldownViewerSettings","Blizzard_CooldownViewer","cooldown") end},
-  {key="reloadUI", command="reload", aliases={"/rl"}, action=function() core.SafeCall(ReloadUI) end},
-  {key="pullTimer", command="pull", aliases={"/pull"}, action=PullCountdown},
+  {key="editMode", aliases={"/em","/edit","/editmode"}, action=function() Toggle("EditModeManagerFrame","Blizzard_EditMode","edit") end},
+  {key="quickKeybind", aliases={"/kb"}, action=function() Toggle("QuickKeybindFrame","Blizzard_QuickKeybind") end},
+  {key="cooldownManager", aliases={"/cdm","/wa"}, action=function() Toggle("CooldownViewerSettings","Blizzard_CooldownViewer","cooldown") end},
+  {key="reloadUI", aliases={"/rl"}, action=function() core.SafeCall(ReloadUI) end},
+  {key="pullTimer", aliases={"/pull"}, action=PullCountdown},
 }
 for _, definition in ipairs(definitions) do
   definition.id = "WHATEVROCDSHORTCUT" .. definition.key:upper()
@@ -65,7 +65,6 @@ end
 
 local function Remove()
   for definition, aliases in pairs(registered) do
-    if core.UnregisterSlashSubcommand then core:UnregisterSlashSubcommand(definition.command, definition.handler) end
     if SlashCmdList[definition.id] == definition.handler then SlashCmdList[definition.id] = nil end
     for index, alias in ipairs(aliases) do
       local key="SLASH_" .. definition.id .. index
@@ -85,7 +84,6 @@ local function Apply()
     if domains:IsEnabled("shortcuts", definition.key) then
       local aliases={}
       registered[definition]=aliases
-      if core.RegisterSlashSubcommand then core:RegisterSlashSubcommand(definition.command, definition.handler) end
       for _, alias in ipairs(definition.aliases) do
         local weakAuras = alias=="/wa" and C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("WeakAuras")
         if not weakAuras and not Claimed(alias) then

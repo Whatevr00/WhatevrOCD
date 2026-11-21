@@ -1,3 +1,4 @@
+-- Resolve required, supplied, owned, missing, and craftable reagent quantities.
 ---@class Addon
 local Addon = select(2, ...)
 local Allocations, Buffs, C, Cache, Orders, Prices, Recipes, Util = Addon.Allocations, Addon.Buffs, Addon.Constants, Addon.Cache, Addon.Orders, Addon.Prices, Addon.Recipes, Addon.Util
@@ -153,10 +154,8 @@ function Self:GetSkillBounds(recipe, qualitySlots, optionalReagents, orderOrRecr
 
     optionalReagents = optionalReagents and Util:TblFilter(optionalReagents, self.IsUntradableBonusSkill, false, self)
 
-    -- Create crafting infos
     local reagents = self:CreateCraftingInfosFromSchematics(qualitySlots, optionalReagents)
 
-    -- Add order materials
     if order then
         for _,reagent in pairs(order.reagents) do
             local schematic = Util:TblWhere(recipe.reagentSlotSchematics, "slotIndex", reagent.slotIndex)
@@ -166,7 +165,6 @@ function Self:GetSkillBounds(recipe, qualitySlots, optionalReagents, orderOrRecr
         end
     end
 
-    -- Get required skill with base and best materials
     local opBase = Recipes:GetOperationInfo(recipe, reagents, orderOrRecraftGUID)
     for i=1,#qualitySlots do reagents[i].reagent = qualitySlots[i].reagents[#qualitySlots[i].reagents] end
     local opBest = Recipes:GetOperationInfo(recipe, reagents, orderOrRecraftGUID)
@@ -211,13 +209,12 @@ function Self:GetTrackedBySource()
     local orderReagents, orderProvided = Orders:GetTrackedReagentAmounts()
     local orderResults = Orders:GetTrackedResultAmounts()
 
-    -- Combine
     local reagents, crafted = recipeReagents, recipeResults
 
     for itemID,amount in pairs(orderReagents) do reagents[itemID] = (reagents[itemID] or 0) + amount end
     for itemID,amount in pairs(orderResults) do crafted[itemID] = (crafted[itemID] or 0) + amount end
 
-    -- Split reagents in missing, owned and crafting
+    -- Separate required reagents into missing, owned, and craftable quantities.
     local missing, owned, crafting = {}, {}, {}
 
     for itemID,amount in pairs(reagents) do
@@ -239,9 +236,7 @@ function Self:GetTrackedBySource()
     return reagents, missing, owned, crafting, orderProvided
 end
 
----------------------------------------
---            CraftingInfo
----------------------------------------
+-- CraftingInfo
 
 ---@param reagent CraftingReagentSlotSchematic
 ---@param itemIndex? number
@@ -260,7 +255,6 @@ end
 function Self:CreateCraftingInfosFromSchematics(reagents, optionalReagents)
     local infos = Util:TblMap(reagents, self.CreateCraftingInfoFromSchematic, false, self)
 
-    -- Add optional reagents
     if optionalReagents then
         for _,info in pairs(optionalReagents) do tinsert(infos, info) end
     end
@@ -275,7 +269,6 @@ function Self:CreateCraftingInfosFromAllocation(recipe, allocation, predicate)
     ---@type CraftingReagentInfo[]
     local infos = {}
 
-    -- Add allocation reagents
     for slotIndex,allocs in pairs(allocation) do
         local reagent = Util:TblWhere(recipe.reagentSlotSchematics, "slotIndex", slotIndex)
         if reagent and self:IsModified(reagent) and (not predicate or predicate(reagent)) then
@@ -344,9 +337,7 @@ function Self:GetEnchantVellum(recipe)
     end
 end
 
----------------------------------------
---            Allocation
----------------------------------------
+-- Allocation
 
 ---@param allocations ProfessionTransationAllocations
 ---@param reagent CraftingReagent | CraftingReagentInfo | CraftingItemSlotModification | number
@@ -376,7 +367,7 @@ function Self:GetAllocationWeight(qualityReagents, allocation)
        if allocations then
           for i=2,3 do repeat
             if not reagent.reagents[i] then break end
- 
+
             local quantity = allocations:GetQuantityAllocated(reagent.reagents[i])
             if quantity == 0 then break end
 
@@ -387,9 +378,7 @@ function Self:GetAllocationWeight(qualityReagents, allocation)
     return weight
 end
 
----------------------------------------
---              Slots
----------------------------------------
+-- Slots
 
 ---@param reagent CraftingReagentSlotSchematic
 ---@param recipeInfo TradeSkillRecipeInfo
@@ -414,7 +403,7 @@ function Self:IsModifying(reagent)
     return reagent.reagentType == Enum.CraftingReagentType.Modifying
 end
 
--- Reagent modifies the result quality
+-- Identify reagents that contribute to result quality.
 ---@param reagent CraftingReagentSlotSchematic
 function Self:IsModified(reagent)
     return reagent.dataSlotType == Enum.TradeskillSlotDataType.ModifiedReagent
@@ -425,7 +414,7 @@ function Self:IsFinishing(reagent)
     return reagent.reagentType == Enum.CraftingReagentType.Finishing
 end
 
--- Reagent modifies the result quality, but is not a quality reagent
+-- Include quality-changing optional reagents outside the quality-reagent category.
 ---@param reagent CraftingReagentSlotSchematic
 function Self:IsOptional(reagent)
     return reagent.reagentType == Enum.CraftingReagentType.Modifying or reagent.reagentType == Enum.CraftingReagentType.Finishing
@@ -465,7 +454,7 @@ end
 ---@param recraftMods? CraftingItemSlotModification[]
 ---@return CraftingReagentInfo[] | CraftingItemSlotModification[]
 function Self:GetProvided(reagent, order, recraftMods)
-    if not order or Orders:IsCreating(order) then return Util.EMPTY end ---@todo
+    if not order or Orders:IsCreating(order) then return Util.EMPTY end
     if reagent.orderSource == Enum.CraftingOrderReagentSource.Customer and order.orderID == nil then return Util.EMPTY end
     if reagent.orderSource == Enum.CraftingOrderReagentSource.Crafter and order.orderID ~= nil then return Util.EMPTY end
 
@@ -512,9 +501,7 @@ function Self:GetRecraftMods(order, recraftGUID)
     end
 end
 
----------------------------------------
---              Stats
----------------------------------------
+-- Stats
 
 ---@param reagent CraftingReagentInfo | CraftingReagent | number
 ---@param stat BonusStatModifier
@@ -542,9 +529,7 @@ function Self:GetMaxBonusSkill()
     return maxSkill
 end
 
----------------------------------------
---              Cache
----------------------------------------
+-- Cache
 
 Self.Cache = {
     ---@type Cache<number[], fun(self: Cache, recipe: CraftingRecipeSchematic, optionalReagents?: CraftingReagentInfo[], orderOrRecraftGUID?: CraftingOrderInfo | string): string>
@@ -581,9 +566,7 @@ Self.Cache = {
     )
 }
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 ---@class Reagents.Event
 ---@field TrackedUpdated "TrackedUpdated"

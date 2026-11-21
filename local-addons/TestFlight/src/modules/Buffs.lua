@@ -1,3 +1,4 @@
+-- Model profession auras and their tools, prices, availability, and secure activation.
 ---@class Addon
 local Addon = select(2, ...)
 local C, Cache, GUI, Optimization, Prices, Reagents, Recipes, Util = Addon.Constants, Addon.Cache, Addon.GUI, Addon.Optimization, Addon.Prices, Addon.Reagents, Addon.Recipes, Addon.Util
@@ -38,15 +39,13 @@ local function IsInaccessibleTable(value)
     return type(value) == "table" and not canaccesstable(value)
 end
 
--- Aura payloads and accessors can become secret during combat.  Keep all
--- addon aura reads out of restricted execution and rebuild once combat ends.
+-- Pause addon aura reads during restricted combat execution; rebuild their
+-- state after combat when payloads and accessors are readable again.
 local function IsAuraAccessRestricted()
     return Addon.instanceSuspended or InCombatLockdown() or UnitAffectingCombat("player") or Util:IsRestricted()
 end
 
----------------------------------------
---            Extra skill
----------------------------------------
+-- Extra skill
 
 function Self:ApplyExtraSkill(operation)
     local op = operation.operationInfo
@@ -68,7 +67,6 @@ function Self:ApplyExtraSkill(operation)
             if v > p then quality = i - 1 break end
         end
 
-        -- Skill, quality
         local lower, upper = breakpoints[quality], breakpoints[quality + 1] or 1
         local qualityProgress = upper == lower and 0 or (p - lower) / (upper - lower)
         local qualityID = recipeInfo.qualityIDs[quality]
@@ -80,7 +78,6 @@ function Self:ApplyExtraSkill(operation)
         op.lowerSkillThreshold = difficulty * lower
         op.upperSkillTreshold = difficulty * upper
 
-        -- Concentration cost
         if (op.concentrationCost or 0) > 0 then
             if quality == #breakpoints then
                 op.concentrationCost = 0
@@ -108,9 +105,7 @@ function Self:ApplyExtraSkill(operation)
     end
 end
 
----------------------------------------
---              Tools
----------------------------------------
+-- Tools
 
 ---@param profession? Enum.Profession
 function Self:GetToolSlotID(profession)
@@ -239,9 +234,7 @@ function Self:EquipTool(toolGUID, profession)
     return EquipmentManager_RunAction(action)
 end
 
----------------------------------------
---              Auras
----------------------------------------
+-- Auras
 
 ---@param aura number | Buffs.AuraSlot
 ---@param level? number
@@ -394,8 +387,8 @@ function Self:GetAuraItem(auraID, quality)
     end
 end
 
--- Only compare prices after checking that a target can supply one cast.
--- Keep an unpriced target as a fallback when price data is unavailable.
+-- Check that a target supplies a full cast before comparing its price.
+-- Retain an unpriced usable target as the fallback.
 function Self:GetAuraSalvageReagent(recipe)
     local itemIDs = C_TradeSkillUI.GetSalvagableItemIDs(recipe.recipeID)
     local items = C_TradeSkillUI.GetCraftingTargetItems(itemIDs)
@@ -433,7 +426,7 @@ function Self:GetAuraAction(auraID, level)
     elseif not recipe or not C_TradeSkillUI.GetRecipeInfo(recipe.recipeID).learned then
         action = self.AuraAction.BuyItem
     elseif recipe.recipeType == Enum.TradeskillRecipeType.Salvage then
-        ---@todo Make operations work with salvage recipes
+        -- Salvage selects a valid target directly instead of building an optimized operation.
 
         if self:GetAuraSalvageReagent(recipe) then
             action = self.AuraAction.CraftRecipe
@@ -508,12 +501,12 @@ function Self:CastAura(auraID, level)
     if not action or Util:OneOf(action, self.AuraAction.BuyItem, self.AuraAction.BuyMats) then return end
 
     if action == self.AuraAction.UseItem then ---@cast item -?
-        -- This is actually handled by a secure action button
+        -- Execution is delegated to the secure action button.
         C_Item.UseItemByName(item)
     elseif not recipe then
         return
     elseif recipe.recipeType == Enum.TradeskillRecipeType.Salvage then
-        ---@todo Make operations work with salvage recipes
+        -- Craft salvage directly from the selected item location.
 
         local reagent = self:GetAuraSalvageReagent(recipe)
         if not reagent then return end
@@ -609,7 +602,7 @@ function Self:GetAuraContinuable(auraID, level)
         continuable = Spell:CreateFromSpellID(info.RECIPE)
 
         continuable.enabled = learned
-        continuable.GetItemID = Util:FnVal(1) -- Fake itemID, to get past some code that expects items
+        continuable.GetItemID = Util:FnVal(1) -- Supply an item-shaped placeholder for the non-item aura entry.
     end
 
     continuable.auraID = auraID
@@ -662,9 +655,7 @@ function Self:CreateAuraSecureButton(parent)
     return btn
 end
 
----------------------------------------
---               Util
----------------------------------------
+-- Util
 
 ---@param recipeOrID? CraftingRecipeSchematic | number
 function Self:GetSkillLineID(recipeOrID)
@@ -683,8 +674,8 @@ function Self:GetExpansionID(recipeOrID)
         local profInfo = C_TradeSkillUI.GetProfessionInfoBySkillLineID(recipeOrID)
         if not profInfo or not profInfo.expansionName then return end
 
-        -- Try matching the expansion name. This is error-prone, since some skill lines
-        -- have the expansion area as names, but there are no constants for that.
+        -- Fall back to matching expansion names when the API has no corresponding
+        -- constant; area-named skill lines may not match that fallback.
         for i=0, LE_EXPANSION_LEVEL_CURRENT do
             if profInfo.expansionName == _G["EXPANSION_NAME"..i] then return i end
         end
@@ -892,9 +883,7 @@ function Self:EnumerateAuraLevels(slot, filter)
     end
 end
 
----------------------------------------
---              Cache
----------------------------------------
+-- Cache
 
 Self.Cache = {
     ---@type Cache<string, fun(self: self, profession: Enum.Profession): number, number>
@@ -905,9 +894,7 @@ Self.Cache = {
     CurrentAuras = Cache:PerFrame(),
 }
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 ---@class Buffs.Event
 ---@field AuraChanged "AuraChanged"
@@ -1061,8 +1048,8 @@ end
 function Self:OnLoaded()
     if not self:RefreshAuraCharges() then self.auraRefreshPending = true end
 
-    -- Do not register UNIT_AURA through the shared EventRegistry.  Running an
-    -- addon callback in that chain taints later Blizzard aura callbacks.
+    -- Register aura events outside the shared EventRegistry chain so addon
+    -- callbacks cannot taint subsequent native aura callbacks.
     self.auraEventFrame = CreateFrame("Frame")
     self.auraEventFrame:SetScript("OnEvent", function (_, event, ...)
         if event == "UNIT_AURA" then

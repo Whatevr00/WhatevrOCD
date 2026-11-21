@@ -1,3 +1,4 @@
+-- Store crafting-order tracking and reconcile customer-provided materials.
 ---@class Addon
 local Addon = select(2, ...)
 local C, Recipes, Reagents, Util = Addon.Constants, Addon.Recipes, Addon.Reagents, Addon.Util
@@ -15,15 +16,11 @@ Self.trackedAllocations = { [false] = {}, [true] = {} }
 ---@type table<boolean, (true | number)[][]>
 Self.creatingProvided = { [false] = {}, [true] = {} }
 
----------------------------------------
---              Tracking
----------------------------------------
+-- Tracking
 
 function Self:HasTracked()
     return next(self.tracked[true]) ~= nil or next(self.tracked[false]) ~= nil
 end
-
--- Get
 
 ---@param recipeOrOrder RecipeOrOrder
 ---@param isRecraft? boolean
@@ -86,7 +83,6 @@ function Self:GetTrackedReagentAmounts()
         local operation = self:GetTrackedAllocation(order)
         local recraftMods = Reagents:GetRecraftMods(order)
 
-        -- Provided by customer
         if not self:IsCreating(order) then
             for _,reagent in pairs(order.reagents) do
                 local itemID, quantity = reagent.reagentInfo.reagent.itemID, reagent.reagentInfo.quantity
@@ -102,14 +98,14 @@ function Self:GetTrackedReagentAmounts()
             local missing = amount * required
 
             if self:IsCreatingProvided(order, slotIndex) then
-                -- Provided by crafter
+
                 local itemID = self.creatingProvided[order.isRecraft][order.spellID][slotIndex]
                 if type(itemID) ~= "number" then itemID = reagent.reagents[1].itemID --[[@cast itemID -?]] end
                 provided[itemID] = (provided[itemID] or 0) + missing
             elseif Reagents:IsProvided(reagent, order, recraftMods) then
-                -- Provided by customer: Already accounted for
+                -- Exclude customer-provided quantities that were counted earlier.
             else
-                -- Allocated
+
                 if operation and operation.allocation[slotIndex] then
                     for _, alloc in operation.allocation[slotIndex]:Enumerate() do
                         missing = max(0, missing - amount * alloc.quantity)
@@ -170,8 +166,6 @@ function Self:GetTrackedConcentrationCost(professionInfo)
 
     return cost
 end
-
--- Set
 
 ---@param order CraftingOrderInfo
 ---@param value? boolean
@@ -243,9 +237,7 @@ function Self:SetTrackedAllocation(recipeOrOrder, operation, isRecraft)
     self:TriggerEvent(Self.Event.TrackedAllocationUpdated, recipeID, isRecraft, orderID, operation)
 end
 
----------------------------------------
---             Creating
----------------------------------------
+-- Creating
 
 ---@param order? CraftingOrderInfo
 function Self:IsCreating(order)
@@ -326,9 +318,7 @@ function Self:UpdateCreatingReagents()
     self:TriggerEvent(self.Event.CreatingReagentsUpdated)
 end
 
----------------------------------------
---               Util
----------------------------------------
+-- Util
 
 ---@return fun(): CraftingOrderInfo?
 function Self:Enumerate()
@@ -366,9 +356,7 @@ function Self:IsEqual(a, b)
     return a.orderID == b.orderID and a.orderState == b.orderState and a.isFulfillable == b.isFulfillable
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 ---@class Orders.Event
 ---@field TrackedUpdated "TrackedUpdated"

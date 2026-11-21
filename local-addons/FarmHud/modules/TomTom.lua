@@ -1,3 +1,4 @@
+-- Connect TomTom waypoint behavior to the FarmHud minimap lifecycle.
 
 -- module created by Mayron@github.
 

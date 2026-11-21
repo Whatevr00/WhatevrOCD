@@ -1,9 +1,9 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Modified right-click behavior, Auction House controls, quiz answers, quests, and friend notes.
 
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrRightClickModifier.lua
--- WhatevrRightClickModifier.lua
+-- Gate modified right-click behavior through the configured feature state.
 
 local _, core = ...
 core:RegisterDatabaseRootKey("account", "rightClickModifier")
@@ -91,7 +91,7 @@ end
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrAuctionHouse.lua
--- WhatevrAuctionHouse.lua
+-- Manage Auction House tab, filter, and item-level display preferences.
 
 local _, core = ...
 core:RegisterDatabaseRootKey("account", "auctionHouse")
@@ -266,8 +266,150 @@ end
 
 do
   local function InitializeFeature(...)
+-- BEGIN FEATURE: WhatevrAnniversaryQuiz.lua
+local _, core = ...
+local SafeCall = assert(core.SafeCallValues, "WhatevrOCD safe value helpers must load first")
+local SafeField = assert(core.SafeFieldValue, "WhatevrOCD safe value helpers must load first")
+local Quiz = {}
+core.AnniversaryQuiz = Quiz
+
+local HISTORIANS = { [110034]=true, [110035]=true } -- Historian NPCs: Llore and Ju'pa.
+-- Recognized answer IDs adapted from A Time to Reflect Solver v1.0.5
+-- (Wago revision 6): https://wago.io/CNuQmnmvt/6
+-- Match option IDs so question language and option order do not affect selection.
+-- Exclude the source's unresolved ID 0.
+local ANSWERS = {
+  [111284] = true, -- Answer: Blackrock
+  [46229] = true, -- Answer: Loque'nahak
+  [46219] = true, -- Answer: Right eye; left arm
+  [111336] = true, -- Answer: Pelagos
+  [46036] = true, -- Answer: A Luckydo
+  [111342] = true, -- Answer: Ysera
+  [111327] = true, -- Answer: The Helm of Domination
+  [111290] = true, -- Answer: Prophet Velen
+  [111340] = true, -- Answer: Rogue
+  [111323] = true, -- Answer: The Fourth War
+  [111330] = true, -- Answer: Ritual of absolution
+  [111351] = true, -- Answer: Malygos
+  [111346] = true, -- Answer: Majordomo Selistra
+  [111311] = true, -- Answer: Magni Bronzebeard
+  [111320] = true, -- Answer: Vulpera
+  [111308] = true, -- Answer: Fruit of the Arcan'dor
+  [111300] = true, -- Answer: Silithus
+  [111314] = true, -- Answer: Xal'atath
+  [111302] = true, -- Answer: Lion's Rest.
+  [111287] = true, -- Answer: Kairozdormu
+  [111295] = true, -- Answer: Argus
+  [46026] = true, -- Answer: Nefarian
+  [46206] = true, -- Answer: Auberdine
+  [42185] = true, -- Answer: K'aresh
+  [46094] = true, -- Answer: Devilsaur
+  [111278] = true, -- Answer: The blood of Mannoroth
+  [111355] = true, -- Answer: Khan
+  [45687] = true, -- Answer: Jiang
+  [46212] = true, -- Answer: You breathe fire.
+  [46019] = true, -- Answer: Blood Elves.
+  [46101] = true, -- Answer: Thandol Span.
+  [42214] = true, -- Answer: Toothgnasher
+  [46004] = true, -- Answer: Quilboar
+  [41660] = true, -- Answer: Frostwolf clan.
+  [42026] = true, -- Answer: Acherus
+  [42088] = true, -- Answer: Calissa Harrington
+  [41711] = true, -- Answer: Blue dragonflight
+  [42192] = true, -- Answer: Red pox.
+  [41706] = true, -- Answer: Mag'har
+  [42098] = true, -- Answer: Nobundo
+  [41546] = true, -- Answer: Sharp claw
+  [42220] = true, -- Answer: Mord'rethar
+  [41683] = true, -- Answer: Cenarion Circle
+  [42162] = true, -- Answer: Norgannon
+  [41532] = true, -- Answer: Talak
+  [41544] = true, -- Answer: Mueh'zala
+  [41539] = true, -- Answer: Sayaad
+  [42032] = true, -- Answer: Sky'ree
+  [42169] = true, -- Answer: Defective elekk turd
+  [42210] = true, -- Answer: Holia Sunshield
+  [41536] = true, -- Answer: Tatai
+  [42157] = true, -- Answer: Draka's Fury
+  [42086] = true, -- Answer: Queen Mia Greymane
+  [41716] = true, -- Answer: Coilfang Reservoir
+  [41686] = true, -- Answer: Mur'ghouls
+  [42020] = true, -- Answer: Nordrassil
+  [46175] = true, -- Answer: War of the Shifting Sands
+  [42025] = true, -- Answer: Tainted grain
+  [41674] = true, -- Answer: Archdruid
+  [46001] = true, -- Answer: Warden
+  [42156] = true, -- Answer: Mirador
+  [41523] = true, -- Answer: Belan shi
+  [42184] = true, -- Answer: Tiffin Ellerlan Wrynn
+  [41528] = true, -- Answer: Giles
+  [41676] = true, -- Answer: Gelbin Mekkatorque
+  [42091] = true, -- Answer: Teron Gorefiend
+  [42179] = true, -- Answer: Xavius
+  [42166] = true, -- Answer: Veranus
+  [42099] = true, -- Answer: Tenebron, Vesperon, and Shadron
+  [42176] = true, -- Answer: King Terenas Menethil II
+  [46106] = true, -- Answer: The Barrens
+  [46155] = true, -- Answer: Copeland
+  [46108] = true, -- Answer: Archmage Antonidas
+  [46194] = true, -- Answer: Broxigar
+  [46202] = true, -- Answer: Taretha Foxton
+  [46139] = true, -- Answer: Alexandros
+  [46017] = true, -- Answer: Sha
+  [46214] = true, -- Answer: Piccolo of the Flaming Fire
+  [46166] = true, -- Answer: Aedelas Blackmoore
+  [46010] = true, -- Answer: Vashj
+  [46088] = true, -- Answer: Benedictus
+  [46069] = true, -- Answer: Tanaris
+  [46063] = true, -- Answer: Harpy
+  [45699] = true, -- Answer: Argus Wake
+  [46225] = true, -- Answer: Dioniss aca
+  [46134] = true, -- Answer: Bolvar Fordragon
+  [46159] = true, -- Answer: Venture Company
+  [46148] = true, -- Answer: Majordomo Staghelm
+  [46192] = true, -- Answer: Liu Lang
+  [46185] = true, -- Answer: Fruit Vendor
+  [45705] = true, -- Answer: Aliden
+  [46031] = true, -- Answer: "the righteous one!"
+  [46085] = true, -- Answer: Maiev Shadowsong
+  [46237] = true, -- Answer: Tyranastrasz
+  [46073] = true, -- Answer: Azshara
+  [46080] = true, -- Answer: Bloodfang
+  [45695] = true, -- Answer: Devoted Ones
+  [46146] = true, -- Answer: Magtheridon
+  [46168] = true, -- Answer: Ner'zhul
+  [46130] = true, -- Answer: Hillsbrad Foothills
+}
+
+function Quiz:IsQuizNPC(npcID)
+  return type(npcID) == "number" and HISTORIANS[npcID] == true
+end
+
+function Quiz:TryAnswer(npcID)
+  if not self:IsQuizNPC(npcID) then return false end
+  local options = SafeCall(C_GossipInfo and C_GossipInfo.GetOptions)
+  if type(options) ~= "table" then return false end
+  local answerID
+  for _, option in ipairs(options) do
+    local optionID = SafeField(option, "gossipOptionID")
+    if type(optionID) == "number" and ANSWERS[optionID] then
+      -- Leave the menu manual unless it contains exactly one recognized answer.
+      if answerID then return false end
+      answerID = optionID
+    end
+  end
+  if not answerID then return false end
+  return core.SafeCall(C_GossipInfo.SelectOption, answerID)
+end
+-- END FEATURE: WhatevrAnniversaryQuiz.lua
+  end
+  InitializeFeature(...)
+end
+
+do
+  local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrAutoQuest.lua
--- WhatevrAutoQuest.lua
+-- Handle quest and historian interactions while respecting modifier overrides.
 
 local _, core = ...
 core:RegisterDatabaseRootKey("account", "autoQuest")
@@ -387,7 +529,8 @@ local function SaveTogglePosition(frame)
 end
 
 local function HandleQuestEvent(_, event)
-  -- Unregistering events does not cancel callbacks already being dispatched.
+  -- Check feature state inside callbacks too: event unregistration cannot
+  -- stop a callback whose dispatch has already started.
   if not moduleEnabled or GetDatabase().enabled ~= true then return end
   local npcID = GetUnitNPCID("npc")
   if npcID and GetDatabase().ignoredNPCs[npcID] then return end
@@ -408,6 +551,7 @@ local function HandleQuestEvent(_, event)
         return
       end
     end
+    if core.AnniversaryQuiz then core.AnniversaryQuiz:TryAnswer(npcID) end
   elseif event == "QUEST_DETAIL" then
     if SafeCall(QuestGetAutoAccept) == true then
       SafeCall(AcknowledgeAutoAcceptQuest)
@@ -536,7 +680,7 @@ end
 core:RegisterGeneralSetting({
   id="WHATEVROCD_AUTO_QUEST",
   label="Auto Quest",
-  tooltip="Automatically accepts quests and turns in quests without multiple reward choices. To exclude an NPC on all characters, target it and use /what autoquest ignore. Use /what autoquest allow to remove an exclusion, or /what autoquest list to view exclusions.",
+  tooltip="Automatically accepts quests, turns in quests without multiple reward choices, and selects known anniversary quiz answers for Historian Llore and Historian Ju'pa. Unknown answers stay manual. To exclude an NPC on all characters, target it and use /what autoquest ignore. Use /what autoquest allow to remove an exclusion, or /what autoquest list to view exclusions.",
   default=false,
   order=10,
   settingsCategory="automation",
@@ -577,7 +721,7 @@ end
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrFriendNotes.lua
--- WhatevrFriendNotes.lua
+-- Extend friend-note editing with the configured account and character behavior.
 
 local addonName, core = ...
 core:RegisterDatabaseRootKey("account", "friendNotes")

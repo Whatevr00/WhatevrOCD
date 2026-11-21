@@ -1,4 +1,4 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Choose potion macros, reconcile owned copies, and register priority-list settings.
 
 do
   local function InitializeFeature(...)
@@ -399,8 +399,8 @@ local function findMacros(macroName)
     local readable, name, _, body = getMacroInfo(index)
     if readable and name == macroName then matches[#matches + 1] = { index=index, body=body } end
   end
-  -- Prefer the first account macro. Character copies are only kept when no
-  -- account version exists, so importing character folders cannot create more.
+  -- Retain the first account macro when available, otherwise a character copy.
+  -- Reconcile imported character copies against that single retained macro.
   for index = 1, accountCount do addMatch(index) end
   for index = 1, characterCount do addMatch(maxAccountMacros + index) end
   if #matches == 0 then
@@ -440,8 +440,8 @@ local function removeDuplicates(matches)
   local keeper = matches[1].index
   local duplicates, slots = {}, {}
   for index = 2, #matches do duplicates[matches[index].index] = true end
-  -- Check all player slots, including hidden stance pages and action bars 6-8.
-  -- Replace references before deleting anything: DeleteMacro clears its slots.
+  -- Rebind duplicates across every player action page before deleting them,
+  -- because DeleteMacro clears buttons that still reference the deleted entry.
   for slot = 1, 180 do
     local actionType, actionID = getActionInfo(slot)
     if actionType == "macro" and duplicates[actionID] then slots[#slots + 1] = slot end
@@ -462,8 +462,8 @@ local function removeDuplicates(matches)
       if actionType ~= "macro" or actionID ~= keeper then error("could not restore the macro's action bar slot", 0) end
     end
   end
-  -- Removing higher indices first keeps the retained macro and remaining
-  -- duplicate indices stable in both macro lists.
+  -- Delete duplicate macros in descending index order so lower pending
+  -- indices and the retained entry remain valid.
   for index = #matches, 2, -1 do
     local accountBefore, characterBefore = getMacroCounts()
     DeleteMacro(matches[index].index)
@@ -516,8 +516,8 @@ local function reconcileMacro(definition)
   local ownership = potion:GetMacroOwnership(definition.name)
   local normalizedCurrentBody = normalizeMacroBody(currentBody)
   local normalizedDesiredBody = normalizeMacroBody(desiredBody)
-  -- Account macros are shared across characters, whose saved ownership bodies
-  -- can differ after another character updates the selected potion.
+  -- Shared macro contents may have changed on another character; ownership
+  -- checks must allow the previously generated body saved by either character.
   for _, match in ipairs(matches) do
     if not isOwnedMacro(definition, match.body, desiredBody, ownership) then
       local message = definition.name .. " already exists and is not owned by WhatevrOCD; it was left unchanged."

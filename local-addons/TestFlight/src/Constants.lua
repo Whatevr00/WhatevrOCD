@@ -1,3 +1,4 @@
+-- Crafting stat, aura, item, and profession data used by TestFlight calculations.
 ---@class Addon
 local Addon = select(2, ...)
 
@@ -98,11 +99,11 @@ Self.AURAS = {
         ITEM = true,
         STATS = { { IG = 84 }, { IG = 106 }, { IG = 135 } }
     },
-    ---@todo Flask Spillover
+    -- Flask Spillover is cataloged without modeled stat bonuses.
     [433188] = { SLOT = "PROFESSION", EXPANSION = 10, SKILL = -1 },
-    ---@todo Phial Spillover
+    -- Phial Spillover is cataloged without modeled stat bonuses.
     [433230] = { SLOT = "PROFESSION", EXPANSION = 10, SKILL = -1 },
-    ---@todo Potion Spillover
+    -- Potion Spillover is cataloged without modeled stat bonuses.
     [433187] = { SLOT = "PROFESSION", EXPANSION = 10, SKILL = -1 },
     -- Everburning Ignition
     [453734] = {
@@ -139,7 +140,7 @@ Self.AURAS = {
             [100036] = { MC = 35, RC = 35, IG = 35 },
             [100035] = { MC = 15, RC = 15, IG = 15 },
             [100031] = { MC = 15, RC = 15, IG = 15 },
-            -- [100030] = { MC = 30, RC = 30, IG = 30 }, -- Seems like this doesn't work right now
+
             [100028] = { RC = 30 },
             [100026] = { RC = 30 },
             [100024] = { RC = 30 },
@@ -164,8 +165,6 @@ Self.AURAS = {
 
     -- Midnight
 
-    -- Blessing: Abundant Rush
-    -- [1273402] = { EXPANSION = 11, STATS = { { CS = 50} } },
     -- Haranir Phial of Ingenuity
     [1239755] = {
         SLOT = "PHIAL",

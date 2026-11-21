@@ -1,4 +1,4 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Automate configured interactions, merchant confirmations, keystone insertion, and destroy dialogs.
 
 do
   local function InitializeFeature(...)
@@ -37,9 +37,9 @@ local function Enabled(key)
   return domains:IsEnabled("automation", key)
 end
 
-local function GetTargetNPCID()
-  local guid = UnitGUID("target")
-  if not guid or issecretvalue(guid) then return end
+local function GetGossipNPCID()
+  local guid = core.SafeCallValues(UnitGUID, "npc") or core.SafeCallValues(UnitGUID, "target")
+  if type(guid) ~= "string" then return end
   return tonumber(guid:match("%-([^-]+)%-[^-]+$"))
 end
 
@@ -53,7 +53,9 @@ end
 
 local function HandleGossip()
   if not Enabled("autoGossip") or IsModifierKeyDown() or not C_GossipInfo then return end
-  local npcID = GetTargetNPCID()
+  local npcID = GetGossipNPCID()
+  -- Leave historian menus to Auto Quest, which selects only recognized quiz answers.
+  if core.AnniversaryQuiz and core.AnniversaryQuiz:IsQuizNPC(npcID) then return end
   if npcID and EXCLUDED_GOSSIP_NPCS[npcID] then return end
   if npcID == 18537 then
     local quests = C_GossipInfo.GetAvailableQuests and C_GossipInfo.GetAvailableQuests() or {}
@@ -161,8 +163,9 @@ local function HandleDecorPopup(which)
     if not domains.active or not Enabled("autoConfirmDecorPurchases") then return end
     local popup = StaticPopup_FindVisible and StaticPopup_FindVisible(which)
     local link = ExtractPopupItemLink(popup)
-    local checked, isDecor = link and pcall(C_Item.IsDecorItem, link)
-    if not popup or not link or not checked or isDecor ~= true then return end
+    if not popup or not link then return end
+    local checked, isDecor = core.SafeCall(C_Item.IsDecorItem, link)
+    if not checked or isDecor ~= true then return end
     local gotButton, button = core.SafeMethod(popup, "GetButton1")
     if not gotButton then return end
     local gotEnabled, buttonEnabled = core.SafeMethod(button, "IsEnabled")
@@ -258,7 +261,7 @@ local function InsertKeystone()
       if isKey then
         local info = Read(C_Container.GetContainerItemInfo, bag, slot)
         if not info or core.SafeFieldValue(info, "isLocked") ~= false then return end
-        -- Recheck the slot and receptacle immediately before using the key.
+        -- Validate the key's bag slot and the open receptacle again before insertion.
         if Read(C_Container.GetContainerItemID, bag, slot) ~= itemID
           or Read(C_ChallengeMode.HasSlottedKeystone) ~= false or not KeystoneInteractionOpen() then return end
         if core.SafeCall(C_Container.UseContainerItem, bag, slot) then
@@ -315,9 +318,17 @@ local function RefreshEvents()
   end
 end
 
+local function ApplyAutomation()
+  if Enabled("autoConfirmDecorPurchases") or Enabled("fillDeleteConfirmation")
+    or Enabled("autoConfirmHighCostPurchases") or Enabled("autoConfirmTradeTimerRemoval") then InstallHooks() end
+  if core.EasyDestroy then core.EasyDestroy:Apply() end
+  RefreshEvents()
+  UpdateCombatLogging()
+end
+
 domains:RegisterController("automation", {
-  Initialize = function() if Enabled("autoConfirmDecorPurchases") or Enabled("fillDeleteConfirmation") or Enabled("autoConfirmHighCostPurchases") or Enabled("autoConfirmTradeTimerRemoval") then InstallHooks() end; if core.EasyDestroy then core.EasyDestroy:Apply() end; RefreshEvents(); UpdateCombatLogging() end,
-  Apply = function() if Enabled("autoConfirmDecorPurchases") or Enabled("fillDeleteConfirmation") or Enabled("autoConfirmHighCostPurchases") or Enabled("autoConfirmTradeTimerRemoval") then InstallHooks() end; if core.EasyDestroy then core.EasyDestroy:Apply() end; RefreshEvents(); UpdateCombatLogging() end,
+  Initialize = ApplyAutomation,
+  Apply = ApplyAutomation,
   Disable = function()
     core:CancelDeferredOwner("automation")
     if core.EasyDestroy then core.EasyDestroy:Disable() end
@@ -434,8 +445,8 @@ local function Enhance(popup,which,link)
     state.appliedText=updated
     Method(text,"SetText",updated)
   end
-  -- Match LTP: expose the normal confirmation button without typing DELETE.
-  -- The player still performs the button click that destroys the item.
+  -- Enable the normal destroy button without requiring DELETE text;
+  -- destruction still requires the player to click that button.
   if button then Method(button,"Enable") end
 end
 function Destroy:HandlePopup(which)

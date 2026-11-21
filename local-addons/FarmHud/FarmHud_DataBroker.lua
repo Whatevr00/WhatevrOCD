@@ -1,3 +1,4 @@
+-- Expose FarmHud controls and status through LibDataBroker.
 
 local addon,ns=...;
 local L=ns.L;

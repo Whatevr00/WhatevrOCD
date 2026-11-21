@@ -13,6 +13,7 @@ function core:Defer(key,_,fn) pending=pending or {};pending[key]=fn end
 function core:CancelDeferredOwner() pending=nil end
 function core.SafeMethod(object,key,...) if object and type(object[key])=="function" then return pcall(object[key],object,...) end return false end
 function core.IsUsableObject(object) return object~=nil end
+function core.SafeCall(fn,...) if type(fn)~="function" then return false end return pcall(fn,...) end
 local function Flush()
   local work=pending;pending=nil
   for _,fn in pairs(work or {}) do fn() end
@@ -65,4 +66,19 @@ assert(clicks==4,"a replacement trade-timer dialog must not be clicked by an old
 hook(popup.which);Flush();assert(clicks==5,"trade-timer warning must support the modern button API")
 visible=true;hook(popup.which);domains.active=false;controller.Disable();Flush()
 assert(clicks==5 and pending==nil,"shutdown must cancel pending trade-timer confirmation")
-print("Merchant purchase and trade-timer confirmation tests passed")
+domains.active=true;options.autoConfirmTradeTimerRemoval=false;options.autoConfirmDecorPurchases=true
+controller.Initialize()
+popup={which="CONFIRM_PURCHASE_NONREFUNDABLE_ITEM",ItemFrame={link="item:123"},GetButton1=function() return button end}
+visible=true
+hook(popup.which);Flush();assert(clicks==6,"a recognized decor purchase must reach its confirmation button")
+for _,check in ipairs({function() return false end,function() error("item data unavailable") end}) do
+  C_Item.IsDecorItem=check;visible=true
+  hook(popup.which);Flush();assert(clicks==6,"non-decor and failed decor lookups must leave the dialog manual")
+end
+C_Item.IsDecorItem=function() return true end
+popup.ItemFrame.link=nil;visible=true
+hook(popup.which);Flush();assert(clicks==6,"missing item links must not enter the decor API")
+popup.ItemFrame.link="item:123";visible=true
+hook(popup.which);options.autoConfirmDecorPurchases=false;Flush()
+assert(clicks==6,"disabling decor confirmation must cancel the pending action")
+print("Merchant purchase, decor, and trade-timer confirmation tests passed")

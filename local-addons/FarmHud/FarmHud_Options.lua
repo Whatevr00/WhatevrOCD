@@ -1,3 +1,4 @@
+-- Register FarmHud display, interaction, tracking, and module options.
 
 local addon, ns = ...;
 local L = ns.L;
@@ -15,15 +16,14 @@ local TrackingValues = {
 	["client"] = L["TrackingOptionsLikeMinimap"]
 }
 local framestrataValues = {
-	-- https://warcraft.wiki.gg/wiki/Frame_Strata
-	--   WORLD [reserved]
+	-- Available display strata; WORLD is reserved by the game.
+	-- Reference: https://warcraft.wiki.gg/wiki/Frame_Strata
 	L1 = L["Background"], -- BACKGROUND
 	L2 = L["Low"],    -- LOW
 	L3 = L["Medium"], -- MEDIUM
 	L4 = L["High"],   -- HIGH
 	L5 = L["Higher"], -- DIALOG
-	--   FULLSCREEN
-	--   FULLSCREEN_DIALOG
+
 	L8 = L["Highest"] -- TOOLTIP
 }
 local dbDefaults = {
@@ -41,8 +41,6 @@ local dbDefaults = {
 }
 local modDB = {};
 local excludeFrames = {}
-local isAddOnsLoadedForOption = {
-}
 
 local function printFrames(key,value)
 	local keyType = type(key);
@@ -60,7 +58,6 @@ local function printFrames(key,value)
 			count = count + 1;
 		end
 
-		--ns:print("Search for unwanted frames anchored on minimap... (deep reverse search)");
 		for k,v in pairs(_G) do
 			if not (issecurevariable(_G,k)) and (not excludeFrames[key]) and (type(value)=="table") and (type(value[0])=="userdata") and (not (value:IsProtected() or value:IsForbidden())) then
 				if printFrames(k,v) then
@@ -69,7 +66,6 @@ local function printFrames(key,value)
 			end
 		end
 
-		--ns:print("Search for unwanted textures/fontstrings anchored on minimap...");
 		local childs = {Minimap:GetChildren()};
 		for i=1, #childs do
 			print("GetChildren()"," - ",childs[i]:GetDebugName());
@@ -93,20 +89,6 @@ local function printFrames(key,value)
 	end
 end
 
-local function checkAddOnLoaded(info)
-	local key,pKey = info[#info],info[#info-1];
-	if isAddOnsLoadedForOption[key] then
-		return not C_AddOns.IsAddOnLoaded(isAddOnsLoadedForOption[key].addon);
-	elseif isAddOnsLoadedForOption[pKey] then
-		local isLoaded = C_AddOns.IsAddOnLoaded(isAddOnsLoadedForOption[pKey].addon) and "Loaded" or "NotLoaded";
-		if isAddOnsLoadedForOption[pKey][key..isLoaded] then
-			return isAddOnsLoadedForOption[pKey][key..isLoaded];
-		elseif isAddOnsLoadedForOption[pKey][key] then
-			return isAddOnsLoadedForOption[pKey][key];
-		end
-	end
-end
-
 local function opt(info,value,...)
 	local key,reset = info[#info],info[#info]:gsub("reset","");
 	if key~=reset then
@@ -121,7 +103,7 @@ local function opt(info,value,...)
 			LibStub("LibDBIcon-1.0", true):Refresh(addon);
 		else
 			if (...) then
-				value = {value,...}; -- color table
+				value = {value,...};
 			end
 			FarmHudDB[key] = value;
 		end
@@ -134,7 +116,7 @@ local function opt(info,value,...)
 	elseif key=="MinimapIcon" then
 		return not FarmHudDB[key].hide;
 	elseif type(FarmHudDB[key])=="table" then
-		return unpack(FarmHudDB[key]); -- color table
+		return unpack(FarmHudDB[key]);
 	end
 	return FarmHudDB[key];
 end
@@ -219,7 +201,7 @@ local options = {
 					end
 				},
 				player_dot_sickMove = {
-					type = "description", order=15, --width="normal",
+					type = "description", order=15,
 					name = L["PlayerDotNoLongerChangable"],
 					hidden = function()
 						return not ns.sickMove1
@@ -279,13 +261,13 @@ local options = {
 						},
 						mouseoverinfo_resetcolor = {
 							type = "execute", order = 2,
-							name = L["ResetColor"], --desc = L["ResetColorDesc"]
+							name = L["ResetColor"],
 						},
 					}
 				}
 			}
 		},
-		----------------------------------------------
+
 		background = {
 			type="group", order = 1,
 			name=L["BgMinimap"],
@@ -329,7 +311,7 @@ local options = {
 			type = "group", order = 2, hidden=true,
 			name = L["RangeCircles"],
 			args = {
-				-- gathercircle
+
 				gathercircle = {
 					type = "header", order = 10,
 					name = L["GatherCircle"],
@@ -349,9 +331,9 @@ local options = {
 				},
 				gathercircle_resetcolor = {
 					type = "execute", order = 14,
-					name = L["ResetColor"], --desc = L["ResetColorDesc"]
+					name = L["ResetColor"],
 				},
-				-- healcircle
+
 				healcircle = {
 					type = "header", order = 20,
 					name = L["HealCircle"],
@@ -371,7 +353,7 @@ local options = {
 				},
 				healcircle_resetcolor = {
 					type = "execute", order = 24,
-					name = L["ResetColor"], --desc = L["ResetColorDesc"]
+					name = L["ResetColor"],
 				},
 			}
 		},
@@ -451,7 +433,7 @@ local options = {
 					type = "group", order = 2,
 					name = MISCELLANEOUS,
 					args = {
-						-- filled by function updateTrackingOptions
+						-- Populate these choices when updateTrackingOptions reads the current tracking types.
 					},
 					hidden = true,
 				},
@@ -459,7 +441,7 @@ local options = {
 					type = "group", order = 3,
 					name = TOWNSFOLK_TRACKING_TEXT,
 					args = {
-						-- filled by function updateTrackingOptions
+						-- Populate these choices when updateTrackingOptions reads the current tracking types.
 					},
 					hidden = true,
 				}
@@ -525,7 +507,7 @@ local function updateTrackingOptions(info)
 	end
 	wipe(options.args.tracking.args.townsfolk.args);
 	wipe(options.args.tracking.args.misc.args);
-	trackingTypes = ns.GetTrackingTypes(); -- defined in FarmHud.lua
+	trackingTypes = ns.GetTrackingTypes(); -- Use the instance exclusions declared in FarmHud.lua.
 	table.sort(trackingTypes,sortTrackingTypes);
 	for textureId,data in pairs(trackingTypes)do
 		local key = "tracking^"..textureId;
@@ -534,10 +516,10 @@ local function updateTrackingOptions(info)
 			trackingOpts[textureId].name = trackingPattern:format(textureId,data.name);
 			trackingOpts[textureId].order = data.index;
 		end
-		if data.level==2 then -- townfolk
+		if data.level==2 then
 			options.args.tracking.args.townsfolk.args[key] = trackingOpts[textureId]
 			options.args.tracking.args.townsfolk.hidden=false;
-		else -- misc
+		else
 			options.args.tracking.args.misc.args[key] = trackingOpts[textureId];
 			options.args.tracking.args.misc.hidden=false;
 		end
@@ -615,7 +597,6 @@ function ns.RegisterOptions()
 	else
 		options.args.tracking = nil;
 	end
-
 
 	LibStub("AceConfig-3.0"):RegisterOptionsTable(addon, options);
 	LibStub("AceConfigDialog-3.0"):AddToBlizOptions(addon);

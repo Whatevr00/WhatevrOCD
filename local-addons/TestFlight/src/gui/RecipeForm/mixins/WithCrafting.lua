@@ -1,3 +1,4 @@
+-- Model crafting form operations, experiments, and tracked reagent allocations.
 ---@class Addon
 local Addon = select(2, ...)
 local C, GUI, Optimization, Orders, Prices, Recipes, Util = Addon.Constants, Addon.GUI, Addon.Optimization, Addon.Orders, Addon.Prices, Addon.Recipes, Addon.Util
@@ -14,9 +15,7 @@ local Self = Mixin(NS.WithCrafting, Parent)
 
 Self.optimizationMethod = Optimization.Method.Profit
 
----------------------------------------
---               Hooks
----------------------------------------
+-- Hooks
 
 function Self:GetRecipeOperationInfo()
     local GetRecipeOperationInfo = Util:TblGetHooks(self.form).GetRecipeOperationInfo
@@ -30,7 +29,7 @@ function Self:GetRecipeOperationInfo()
     local opInfo = op:GetOperationInfo()
     local maxQuality = self.form:GetRecipeInfo().maxQuality ---@cast maxQuality -?
 
-    -- Forms expect quality and skill values to change when applying concentration
+    -- Recompute quality and skill when toggling concentration so the form sees the change.
     if op.applyConcentration and opInfo.craftingQuality < maxQuality then
         local breakpoints = C.QUALITY_BREAKPOINTS[maxQuality]
         local difficulty = opInfo.baseDifficulty + opInfo.bonusDifficulty
@@ -69,15 +68,14 @@ function Self:Init(_, recipeInfo)
         self:SetAuras()
     end
 
-    -- Check if we can allocate reagents at all
     if not self:CanAllocateReagents() then return end
-    -- Set selected and update tracked allocation
+
     if self:SetSelectedOperation() then self:UpdateTracking() return end
-    -- Check if we can allocate reagents for tracked recipes
+
     if not self:CanAllocateReagents(true) then return end
-    -- Set tracked allocation
+
     if (recipeChanged or orderChanged) and self:SetTrackedOperation() then return end
-    -- Update tracked allocation
+
     self:UpdateTracking()
 end
 
@@ -122,17 +120,13 @@ function Self:UpdateOutputIcon()
     end)
 end
 
--- Stats
-
 function Self:UpdateDetailsStats()
     self:UpdateSkillSpinner()
     self:UpdateConcentrationCostSpinner()
     self:UpdateOptimizationButtons()
 end
 
----------------------------------------
---               Util
----------------------------------------
+-- Util
 
 function Self:GetTrackRecipeCheckbox()
     return self.form.TrackRecipeCheckbox
@@ -152,14 +146,14 @@ function Self:CanAllocateReagents(trackedOnly)
 
     local order = self:GetOrder()
     if order then
-        -- The order is not claimed
+
         if order.orderState ~= Enum.CraftingOrderState.Claimed then return false end
-        -- Order is already crafted
+
         if order.isFulfillable then return false end
-        -- The order is not tracked
+
         if trackedOnly and not Orders:IsTracked(order) then return false end
     elseif trackedOnly then
-        -- The recipe has a tracked order
+
         if Orders:GetTracked(recipe) then return false end
     end
 
@@ -174,12 +168,12 @@ function Self:GetOperation(refresh)
     local op = NS.RecipeForm.GetOperation(self, refresh)
     if not op or not op:GetRecipeInfo().supportsCraftingStats then return op end
 
-    -- Don't cache operations without proper bonus stats
+    -- Cache an operation only after its bonus-stat inputs are available.
     local stats = op:GetOperationInfo().bonusStats ---@cast stats -?
     local statsMissing =
-        -- Resourcefulness
+
         not Util:TblSomeWhere(stats, "bonusStatName", C.STATS.RC.NAME)
-        -- Multicraft
+
         or op.recipe.recipeType == Enum.TradeskillRecipeType.Item
             and op:GetResult() and Prices:HasItemPrice(op:GetResult())
             and not Util:TblSomeWhere(stats, "bonusStatName", C.STATS.MC.NAME)
@@ -226,9 +220,7 @@ function Self:SetSelectedOperation(data)
     return data
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 function Self:OnEnabled()
     if not self.form then return end
@@ -282,27 +274,20 @@ end
 function Self:OnAddonLoaded()
     Parent.OnAddonLoaded(self)
 
-    -- Elements
-
-    -- Insert experiment checkbox
     self:InsertExperimentBox(
         self.form,
         "LEFT", self.form.AllocateBestQualityCheckbox.text, "RIGHT", 20, 0
     )
 
-    -- Insert skill points spinner
     self:InsertSkillSpinner(
         self.form.Details.StatLines.SkillStatLine,
         "RIGHT", -50, 1
     )
 
-    -- Insert concentration cost spinner
     self:InsertConcentrationCostSpinner(
         self.form.Details.StatLines.ConcentrationStatLine,
         "RIGHT", -50, 1
     )
-
-    -- Hooks
 
     Util:TblHook(self.form, "GetRecipeOperationInfo", self.GetRecipeOperationInfo, self)
 
@@ -311,8 +296,6 @@ function Self:OnAddonLoaded()
     hooksecurefunc(self.form, "UpdateDetailsStats", Util:FnBind(self.UpdateDetailsStats, self))
 
     self.form:HookScript("OnHide", Util:FnBind(self.OnHide, self))
-
-    -- Events
 
     self.form:RegisterCallback(ProfessionsRecipeSchematicFormMixin.Event.AllocationsModified, self.OnAllocationModified, self)
     EventRegistry:RegisterCallback("Professions.TransactionUpdated", self.OnTransactionUpdated, self)

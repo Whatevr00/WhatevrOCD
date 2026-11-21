@@ -1,4 +1,4 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Cache item snapshots, extend character tooltips, and display equipment warnings.
 
 do
   local function InitializeFeature(...)
@@ -258,7 +258,7 @@ function Model:GetSnapshot(itemLink)
     local succeeded, snapshot = pcall(BuildSnapshot, itemLink)
     buildingSnapshots[itemLink] = nil
     if not succeeded then error(snapshot, 0) end
-    if cacheCount>=CACHE_LIMIT then return snapshot end -- All retained entries are pending.
+    if cacheCount>=CACHE_LIMIT then return snapshot end -- Preserve pending entries when the cache is full.
     cache[itemLink] = { snapshot = snapshot, lastAccess = accessSerial }
     cacheCount = cacheCount + 1
     peak=math.max(peak,cacheCount)
@@ -288,18 +288,6 @@ function Model:InvalidateAll()
     wipe(cacheByItemID)
     wipe(buildingSnapshots)
     cacheCount = 0
-end
-
-function Model:InvalidateItemID(itemID)
-    if not itemID then
-        return false
-    end
-    local itemLinks = cacheByItemID[itemID]
-    if not itemLinks then return false end
-    local links = {}
-    for itemLink in pairs(itemLinks) do links[#links + 1] = itemLink end
-    for _, itemLink in ipairs(links) do RemoveCacheEntry(itemLink) end
-    return true
 end
 
 function Model:InvalidatePendingItemID(itemID)
@@ -725,7 +713,7 @@ function UI:ClearCharacterSlots()
     self:RestoreEquipmentFlyoutButtonStyle()
 end
 
--- Character Sheet settings live with their UI.
+-- Register Character Sheet controls alongside the display implementation.
 do
   local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
 
@@ -768,7 +756,7 @@ local _,core=...
 local sheet=core.CharacterSheet
 local Model=sheet.Model
 local Read=core.SafeCallValues
--- Focused slot policy from the installed EnhanceQoL ItemEnchantData; no tooltip builder or enchant database is copied.
+-- Slot eligibility follows EnhanceQoL ItemEnchantData; this module owns the warning UI.
 local currentSlots={[1]=true,[3]=true,[5]=true,[7]=true,[8]=true,[11]=true,[12]=true,[16]=true,[17]=true}
 local legacySlots={[5]=true,[7]=true,[8]=true,[9]=true,[11]=true,[12]=true,[15]=true,[16]=true,[17]=true}
 local function EquipmentInfo(link)
@@ -838,7 +826,7 @@ function sheet.UI:ApplyEquipmentWarnings(view,snapshot,slotID)
     text:SetPoint("CENTER"); text:SetText("!"); text:SetTextColor(1,0,0)
     local font=text:GetFont()
     if font then text:SetFont(font,12,"OUTLINE") end
-    -- WoW has no bold font flag; thicken the red glyph with a matching shadow.
+    -- Thicken the red warning glyph with a matching shadow; WoW has no bold font flag.
     text:SetShadowColor(1,0,0,1); text:SetShadowOffset(0.7,0)
     marker:SetScript("OnEnter",function(self)
       GameTooltip:SetOwner(self,"ANCHOR_RIGHT"); GameTooltip:SetText("Equipment needs attention",1,0.82,0)
@@ -1007,7 +995,7 @@ local function ResolveFlyoutLocation(encodedLocation)
         return CharacterSheet.Model:CreateBagLocation(data.bag, data.slot)
     end
 
-    -- Guarded compatibility path for Blizzard's encoded direct-bank slots.
+    -- Decode native direct-bank slot IDs only through guarded compatibility reads.
     if data.isBank and data.slot and Enum and Enum.BagIndex and Enum.BagIndex.Bank then
         local bankSlot = data.slot > 63 and data.slot - 63 or data.slot
         return CharacterSheet.Model:CreateBagLocation(Enum.BagIndex.Bank, bankSlot)
@@ -1323,7 +1311,7 @@ function Controller:Flush()
         return
     end
 
-    -- Detach this batch before refreshing: hooks can request another refresh.
+    -- Clear the pending batch before refresh so reentrant hooks can queue new work.
     local dirty, equipmentSlots = self.dirty, self.dirtyEquipmentSlots
     self.dirty, self.dirtyEquipmentSlots = {}, {}
     if dirty.settings then CharacterSheet.UI:ClearAllSignatures() end

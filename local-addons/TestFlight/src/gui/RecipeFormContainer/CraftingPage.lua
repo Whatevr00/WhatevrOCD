@@ -1,3 +1,4 @@
+-- Integrate recipe filtering and form controls into the native crafting page.
 ---@class Addon
 local Addon = select(2, ...)
 local GUI, Util = Addon.GUI, Addon.Util
@@ -11,9 +12,7 @@ local Parent = Util:TblCombineMixins(NS.RecipeFormContainer, NS.WithCrafting, NS
 ---@field filterJob? Promise
 local Self = Mixin(GUI.RecipeFormContainer.CraftingPage, Parent)
 
----------------------------------------
---            Hooks
----------------------------------------
+-- Hooks
 
 function Self:Init(_, profInfo)
     if not self.filter then return end
@@ -28,9 +27,7 @@ function Self:ValidateControls(frame)
     self:UpdateCreateButton(frame)
 end
 
----------------------------------------
---            CreateButton
----------------------------------------
+-- CreateButton
 
 function Self:InitCreateButton()
     Parent.InitCreateButton(self)
@@ -51,9 +48,7 @@ function Self:UpdateCreateButton(frame)
     self.frame.CreateMultipleInputBox:SetEnabled(false)
 end
 
----------------------------------------
---           FilterViews
----------------------------------------
+-- FilterViews
 
 ---@param filter? RecipeFormContainer.Filter
 ---@param sort? Optimization.Method
@@ -65,9 +60,7 @@ function Self:SetFilterSelected(filter, sort)
     self.frame:Init(self.frame.professionInfo)
 end
 
----------------------------------------
---              Util
----------------------------------------
+-- Util
 
 function Self:GetProfessionInfo()
     return self.frame.professionInfo
@@ -87,9 +80,7 @@ function Self:CraftOperation(operation, amount)
     Parent.CraftOperation(self, operation, amount)
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 ---@param node RecipeTreeNode
 ---@param selected boolean

@@ -1,3 +1,3 @@
--- Keep the original saved-variable file loadable without starting a second UI.
--- WhatevrOCD imports it once at PLAYER_LOGIN, after all addons have loaded.
+-- Load the legacy saved-variable file through a compatibility-only addon.
+-- WhatevrOCD imports it at PLAYER_LOGIN without starting a second professions UI.
 WhatevrProfsCompatibility=true

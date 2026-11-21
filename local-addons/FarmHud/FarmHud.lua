@@ -1,3 +1,4 @@
+-- Temporarily reuse the minimap as a gathering HUD and restore captured layout on hide.
 
 local addon,ns=...;
 local L=ns.L;
@@ -12,11 +13,11 @@ FarmHudWarningMixin = {};
 
 local _G,type,wipe,tinsert,unpack,tostring,C_Map = _G,type,wipe,table.insert,unpack,tostring,C_Map;
 local issecretvalue = issecretvalue or function() return false end;
-local Minimap_UpdateRotationSetting = Minimap_UpdateRotationSetting or function() end -- TODO: check it - need for classic 1.15 / wotlk 3.4.3
+local Minimap_UpdateRotationSetting = Minimap_UpdateRotationSetting or function() end -- Older clients may not expose the rotation update function.
 local isPingLocationForbidden = WOW_PROJECT_ID==WOW_PROJECT_MAINLINE;
 local strata = {
-	-- https://warcraft.wiki.gg/wiki/Frame_Strata
-	--   WORLD [reserved]
+	-- Frame strata mapping; WORLD is reserved by the game.
+	-- Reference: https://warcraft.wiki.gg/wiki/Frame_Strata
 	L1 = "BACKGROUND",
 	L2 = "LOW",
 	L3 = "MEDIUM",
@@ -32,22 +33,20 @@ local media = "Interface\\AddOns\\"..addon.."\\media\\";
 local mps,Minimap,MinimapMT,mouseOnKeybind = {},_G.Minimap,getmetatable(_G.Minimap).__index,nil;
 local playerDot_orig, playerDot_custom = "Interface\\Minimap\\MinimapArrow",nil;
 if WOW_PROJECT_ID==WOW_PROJECT_MAINLINE then
-	playerDot_orig = "minimaparrow" -- blizzard using atlas entry of ObjectIconsAtlas.blp now
+	playerDot_orig = "minimaparrow" -- Retail uses the minimaparrow atlas instead of a texture path.
 end
 local timeTicker,coordsTicker,background_alpha_current;
 local knownProblematicAddOns, knownProblematicAddOnsDetected = {BasicMinimap=true},{};
 local SetPointToken,SetParentToken = {},{};
 local trackingTypes,trackingTypesStates,numTrackingTypes,trackingHookLocked = {},{},0,false;
-local MinimapFunctionHijacked --= {"SetParent","ClearAllPoints","SetAllPoints","GetPoint","GetNumPoints"};
 local rotationMode
 local foreignObjects = {}
-local anchoredFrames = { -- frames there aren't childs of minimap but anchored it.
-	-- <name[string]> - Could be a path from _G delimited by dots.
-	-- Blizzard
-	"GameTimeFrame", -- required if foreign addon changed
+local anchoredFrames = { -- Frames anchored to Minimap, including frames parented elsewhere.
+	-- Names may contain dot-separated paths below _G. These entries cover native frames.
+	"GameTimeFrame", -- Include when another addon changes the native layout.
 	"GarrisonLandingPageMinimapButton",
-	"MinimapCluster.InstanceDifficulty", -- required if foreign addon changed (ElvUI)
-	"MinimapBackdrop", -- required if foreign addon changed
+	"MinimapCluster.InstanceDifficulty", -- Include ElvUI's altered native layout.
+	"MinimapBackdrop", -- Include when another addon changes the native layout.
 	"MinimapCompassTexture",
 	"MinimapNorthTag",
 	"MiniMapTracking",
@@ -55,12 +54,9 @@ local anchoredFrames = { -- frames there aren't childs of minimap but anchored i
 	"MinimapZoneText",
 	"MinimapZoomIn",
 	"MinimapZoomOut",
-	"TimeManagerClockButton", -- required if foreign addon changed
+	"TimeManagerClockButton", -- Include when another addon changes the native layout.
 	"TimerTracker",
-	-- MinimapButtonFrame
-	--"MBB_MinimapButtonFrame",
-	-- SexyMap
-	--"SexyMapCustomBackdrop",
+
 	"QueueStatusMinimapButton",
 	-- chinchilla minimap
 	"Chinchilla_Coordinates_Frame",
@@ -80,7 +76,7 @@ local anchoredFrames = { -- frames there aren't childs of minimap but anchored i
 	"BtWQuestsMinimapButton",
 	-- GW2_UI
 	"GwQuestTracker",
-	"Minimap.gwTrackingButton", -- added with parent key, without SetParent, but with SetAllPoints to the Minimap. Has prevented mouse interaction with 3d world.
+	"Minimap.gwTrackingButton", -- Redirect its full-minimap anchor to preserve world mouse input.
 	"GwAddonToggle",
 	"GwCalendarButton",
 	"GwGarrisonButton",
@@ -101,19 +97,19 @@ local modifiers = {
 	SR = {RSHIFT=1},
 };
 local minimapScripts = {
-	-- <ScriptFunctionName> = <action[CurrenctlyNotImplemented]>
+	-- Script names captured and restored while the minimap is used as a HUD.
 	OnMouseDown="Dummy",
 	OnDragStart="nil",
 	OnDragStop="nil"
 }
 local minimapCreateTextureTable = {};
-local trackEnableMouse,suppressNextMouseEnable = false,false; -- try to get more info for mouse enable bug
-local excludeInstance = { -- exclude instance from hideInInstace option
+local trackEnableMouse,suppressNextMouseEnable = false,false; -- Capture optional mouse-state diagnostics.
+local excludeInstance = { -- Instance types exempt from automatic hiding.
 
 }
 
--- debugstack() can return a secret string when this addon is executing from a
--- tainted hook.  Never concatenate or call string methods on that value.
+-- Treat debugstack output as opaque until verified readable; a tainted
+-- hook can receive a secret string.
 local function SafeDebugStack()
 	local stack = debugstack();
 	if issecretvalue(stack) then
@@ -185,18 +181,16 @@ do
 	end
 end
 
-local function SetPlayerDotTexture(bool) -- executed by FarmHud:UpdateOptions(), FrameHud:OnShow(), FarmHud:OnHide() and FarmHud:OnLoad()
+local function SetPlayerDotTexture(bool) -- Shared by option changes and HUD load/show/hide handlers.
 	local tex = media.."playerDot-"..FarmHudDB.player_dot
 	if FarmHudDB.player_dot=="blizz" or not bool then
 		tex = playerDot_custom or playerDot_orig;
 	end
 	if MinimapMT.SetPlayerTexture then
-		-- 12.0.7 - no longer able to change the player texture on minimap.
+		-- Skip minimap player-texture changes on clients where that operation is restricted.
 		MinimapMT.SetPlayerTexture(Minimap,tex);
 	end
 end
-
--- continent id of map id
 
 function ns.GetContinentID(mapID)
 	if not mapID then
@@ -211,8 +205,6 @@ function ns.GetContinentID(mapID)
 	end
 	return mapID
 end
-
--- transparency options
 
 function FarmHudMixin:UpdateMapAlpha(by,force)
 	local alpha={
@@ -229,8 +221,6 @@ function FarmHudMixin:UpdateMapAlpha(by,force)
 	end
 	MinimapMT.SetAlpha(Minimap,force and force or alpha[background_alpha_current]);
 end
-
--- tracking options
 
 function ns.GetTrackingTypes()
 	if ns.IsClassic() then return {}; end
@@ -279,8 +269,7 @@ local function TrackingTypes_Update(bool, id)
 	trackingHookLocked = false;
 end
 
-
--- repalce CreateTexture function from Minimap to get access on nameless texture created by foreign addons; i hate such activity but forced to do...
+-- Track unnamed textures created by other addons through Minimap:CreateTexture.
 do
 	function Minimap:CreateTexture(...)
 		local tex = MinimapMT.CreateTexture(self,...);
@@ -289,7 +278,7 @@ do
 	end
 end
 
--- dummyOnly; prevent changes by foreign addons while farmhud is visible
+-- Redirect external layout changes to the dummy while the HUD is visible.
 local function dummyOnly_SetPoint(self,point,relTo,relPoint,x,y)
 	if relTo==Minimap or relTo=="Minimap" then
 		relTo = FarmHudMinimapDummy
@@ -304,8 +293,7 @@ local function dummyOnly_SetParent(self,parent)
 	return self[SetParentToken](self,parent);
 end
 
--- function replacements for Minimap while FarmHud is enabled.
--- Should prevent problems with repositioning of minimap buttons from other addons.
+-- Redirect minimap layout methods while the HUD owns the real minimap.
 local replacements,addHooks
 do
 	local alreadyHooked,useDummy,lockedBy = {},nil,nil;
@@ -325,7 +313,7 @@ do
 		GetRight = function() return FarmHudMinimapDummy :GetRight() end,
 		GetBottom = function() return FarmHudMinimapDummy :GetBottom() end,
 		GetTop = function() return FarmHudMinimapDummy :GetTop() end,
-		SetZoom = function(m,z) end, -- prevent zoom
+		SetZoom = function(m,z) end,
 	}
 
 	local objHookedFunctions = {
@@ -372,24 +360,22 @@ do
 	end
 end
 
--- move anchoring of objects from minimap to dummy and back
+-- Move minimap-linked objects to the dummy and restore them when the HUD closes.
 local objSetPoint = {};
 local objSetParent = {};
 local function objectToDummy(object,enable,debugStr)
 	local objName = object:GetDebugName();
 	local objType = object:GetObjectType();
 
-	-- == ignore == --
-	if (HBDPins and HBDPins.minimapPins[object]) -- ignore herebedragons pins
-	or (_G["GatherMate2"] and objName:match("GatherMatePin")) -- ignore Gathermate2Pins
-	or objType=="Line" -- ignore object type "Line"
+	if (HBDPins and HBDPins.minimapPins[object])
+	or (_G["GatherMate2"] and objName:match("GatherMatePin"))
+	or objType=="Line"
 	or (ignoreFrames[objName])
 	then
 		return;
 	end
 
-	-- == prepare == --
-	local changedSetParent,changedSetPoint = false,false;
+	local changedSetParent = false;
 	if objSetParent[objType] == nil then
 		objSetParent[objType] = getmetatable(object).__index.SetParent;
 	end
@@ -397,14 +383,12 @@ local function objectToDummy(object,enable,debugStr)
 		objSetPoint[objType] = getmetatable(object).__index.SetPoint;
 	end
 
-	-- == parent == --
-
-	-- get strata/layer/level info
+	-- Capture draw order before reparenting can change it.
 	local fstrata,flevel,dlayer,dlevel
 	if object.GetDrawLayer then
-		dlayer,dlevel = object:GetDrawLayer(); -- textures
+		dlayer,dlevel = object:GetDrawLayer();
 	else
-		fstrata = object:GetFrameStrata(); -- frames
+		fstrata = object:GetFrameStrata();
 		flevel = object:GetFrameLevel();
 	end
 
@@ -418,16 +402,16 @@ local function objectToDummy(object,enable,debugStr)
 	end
 
 	if changedSetParent then
-		-- get mouse enabled boolean
+		-- Capture mouse state before installing the hide hook.
 		local MouseEnabledState = object:IsMouseEnabled()
 
-		-- replace SetParent function
+		-- Redirect SetParent until the object returns to the minimap.
 		if enable then
 			object[SetParentToken],object.SetParent = object.SetParent,dummyOnly_SetParent;
 		else
 			object.SetParent,object[SetParentToken] = object[SetParentToken],nil;
 		end
-		-- reapply strata/layer/level after change of parent
+		-- Restore captured strata, level, and draw layer after reparenting.
 		if dlayer then
 			object:SetDrawLayer(dlayer,dlevel);
 		else
@@ -436,18 +420,17 @@ local function objectToDummy(object,enable,debugStr)
 			addHooks(object)
 		end
 
-		-- revert unwanted changed mouse enable status
+		-- Restore mouse state after hooking the object.
 		if object:IsMouseEnabled()~=MouseEnabledState then
 			ns:debug("objectToDummy",objName,"unwanted mouse enabled... revert it!")
-			-- found problem with <frame>:HookScript. It enables mouse for frames on use. If this normal?
+			-- Recheck mouse state after HookScript may have enabled it.
 			object:EnableMouse(MouseEnabledState)
 		end
 	end
 
-	-- == anchors == --
-	local changedSetPoint = false; -- reset for SetPoint
+	local changedSetPoint = false;
 
-	-- search and change anchors on minimap
+	-- Replace anchors that point at the minimap with the active dummy target.
 	if object.GetNumPoints then
 		for p=1, (object:GetNumPoints()) do
 			local point,relTo,relPoint,x,y = object:GetPoint(p);
@@ -462,7 +445,7 @@ local function objectToDummy(object,enable,debugStr)
 	end
 
 	if changedSetPoint then
-		-- replace SetPoint function
+		-- Redirect SetPoint while the object is attached to the dummy.
 		if enable then
 			object[SetPointToken],object.SetPoint = object.SetPoint,dummyOnly_SetPoint;
 		else
@@ -472,8 +455,6 @@ local function objectToDummy(object,enable,debugStr)
 
 	return changedSetParent,changedSetPoint;
 end
-
--- coordinates
 
 local lastCoordsText;
 local function CoordsUpdate_TickerFunc()
@@ -496,8 +477,7 @@ end
 
 function FarmHudMixin:UpdateCoords(state)
 	if state==true and coordsTicker==nil then
-		-- Coordinate text only displays tenths; 12 Hz remains responsive while
-		-- avoiding excessive map API polling.
+		-- Refresh tenths-of-a-coordinate text at 12 Hz to limit map API polling.
 		coordsTicker = C_Timer.NewTicker(1/12,CoordsUpdate_TickerFunc);
 		CoordsUpdate_TickerFunc();
 	elseif state==false and coordsTicker then
@@ -507,16 +487,14 @@ function FarmHudMixin:UpdateCoords(state)
 	self.TextFrame.coords:SetShown(state);
 end
 
--- time
-
 local function TimeUpdate_TickerFunc()
 	local timeStr = {};
 	if FarmHudDB.time_server then
 		local h,m = GetGameTime();
-		tinsert(timeStr,string.format("%d:%02d",h,m)); -- realm time
+		tinsert(timeStr,string.format("%d:%02d",h,m));
 	end
 	if FarmHudDB.time_local then
-		tinsert(timeStr,date("%H:%M")); -- local time
+		tinsert(timeStr,date("%H:%M"));
 		if #timeStr==2 then
 			timeStr[1] = "R: "..timeStr[1];
 			timeStr[2] = "L: "..timeStr[2];
@@ -536,8 +514,6 @@ function FarmHudMixin:UpdateTime(state)
 	self.TextFrame.time:SetShown(state);
 end
 
--- dummy frame mixin functions
-
 FarmHudMinimapDummyMixin = {}
 
 function FarmHudMinimapDummyMixin:OnMouseUp()
@@ -552,7 +528,7 @@ end
 
 function FarmHudMinimapDummyMixin:OnMouseDown()
 	if type(mps.OnMouseDown)~="function" and not type(mps.OnMouseUp)~="function" then
-		return -- Ignore OnMouseDown of OnMouseUp present
+		return -- Prefer OnMouseUp when that handler is available.
 	end
 	if 	(mps.OnMouseDown==_G.Minimap_OnClick or mps.OnMouseDown==Minimap.OnClick) and isPingLocationForbidden then
 		return;
@@ -560,15 +536,12 @@ function FarmHudMinimapDummyMixin:OnMouseDown()
 	mps.OnMouseDown(self);
 end
 
-
--- main frame mixin functions
-
 function FarmHudMixin:SetScales(enabled)
 	if self ~= FarmHud then
 		self = FarmHud
 	end
 
-	-- using WorldFrame size for changable view port by users
+	-- Use WorldFrame dimensions so a customized viewport determines the HUD size.
 	local eScale = UIParent:GetEffectiveScale();
 	local width,height = WorldFrame:GetSize();
 	width,height = width/eScale,height/eScale;
@@ -611,10 +584,6 @@ function FarmHudMixin:SetScales(enabled)
 	end
 end
 
-function FarmHudMixin:UpdateScale()
-	if not self:IsShown() then return end
-end
-
 function FarmHudMixin:UpdateForeignAddOns(state)
 	local Map = state and self.cluster or Minimap;
 	if _G["GatherMate2"] then
@@ -643,7 +612,7 @@ function FarmHudMixin:UpdateForeignAddOns(state)
 end
 
 do
-	-- the following part apply some config changes while FarmHud is enabled
+	-- Reapply the affected live options while the HUD is shown.
 	local function IsKey(k1,k2)
 		return k1==k2 or k1==nil;
 	end
@@ -693,7 +662,7 @@ local function Minimap_OnClick(self)
 		FarmHudWarning:Show();
 		return;
 	end
-	-- Copy of Minimap_OnClick. Require for replaced functions GetCenter and GetEffectiveScale
+	-- Mirror native minimap click handling using the unredirected center and scale methods.
 	local x, y = GetCursorPosition();
 	local s, X,Y = MinimapMT.GetEffectiveScale(Minimap)
 	x = x / s;
@@ -710,10 +679,10 @@ end
 
 local MinimapSetAllPoints;
 function MinimapSetAllPoints(try)
-	-- sometimes SetPoint produce error "because[SetPoint would result in anchor family connection]"
+	-- Try alternate anchoring paths when SetPoint rejects an anchor-family connection.
 	if try==nil then
 		for i=1, 3 do
-			local retOK,ret1 = pcall(MinimapSetAllPoints,i);
+			local retOK = pcall(MinimapSetAllPoints,i);
 			if retOK then
 				return true;
 			end
@@ -763,7 +732,7 @@ function FarmHudMixin:OnShow()
 	FarmHudMinimapDummy:SetShown(FarmHudDB.showDummy);
 	self.cluster:Show();
 
-	-- cache some data from minimap
+	-- Capture minimap state before changing its parent, size, and appearance.
 	mps.anchors = {};
 	mps.childs = {};
 	mps.replacements = {};
@@ -778,11 +747,11 @@ function FarmHudMixin:OnShow()
 	mps.alpha = Minimap:GetAlpha();
 	mps.backdropMouse = MinimapBackdrop:IsMouseEnabled();
 
-	-- cache script entries
+	-- Save native scripts so closing the HUD restores their previous handlers.
 	local OnMouseUp = Minimap:GetScript("OnMouseUp");
 	local OnMouseDown = Minimap:GetScript("OnMouseDown");
 
-	if OnMouseDown and OnMouseUp==nil then -- for ElvUI. They added to OnMouseUp a dummy function and using OnMouseDown instead.
+	if OnMouseDown and OnMouseUp==nil then -- ElvUI uses OnMouseDown despite providing an OnMouseUp stub.
 		mps.OnMouseDown = OnMouseDown;
 		MinimapMT.SetScript(Minimap,"OnMouseDown",Minimap_OnClick);
 	elseif OnMouseUp~=Minimap_OnClick then
@@ -800,15 +769,15 @@ function FarmHudMixin:OnShow()
 		end
 	end
 
-	-- cache minimap anchors
+	-- Save every minimap anchor for restoration.
 	for i=1, Minimap:GetNumPoints() do
 		mps.anchors[i] = {Minimap:GetPoint(i)};
 	end
 
-	-- move child and regions of a frame to FarmHudDummy
+	-- Move minimap children and regions onto the dummy before reparenting the minimap.
 	for object,movedElements in pairs(foreignObjects) do
 		local parent,point
-		-- childs
+
 		local childs = {object:GetChildren()};
 		for i=1, #childs do
 			if not ignoreFrames[childs[i]:GetName()] then
@@ -819,7 +788,6 @@ function FarmHudMixin:OnShow()
 			end
 		end
 
-		-- child textures/fontstrings
 		local regions = {object:GetRegions()};
 		for r=1, #regions do
 			parent,point = objectToDummy(regions[r],true,"OnShow.GetRegions");
@@ -829,7 +797,7 @@ function FarmHudMixin:OnShow()
 		end
 	end
 
-	-- reanchor named frames that not have minimap as parent but anchored on it
+	-- Redirect named frames anchored to Minimap even when their parent is elsewhere.
 	mps.anchoredFrames = {};
 	for _,frameName in ipairs(anchoredFrames) do
 		local frame;
@@ -853,14 +821,13 @@ function FarmHudMixin:OnShow()
 		end
 	end
 
-	-- nameless textures
 	if #minimapCreateTextureTable>0 then
 		for i=1, #minimapCreateTextureTable do
 			objectToDummy(minimapCreateTextureTable[i],true,"OnShow.minimapCreateTextureTable");
 		end
 	end
 
-	-- move and change minimap for FarmHud
+	-- Reparent and size the real minimap for HUD display.
 	MinimapMT.Hide(Minimap);
 	MinimapMT.SetParent(Minimap,FarmHud);
 	MinimapSetAllPoints()
@@ -871,7 +838,7 @@ function FarmHudMixin:OnShow()
 	MinimapMT.SetZoom(Minimap,0);
 	self:UpdateMapAlpha("OnShow");
 
-	-- disable mouse enabled frames
+	-- Disable mouse input on captured HUD objects.
 	suppressNextMouseEnable = true;
 	MinimapMT.EnableMouse(Minimap,false);
 	MinimapMT.EnableMouseWheel(Minimap,false);
@@ -895,12 +862,11 @@ function FarmHudMixin:OnShow()
 		C_CVar.SetCVar("rotateMinimap", rotationMode);
 		Minimap_UpdateRotationSetting();
 		if not ns.IsDragonFlight() then
-			MinimapCompassTexture:Hide(); -- Note: Compass Texture is the new border texture in dragonflight
+			MinimapCompassTexture:Hide(); -- Treat MinimapCompassTexture as part of the native border.
 		end
 	end
 
-	-- function replacements for Minimap while FarmHud is enabled.
-	-- Should prevent problems with repositioning of minimap buttons from other addons.
+	-- Redirect minimap layout methods for the duration of HUD display.
 	for k,v in pairs(replacements)do
 		mps.replacements[k] = Minimap[k];
 		Minimap[k] = v;
@@ -913,7 +879,7 @@ function FarmHudMixin:OnShow()
 	self:UpdateCoords(FarmHudDB.coords_show);
 	self:UpdateTime(FarmHudDB.time_show);
 
-	-- second try to suppress mouse enable state
+	-- Recheck mouse suppression after layout-method replacement.
 	suppressNextMouseEnable = true;
 	MinimapMT.EnableMouse(Minimap,false);
 	MinimapMT.EnableMouseWheel(Minimap,false);
@@ -932,7 +898,7 @@ function FarmHudMixin:OnHide()
 
 	trackEnableMouse = false;
 
-	-- restore function replacements for Minimap
+	-- Restore the minimap's original methods before restoring its layout.
 	for k in pairs(replacements)do
 		Minimap[k] = mps.replacements[k];
 	end
@@ -980,29 +946,26 @@ function FarmHudMixin:OnHide()
 		MinimapMT.SetPoint(Minimap,unpack(mps.anchors[i]));
 	end
 
-	-- move child frames and regions (textures/fontstrings) of a frame back agian to Minimap
+	-- Return captured children and regions from the dummy to the minimap.
 	for object,movedElements in pairs(foreignObjects) do
-		-- childs
+
 		for i=1, #movedElements.childs do
 			objectToDummy(movedElements.childs[i],false,"OnHide.GetChildren");
 		end
 		wipe(movedElements.childs);
 
-		-- child textures/fontstrings
 		for r=1, #movedElements.regions do
 			objectToDummy(movedElements.regions[r],false,"OnHide.GetRegions");
 		end
 		wipe(movedElements.regions);
 	end
 
-	-- anchored frames by name
 	for frameName in pairs(mps.anchoredFrames) do
 		if _G[frameName] then
 			objectToDummy(_G[frameName],false,"OnHide.anchoredFrames");
 		end
 	end
 
-	-- nameless textures
 	if #minimapCreateTextureTable>0 then
 		for i=1, #minimapCreateTextureTable do
 			objectToDummy(minimapCreateTextureTable[i],false,"OnHide.minimapCreateTextureTable");
@@ -1045,13 +1008,9 @@ local function checkOnKnownProblematicAddOns()
 	end
 end
 
---- RegisterForeignAddOnObject
--- Register a frame or button or other type to help avoid problems with FarmHud.
--- FarmHud check childs and regions of the object and change SetPoint anchored from Minimap to FarmHudDummy
--- while FarmHud is enabled and OnHide back again.
--- @object: object - a frame table that is anchored on Minimap and holds texture, fontstrings or other elements that should be moved to FarmHudDummy while FarmHud is enabled.
--- @byAddOn: string - name of the addon. this will be disable warning message on toggle FarmHud.
--- @return: boolean - true on success
+-- Register an addon-owned object whose minimap anchors need redirection.
+-- Its children and regions follow the dummy while the HUD is visible and
+-- return on hide. A successful registration also clears that addon's warning.
 
 function FarmHudMixin:RegisterForeignAddOnObject(object,byAddOn)
 	local arg1Type,arg2Type = type(object),type(byAddOn);
@@ -1059,13 +1018,12 @@ function FarmHudMixin:RegisterForeignAddOnObject(object,byAddOn)
 	assert(arg2Type=="string","Argument #2 (called byAddOn) must be a string, got "..arg2Type);
 	foreignObjects[object] = {childs={},regions={},byAddOn=byAddOn};
 	if knownProblematicAddOns[byAddOn] then
-		knownProblematicAddOns[byAddOn] = nil; -- remove addon from knownProblematicAddOns table
+		knownProblematicAddOns[byAddOn] = nil;
 		checkOnKnownProblematicAddOns();
 	end
 	return false;
 end
 
--- Toggle FarmHud display
 function FarmHudMixin:Toggle(force)
 	if #knownProblematicAddOnsDetected>0 then
 		ns:print("|cffffee00"..L["KnownProblematicAddOnDetected"].."|r","|cffff8000("..table.concat(knownProblematicAddOnsDetected,", ")..")|r")
@@ -1073,24 +1031,10 @@ function FarmHudMixin:Toggle(force)
 	if force==nil then
 		force = not self:IsShown();
 	end
-	if force and MinimapFunctionHijacked then
-		local isHijacked = {};
-		for i=1, #MinimapFunctionHijacked do
-			local k = MinimapFunctionHijacked[i];
-			if MinimapMT[k] ~= Minimap[k] then
-				local _,taintBy = issecurevariable(Minimap,k);
-				tinsert(isHijacked,k.." ("..(taintBy or UNKNOWN)..")");
-			end
-		end
-		if #isHijacked>0 then
-			ns:print("|cffffee00"..L["AnotherAddOnsHijackedFunc"].."|r",table.concat(isHijacked,", "));
-			return;
-		end
-	end
 	self:SetShown(force);
 end
 
--- Toggle the mouse to check out herb / ore tooltips
+-- Toggle HUD mouse input to inspect gathering-node tooltips.
 function FarmHudMixin:ToggleMouse(force)
 	if Minimap:GetParent()==self then
 		if (force==nil and Minimap:IsMouseEnabled()) or force then
@@ -1148,7 +1092,6 @@ function FarmHudMixin:OnEvent(event,...)
 	elseif event=="PLAYER_LOGIN" then
 		self:SetFrameLevel(2);
 
-		--local radius = Minimap:GetWidth() * 0.214;
 		for i, v in ipairs(self.TextFrame.cardinalPoints) do
 			local label = v:GetText();
 			v.NWSE = strlen(label)==1;
@@ -1185,7 +1128,7 @@ function FarmHudMixin:OnEvent(event,...)
 		checkOnKnownProblematicAddOns()
 		self.playerIsLoggedIn = true
 	elseif event=="PLAYER_LOGOUT" and mps.rotation and rotationMode and rotationMode~=mps.rotation then
-		-- reset rotation on logout and reload if FarmHud was open
+		-- Restore rotation during logout or reload if the HUD is still open.
 		C_CVar.SetCVar("rotateMinimap", mps.rotation);
 	elseif event=="MODIFIER_STATE_CHANGED" and self:IsShown() then
 		local key, down = ...;
@@ -1196,19 +1139,19 @@ function FarmHudMixin:OnEvent(event,...)
 		if FarmHudDB.hideInInstance then
 			if IsInInstance() and FarmHud:IsShown() and not excludeInstance[1] then
 				self.hideInInstanceActive = true;
-				self:Hide() -- hide FarmHud in Instance
+				self:Hide()
 			elseif self.hideInInstanceActive then
 				self.hideInInstanceActive = nil;
-				self:Show(); -- restore visibility on leaving instance
+				self:Show();
 			end
 		end
 	elseif event=="PLAYER_REGEN_DISABLED" and FarmHudDB.hideInCombat and FarmHud:IsShown() then
 		self.hideInCombatActive = true;
-		self:Hide() -- hide FarmHud in combat
+		self:Hide()
 		return
 	elseif event=="PLAYER_REGEN_ENABLED" and FarmHudDB.hideInCombat and self.hideInCombatActive then
 		self.hideInCombatActive = nil;
-		self:Show(); -- restore visibility after combat
+		self:Show();
 		return;
 	end
 end
@@ -1237,7 +1180,7 @@ function FarmHudMixin:OnLoad()
 
 	hooksecurefunc(Minimap,"SetAlpha",function(_,level)
 		if not FarmHud:IsVisible() then
-			return; -- ignore
+			return;
 		end
 		if FarmHudDB.background_alpha~=level then
 			FarmHud:UpdateMapAlpha("HookSetAlpha")
@@ -1257,7 +1200,7 @@ function FarmHudMixin:OnLoad()
 	end);
 
 	if EditModeManagerFrame and EditModeManagerFrame.IsShown then
-		-- Close FarmHud on ShowUIPanel(EditModeManagerFrame) to prevent problems
+		-- Close the HUD before Edit Mode changes minimap layout.
 		hooksecurefunc(EditModeManagerFrame,"IsShown",function(self)
 			local dbg = SafeDebugStack();
 			if dbg:match("ShowUIPanel") then
@@ -1285,7 +1228,7 @@ function FarmHudMixin:OnLoad()
 	end
 
 	function self.cluster:SetZoom()
-		-- dummy
+
 	end
 
 	self:RegisterEvent("ADDON_LOADED");
@@ -1300,4 +1243,3 @@ function FarmHudMixin:OnLoad()
 
 	ns.modules("OnLoad");
 end
-

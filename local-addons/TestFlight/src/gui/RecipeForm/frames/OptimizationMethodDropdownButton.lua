@@ -1,3 +1,4 @@
+-- Build the crafting optimization method selector.
 ---@class Addon
 local Addon = select(2, ...)
 local Buffs, GUI, Optimization, Util = Addon.Buffs, Addon.GUI, Addon.Optimization, Addon.Util

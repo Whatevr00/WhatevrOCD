@@ -99,6 +99,7 @@ function questCore:RegisterSlashSubcommand(command, handler)
 end
 function questCore:Print(message) questMessages[#questMessages + 1] = message end
 function questCore:RegisterGeneralSetting(definition) questSetting = definition end
+assert(loadfile("WhatevrAnniversaryQuiz.lua"))("WhatevrOCD", questCore)
 assert(loadfile("WhatevrAutoQuest.lua"))("WhatevrOCD", questCore)
 questCore.module:OnEnable()
 local questEvents, questToggle = frames[1], frames[2]
@@ -222,6 +223,47 @@ questCore.module:OnEnable()
 Check(WhatevrOCDDB.autoQuest.ignoredNPCs[12345] == true and WhatevrOCDDB.autoQuest.ignoredNPCs[0] == nil
   and WhatevrOCDDB.autoQuest.ignoredNPCs.invalid == nil and WhatevrOCDDB.autoQuest.ignoredNPCs[55] == nil,
   "Saved exclusions must normalize valid IDs and discard malformed entries")
+
+-- Anniversary answers share Auto Quest's live toggle, quest priority, and exclusions.
+local quizSelections = {}
+npcGUID = "Creature-0-1-2-3-110034-000001"
+targetGUID = "Creature-0-1-2-3-12345-000001"
+C_GossipInfo.GetActiveQuests = function() return {} end
+C_GossipInfo.GetAvailableQuests = function() return {} end
+C_GossipInfo.GetOptions = function() return {{gossipOptionID=900001},{gossipOptionID=111336}} end
+C_GossipInfo.SelectOption = function(id) quizSelections[#quizSelections + 1] = id end
+local function ShowQuiz() questEvents.scripts.OnEvent(questEvents, "GOSSIP_SHOW") end
+ShowQuiz()
+Check(#quizSelections == 1 and quizSelections[1] == 111336, "Auto Quest must answer the interacting historian even with another NPC targeted")
+npcGUID = "Creature-0-1-2-3-110035-000001"
+questSlash("autoquest ignore 110035")
+ShowQuiz()
+Check(#quizSelections == 1, "Ignored historians must not be answered")
+questSlash("autoquest allow 110035")
+ShowQuiz()
+Check(#quizSelections == 2, "Removing a historian exclusion must restore answers")
+questSetting.set(false)
+ShowQuiz()
+Check(#quizSelections == 2, "Disabling Auto Quest must immediately stop quiz answers")
+questSetting.set(true)
+local quizCallback = questEvents.scripts.OnEvent
+questCore.module:OnDisable()
+quizCallback(questEvents, "GOSSIP_SHOW")
+Check(#quizSelections == 2, "Retained callbacks must not answer after module disable")
+questCore.module:OnEnable()
+C_GossipInfo.GetActiveQuests = function() return {{questID=43461,isComplete=true}} end
+ShowQuiz()
+Check(#quizSelections == 2, "Completed quest turn-ins must take priority over quiz answers")
+C_GossipInfo.GetActiveQuests = function() return {} end
+C_GossipInfo.GetAvailableQuests = function() return {{questID=43461,isIgnored=false}} end
+ShowQuiz()
+Check(#quizSelections == 2, "Available quest acceptance must take priority over quiz answers")
+C_GossipInfo.GetAvailableQuests = function() return {} end
+ShowQuiz()
+Check(#quizSelections == 3, "Re-enabled Auto Quest must resume answering")
+npcGUID = "Creature-0-1-2-3-12345-000001"
+ShowQuiz()
+Check(#quizSelections == 3, "Other NPCs must never be answered even when a known option ID is present")
 
 -- Auto Potion: inventory listeners, macro work, and events must be reversible.
 frames = {}

@@ -1,3 +1,4 @@
+-- Manage restock quantities, profit thresholds, and quality tracking controls.
 ---@class Addon
 local Addon = select(2, ...)
 local GUI, Prices, Recipes, Restock, Util = Addon.GUI, Addon.Prices, Addon.Recipes, Addon.Restock, Addon.Util
@@ -24,8 +25,6 @@ function Self:Init()
     end)
 end
 
--- Restock checkbox
-
 ---@param frame CheckButton
 function Self:RestockCheckboxOnEnter(frame)
     GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
@@ -42,8 +41,6 @@ function Self:RestockCheckboxOnChange(frame)
 
     Restock:SetTracked(recipe, quality, frame:GetChecked() and 1 or 0)
 end
-
--- Restock amount spinner
 
 ---@param frame NumericInputSpinner
 function Self:RestockAmountSpinnerOnEnter(frame)
@@ -64,8 +61,6 @@ function Self:RestockAmountSpinnerOnChange(frame, value)
     Restock:SetTracked(recipe, quality, value)
 end
 
--- Restock profit spinner
-
 ---@param frame NumericInputSpinner
 function Self:RestockMinProfitSpinnerOnEnter(frame)
     GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
@@ -84,8 +79,6 @@ function Self:RestockMinProfitSpinnerOnChange(frame, value)
 
     Restock:SetTrackedMinProfit(recipe, quality, value * 10000)
 end
-
--- Insert/Update restock elements
 
 function Self:InsertRestockElements(...)
     local input = GUI:InsertCheckbox(self.form, Util:FnBind(self.RestockCheckboxOnEnter, self), Util:FnBind(self.RestockCheckboxOnChange, self), ...)
@@ -119,7 +112,7 @@ function Self:InsertRestockElements(...)
         input.DecrementButton:SetAlpha(0.8)
         input.IncrementButton:SetAlpha(0.8)
 
-        -- Enable negative numbers
+        -- Allow negative profit thresholds in the restock spinner.
         input:SetNumeric(false)
         input:SetScript("OnTextChanged", function (self)
             local str = self:GetText() --[[@as string]]
@@ -175,8 +168,6 @@ function Self:UpdateRestockElements()
     self.form.UpdateRequiredTools()
 end
 
--- Track quality checkbox
-
 ---@param frame CheckButton
 function Self:TrackQualityCheckboxOnEnter(frame)
     GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
@@ -191,8 +182,6 @@ function Self:TrackQualityCheckboxOnChange(frame)
 
     Recipes:SetTrackedPerQuality(recipe, frame:GetChecked())
 end
-
--- Insert/Update track quality checkbox
 
 function Self:InsertTrackQualityCheckbox()
     local input = GUI:InsertCheckbox(
@@ -222,8 +211,6 @@ function Self:UpdateTrackQualityCheckbox()
     self.trackQualiyCheckbox.text:SetText(text)
 end
 
--- Amount spinner
-
 function Self:InsertAmountSpinner(...)
     Parent.InsertAmountSpinner(self, ...)
 
@@ -236,9 +223,7 @@ function Self:UpdateAmountSpinner()
     self:UpdateTrackQualityCheckbox()
 end
 
----------------------------------------
---              Util
----------------------------------------
+-- Util
 
 ---@return number quality
 ---@return boolean isOpQuality
@@ -260,9 +245,7 @@ function Self:GetRestockQuality()
     return quality, isOpQuality
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 function Self:OnTrackedRestockUpdated()
     if not self.form:IsVisible() then return end

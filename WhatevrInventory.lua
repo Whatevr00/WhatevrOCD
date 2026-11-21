@@ -1,4 +1,4 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Gold and auction-mail automation plus shared Inventory Manager pages and item metadata.
 
 do
   local function InitializeFeature(...)
@@ -60,8 +60,8 @@ local function RegisterCurrentCharacter()
     account.characters[currentGUID]={name=name,realm=realm,class=class,target=character.target}
     rosterVersion=rosterVersion+1
   end
-  -- Migrate the old per-character exclusion once. Later edits from another
-  -- character must not be overwritten by this character's stale saved flag.
+  -- Import per-character exclusions once; subsequent shared edits must
+  -- survive loading another character's older saved flag.
   if not character.exclusionMigrated then
     if character.excluded then account.excludedCharacters[currentGUID]=true; rosterVersion=rosterVersion+1 end
     character.exclusionMigrated=true
@@ -170,7 +170,7 @@ function Gold:Balance()
   if plan.amount<=0 then return false,plan.reason end
   local callback=plan.direction=="deposit" and C_Bank.DepositMoney or C_Bank.WithdrawMoney
   local request={direction=plan.direction,expected=plan.money+(plan.direction=="deposit" and -plan.amount or plan.amount)}
-  -- Arm before calling: synchronous money updates must also acknowledge this request.
+  -- Arm acknowledgment before the money API call to catch synchronous updates.
   pendingTransfer=request
   local succeeded,result=core.SafeCall(callback,plan.bankType,plan.amount)
   if not succeeded or result==false then
@@ -195,7 +195,7 @@ function Gold:EnableIntegration()
 end
 function Gold:DisableIntegration()
   enabled=false; moneyEvents:UnregisterAllEvents()
-  -- Keep an unconfirmed request across disable/enable; toggling must not permit a duplicate.
+  -- Retain pending requests when disabled so re-enabling cannot send them twice.
   core.BankCoordinator:SetPhaseEnabled("goldBalance",false)
 end
 -- END FEATURE: WhatevrGold.lua
@@ -255,7 +255,7 @@ function Mail:MigrateLegacy()
   local legacy = _G.WhatevrProfsDB
   if not store or store.migrated or type(legacy) ~= "table" then return end
   if legacy.auctionMailItems == nil and legacy.auctionMailRecipient == nil and legacy.auctionMailEnabled == nil then return end
-  -- Keep the source data as a backup; the old runtime is removed from WhatevrProfs.
+  -- Preserve the legacy profession mail data as the migration backup.
   if not next(store.items) and store.recipient == "" then
     store.enabled = legacy.auctionMailEnabled ~= false
     store.recipient = Trim(legacy.auctionMailRecipient)
@@ -285,7 +285,6 @@ function Mail:GetIgnored()
   store.ignored[key] = store.ignored[key] or {}
   return store.ignored[key]
 end
-function Mail:GetCharacterName() return CharacterKey() end
 local UpdateButton
 local function Reset()
   core:CancelDeferredOwner(OWNER)
@@ -494,7 +493,7 @@ events:SetScript("OnEvent", function(_, event, addon)
       if addon == "Blizzard_MailUI" or addon == "Blizzard_MailFrame" then CreateMailButton() end
     elseif event == "MAIL_SHOW" then
       Reset(); CreateMailButton()
-      -- MAIL_SHOW can precede the Blizzard mail frame's OnShow handler.
+      -- Defer setup because MAIL_SHOW may arrive before the native frame's OnShow handler.
       core:Defer("auctionMail.button", 0, function()
         if active then CreateMailButton() end
       end, OWNER)
@@ -611,7 +610,7 @@ end
 function Manager:HandleItemDataResult(itemID, succeeded)
   if type(itemID) ~= "number" then return end
   local cached = displayCache[itemID]
-  -- Tooltip-driven load results also arrive for fully cached items.
+  -- Item-data notifications may come from tooltip reads even for fully cached items.
   if not cached or cached.loaded then return end
   local retryKey = "inventoryManager.itemData." .. itemID
   if succeeded then
@@ -636,10 +635,6 @@ function Manager:HandleItemDataResult(itemID, succeeded)
     end
     Manager:RefreshSelected()
   end, ITEM_RETRY_OWNER)
-end
-
-function Manager:InvalidateItems(itemIDs)
-  for _, itemID in ipairs(itemIDs or {}) do RemoveDisplay(itemID) end
 end
 
 function Manager:RegisterPage(id, order, factory, label)
@@ -737,7 +732,7 @@ function Manager:CreateColumnTexture(parent, label, rightAnchor, rightPoint, rig
     middle:SetPoint("RIGHT", right, "LEFT", 0, 0)
   end
 
--- Shared geometry for the manager's approved header and list presentation.
+-- Shared dimensions for Inventory Manager headers and item lists.
 Manager.Layout = { subtitleY=-28, entryGap=23, entryHeight=28, inputWidth=150,
   buttonWidth=90, buttonHeight=24, controlGap=8, headerGap=12, insetGap=5,
   textInset=8, feedbackHeight=20, scrollLeft=6, scrollRight=22, scrollInset=6 }
@@ -1085,7 +1080,7 @@ function Manager:SelectTab(id)
   local page = EnsurePage(id)
   if not page then return false end
   selectedTab = id
-  -- Reopening a tab permits a fresh request after the bounded retry failed.
+  -- Allow a new bounded metadata request when the user reopens the page.
   for itemID, display in pairs(displayCache) do
     if display.failed then
       RemoveDisplay(itemID)
@@ -1114,7 +1109,7 @@ function Manager:RefreshSelectedNow(force, retry)
     failedPageRefreshes[pageID]=nil
   end
   local failure=failedPageRefreshes[pageID]
-  -- Events must not bypass the retry delay or turn a persistent error into a loop.
+  -- Honor the scheduled retry delay even when more item-data events arrive.
   if failure and not retry then return false end
   local succeeded = core:RunProtected("inventoryManager.refresh." .. pageID,
     "Inventory Manager page '" .. pageID .. "' refresh", function() page:Refresh() end)
@@ -1174,7 +1169,7 @@ function Manager:SetEnabled(value)
     ownershipListenerRegistered = core.ItemOwnership:RegisterListener("inventoryManager", function()
       Manager:RefreshSelected()
       local junk = core.AutoJunkLoot
-      -- Classification reads ownership directly; static item data is unchanged.
+      -- Recompute ownership classification without discarding unchanged item metadata.
       if junk and junk.RequestBaganatorRefresh then junk:RequestBaganatorRefresh() end
     end) == true
   elseif not enabled and ownershipListenerRegistered then
@@ -1239,7 +1234,7 @@ local function RegisterComponentSettings()
   end
 end
 
--- Shared, on-demand controls for the additional manager pages.
+-- Create the shared secondary-page controls only when a page needs them.
 function Manager:CreateButton(parent,label,x,y,width,callback)
   local button=CreateFrame("Button",nil,parent,"SharedButtonTemplate")
   button:SetSize(width or 130,24); button:SetPoint("TOPLEFT",x,y); button:SetText(label)
@@ -1699,7 +1694,7 @@ local function CreatePage(parent)
         return left == right and a.itemID < b.itemID or left < right
       end)
     else
-      -- Counts/icons can change without invalidating the established sort order.
+      -- Refresh quantities and icons while retaining the existing sorted row order.
       for index,old in ipairs(renderedOrder) do entries[index]=byID[old.itemID] end
     end
     renderedByID,renderedOrder=byID,entries

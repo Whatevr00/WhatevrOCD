@@ -1,4 +1,4 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Store inventory targets, plan bank moves, execute restocking phases, and render rule controls.
 
 do
   local function InitializeFeature(...)
@@ -537,8 +537,8 @@ local function runDepositPhase(serial, done)
         stats.deposited = stats.deposited + amount
         stats.depositedItems[itemID] = true
         carriedSnapshot = restocking:BuildInventorySnapshot(restocking:GetCarriedBags())
-        -- Only partial-stack placement needs a bank snapshot. Invalidate it
-        -- after a move and rebuild on demand instead of scanning every tab.
+        -- Cache bank contents only when finding partial stacks; invalidate that
+        -- snapshot after a move and rebuild it when next needed.
         bankSnapshots[rule.bank] = nil
         scheduleContinuation(serial, "deposit", processRule)
       else
@@ -560,8 +560,8 @@ local function buildWithdrawalPlan(itemIDs, stats, carriedSnapshot)
     return bankSnapshots[bank]
   end
 
-  -- Build one immutable move plan from the post-deposit inventory state. Every
-  -- source is used at most once and every destination is reserved up front.
+  -- Plan withdrawals from the post-deposit snapshot, consuming each source
+  -- once and reserving each destination before transfers begin.
   for _, itemID in ipairs(itemIDs) do
     local rule = currentRule(itemID)
     local shortage = rule and math.max(0, rule.target - restocking:GetSnapshotCount(carriedSnapshot, itemID)) or 0
@@ -679,7 +679,7 @@ function restocking:SetRuntimeEnabled(value)
   self:RefreshRuntime()
 end
 
--- Restocking lifecycle integration.
+-- Register and remove the restocking phases with the bank coordinator.
 do
   function restocking:EnableIntegration()
     restocking:InitializeStore()
@@ -907,7 +907,7 @@ function restocking:CreateManagerPage(parent)
   if ScrollUtil.AddManagedScrollBarVisibilityBehavior then ScrollUtil.AddManagedScrollBarVisibilityBehavior(scrollBox, scrollBar) end
 
   function frame:Refresh()
-    -- Keep the live edit box (and focus) intact while bag/item-data updates arrive.
+    -- Update surrounding rows without replacing the focused target edit box.
     if activeTarget and activeTarget:HasFocus() then refreshPending=true; return end
     local rules = restocking:GetRules()
     for id in pairs(targetDrafts) do if not rules[id] then targetDrafts[id]=nil end end

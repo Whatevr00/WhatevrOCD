@@ -1,5 +1,6 @@
+-- Position and refresh cardinal-direction labels around the gathering HUD.
 
-local addon,ns = ...;
+local _, ns = ...;
 local L = ns.L;
 local cardinalTicker;
 local lastBearing,lastScaledRadius;
@@ -19,12 +20,11 @@ local module = {
 	OnHide = nil
 }
 
-
 local function CardinalPointsUpdate_TickerFunc()
 	local bearing = GetPlayerFacing();
 	local scaledRadius;
 	if FarmHudDB.cardinalpoints_gathercircle_bind then
-		local lp,radius,_ = FarmHudRangeCircles.CirclesDefault[1].linePool,nil,nil; -- gather circle
+		local lp,radius,_ = FarmHudRangeCircles.CirclesDefault[1].linePool,nil,nil;
 		_,_,radius = lp[#lp-1]:GetEndPoint()
 		local distance = FarmHudDB.cardinalpoints_gathercircle_distance;
 		if FarmHudDB.cardinalpoints_gathercircle_pos=="inside" then
@@ -167,10 +167,8 @@ function module.AddOptions()
 	return options
 end
 
---function module.events.ADDON_LOADED() end
-
 function module.events.PLAYER_LOGIN()
-	--FarmHud:UpdateCardinalPoints();
+
 	for k,v in pairs(module.dbDefaults)do
 		if FarmHudDB[k]==nil then
 			FarmHudDB[k] = type(v)=="table" and CopyTable(v) or v;

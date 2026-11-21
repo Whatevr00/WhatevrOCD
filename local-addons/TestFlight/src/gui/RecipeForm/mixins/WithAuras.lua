@@ -1,3 +1,4 @@
+-- Manage aura choices and their reagent slots in crafting forms.
 ---@class Addon
 local Addon = select(2, ...)
 local GUI, Buffs, Util = Addon.GUI, Addon.Buffs, Addon.Util
@@ -111,9 +112,7 @@ function Self:InsertAuraSlotContainer()
     end
 end
 
----------------------------------------
---               Util
----------------------------------------
+-- Util
 
 ---@param operation Operation
 ---@param owned? boolean
@@ -123,9 +122,7 @@ function Self:SetOperation(operation, owned)
     return Parent.SetOperation(self, operation, owned)
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 function Self:OnAuraChanged()
     if not self.form:IsVisible() then return end

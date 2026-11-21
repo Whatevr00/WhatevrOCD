@@ -1,4 +1,4 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Discover world quests and render addon-owned map rows, rewards, and tracking controls.
 
 do
   local function InitializeFeature(...)
@@ -62,9 +62,8 @@ function Model:GetCandidateMaps(displayMapID)
   local added = { [displayMapID] = true }
   local mapInfo = C_Map and SafeCall(C_Map.GetMapInfo, displayMapID)
 
-  -- Recursing from Cosmic or World maps would scan nearly the entire game.
-  -- Continent and zone descendants are bounded and describe expansion maps
-  -- without maintaining a list that must be updated every patch.
+  -- Start expansion discovery at continents and zones. Descending from a
+  -- Cosmic or World map would expand the scan across unrelated content.
   if C_Map and C_Map.GetMapChildrenInfo and not IsBroadWorldMap(mapInfo) then
     local children = SafeCall(C_Map.GetMapChildrenInfo, displayMapID, nil, true) or {}
     for _, childInfo in ipairs(children) do
@@ -400,9 +399,8 @@ core.worldQuests = worldQuests
 local Adapter = {}
 worldQuests.Adapter = Adapter
 
--- Reading dimensions from QuestScrollFrame.Contents in addon code can taint
--- the World Map canvas in Midnight. Keep the addon-owned rows independent of
--- that protected frame state.
+-- Lay out addon rows from addon-owned dimensions. Reading the protected
+-- QuestScrollFrame.Contents dimensions can taint the native map canvas.
 local QUEST_ROW_WIDTH = 300
 
 local attached = false
@@ -417,8 +415,8 @@ local function DispatchCallback(id, field)
 end
 
 local function OnQuestLogUpdate()
-  -- Blizzard has just recomputed message visibility. Discard our old snapshot
-  -- so clearing addon rows cannot restore an obsolete empty/search state.
+  -- Replace the saved message visibility after Blizzard recomputes it, so
+  -- removing addon rows restores the latest empty/search state.
   wipe(hiddenEmptyMessages)
   DispatchCallback("questLogUpdate", "onQuestLogUpdate")
 end
@@ -533,10 +531,8 @@ function Adapter:ShowTooltip(row)
   local entry = row and row.whatevrEntry
   if not entry or not GameTooltip then return end
 
-  -- Keep addon rows out of Blizzard's quest/widget tooltip builder. Reading
-  -- our row fields can taint that path even through securecallfunction, and
-  -- GameTooltip's widget container is later reused by native map POIs.
-  -- Build the quest and rewards presentation without shared widgets.
+  -- Build quest and reward tooltips from addon data. Sending addon row fields
+  -- through the native widget builder can taint containers later reused by map POIs.
   GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
   GameTooltip:SetText(entry.title or "World Quest", 1, 1, 1)
   local succeeded, _, factionID = core.SafeCall(C_TaskQuest and C_TaskQuest.GetQuestInfoByQuestID, entry.questID)
@@ -567,7 +563,7 @@ function Adapter:ShowTooltip(row)
   GameTooltip:AddLine(" ")
   GameTooltip:AddLine(REWARDS or "Rewards", 1, 0.82, 0)
   local shown = false
-  -- Currency/reputation first, then items, matching the rewards tooltip.
+  -- List currency and reputation rewards before item rewards.
   for _, kind in ipairs({"currency", "item", "money"}) do
     for _, reward in ipairs(entry.rewards or {}) do
       if reward.kind == kind then
@@ -669,9 +665,8 @@ function Adapter:Detach()
 end
 
 function Adapter:RestoreEmptyMessages()
-  -- Completing the last listed quest reaches this path. A full native quest
-  -- rebuild here writes Blizzard's pooled frame state from addon execution.
-  -- Only undo our own visibility changes; let Blizzard drive its own refresh.
+  -- When the final quest disappears, restore only visibility changed here.
+  -- Blizzard events own rebuilding the native pooled quest rows.
   for message in pairs(hiddenEmptyMessages) do message:Show() end
   wipe(hiddenEmptyMessages)
 end
@@ -699,8 +694,8 @@ local function MeasureText(fontString, maximum)
 end
 
 local function LayoutRow(row)
-  -- Reserve room for the title, quest marker, and tracking checkbox without
-  -- reading protected map dimensions. Measure only our own font string.
+  -- Measure the addon title font string and reserve space for its quest marker
+  -- and checkbox without reading protected map dimensions.
   local maximum = QUEST_ROW_WIDTH - 190
   local text = row.WhatevrRewardText
   local parts = {}
@@ -828,7 +823,7 @@ local function ApplyEntry(row, entry)
   row.questName = entry.title
   row.mapID = entry.mapID
   row.numObjectives = entry.numObjectives
-  -- Blizzard's GameTooltip_AddQuest field retains this historical spelling.
+  -- Use the field spelling expected by Blizzard's GameTooltip_AddQuest.
   row.numbObjectives = entry.numObjectives
   row.infoX = entry.x
   row.infoY = entry.y
@@ -852,8 +847,8 @@ local function CreateHeader(pool)
   local contents = Adapter:GetContents()
   local newHeader = CreateFrame("Button", nil, contents, "QuestLogHeaderTemplate")
   newHeader:Hide()
-  -- Give the layout engine a resolvable initial rect. Once laid out, its
-  -- anchor must remain untouched until the next layout pass.
+  -- Seed a usable rectangle before layout, then leave its anchor alone until
+  -- the next layout pass.
   newHeader:SetPoint("TOPLEFT")
   newHeader:SetText(TRACKER_HEADER_WORLD_QUESTS)
   newHeader.topPadding = 6
@@ -1160,8 +1155,8 @@ function Controller:ToggleTracking(questID)
   PlayToggleSound(not tracked)
   self:RunTrackingAction("worldQuests.tracking." .. tostring(questID), function()
     if tracked then
-      -- QuestUtil.UntrackWorldQuest also runs ObjectiveTrackerManager:UpdateAll
-      -- in the caller's execution context. Let native watch events refresh it.
+      -- Use native watch events for refresh; QuestUtil.UntrackWorldQuest would
+      -- also update the shared objective tracker in addon execution.
       C_QuestLog.RemoveWorldQuestWatch(questID)
     else
       C_QuestLog.AddWorldQuestWatch(questID, Enum.QuestWatchType.Manual)
@@ -1178,8 +1173,8 @@ function Controller:ToggleSuperTracking(questID)
       C_SuperTrack.SetSuperTrackedQuestID(0)
     else
       if C_QuestLog.GetQuestWatchType(questID) ~= Enum.QuestWatchType.Manual then
-        -- Avoid QuestUtil's shared last-tracked cache and Lua auto-supertracking
-        -- path; the engine APIs dispatch the native tracking events themselves.
+        -- Use engine tracking APIs so native events update supertracking without
+        -- writing QuestUtil's shared caches from addon code.
         C_QuestLog.AddWorldQuestWatch(questID, Enum.QuestWatchType.Automatic)
       end
       C_SuperTrack.SetSuperTrackedQuestID(questID)

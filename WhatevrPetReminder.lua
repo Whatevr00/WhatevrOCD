@@ -1,4 +1,4 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Evaluate pet requirements and manage the reminder frame, events, and settings.
 
 do
   local function InitializeFeature(...)
@@ -50,7 +50,7 @@ function reminder:SetSetting(key, value)
   return true
 end
 
--- Pet reminder evaluation model.
+-- Evaluate whether the player's class, specialization, and current pet need a reminder.
 
 local SPEC_UNHOLY = 252
 local SPEC_BEAST_MASTERY = 253
@@ -329,7 +329,7 @@ function reminder:InitializeUI()
   createFrame()
 end
 
--- Pet reminder settings live with their UI.
+-- Register reminder options alongside the alert UI.
 do
   local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
 

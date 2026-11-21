@@ -1,4 +1,4 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Style Blizzard damage-meter presentation with bounded deferred discovery.
 
 do
   local function InitializeFeature(...)
@@ -473,8 +473,8 @@ function Controller:ApplyStyles()
         return
     end
 
-    -- Do not call or hook Blizzard's Damage Meter update methods here. Those
-    -- methods handle secret combat values and must run in an untainted context.
+    -- Restrict integration to presentation fields. Blizzard's meter update
+    -- methods consume secret combat values and must retain their native context.
     ForEachSessionWindow(ApplyWindowStyle)
     self:ApplyRaidWindowVisibility(damageMeter)
     self:ApplyWindowTweaks()
@@ -547,8 +547,8 @@ function Controller:ScheduleRefreshBurst(style, visibility)
     local generation = self.refreshGeneration
     self:Request(style, visibility)
 
-    -- Blizzard builds and recycles meter rows over several deferred updates.
-    -- A finite burst catches those changes without permanently polling.
+    -- Retry row discovery for a bounded burst while Blizzard allocates and
+    -- recycles rows, then stop polling.
     for index, delay in ipairs(REFRESH_DELAYS) do
         local timerIndex = index
         self.refreshTimers[timerIndex] = C_Timer.NewTimer(delay, function()
@@ -676,7 +676,6 @@ do
 -- BEGIN FEATURE: WhatevrDamageMeter_options.lua
 local _, core = ...
 local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
-local SettingsPanel = core.SettingsPanel or SettingsPanel
 
 local DamageMeterModule = core.DamageMeter
 local Options = {}

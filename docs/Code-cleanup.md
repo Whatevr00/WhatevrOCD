@@ -1,10 +1,10 @@
 # Runtime code cleanup
 
-The initial consolidation reduced WhatevrOCD from 96 to 36 addon Lua files (62.5%). The Professions migration adds one bundle, bringing the current count to **37**, still more than 50% below the prior 96. The earlier cleanup reduced the count from 104 to 96.
+The initial consolidation reduced WhatevrOCD from 96 to 36 addon Lua files (62.5%). The current addon loads **41** root Lua files, including Professions, Interface Sync, Action Bar Profiles, Macros, and Auto Flask added after that consolidation. The earlier cleanup reduced the count from 104 to 96.
 
 ## Feature bundles
 
-The TOC loads static feature bundles directly. Each consolidated feature retains its own initialization function and local scope. Its original addon name and namespace arguments are forwarded, and an early return exits only that feature. The original order of all 96 feature sections is unchanged. Saved-variable roots, setting IDs, defaults, category routing and feature bodies are preserved.
+The TOC loads static feature bundles and standalone controllers directly. Each bundled feature has its own initialization function and local scope, so an early return exits only that feature. Initializers receive the addon name and the namespace required by that feature. Bundle boundaries retain the feature names used by tests and settings routing; later controllers and feature changes follow the current TOC.
 
 Section boundary comments identify the original feature names inside a bundle. They are navigation labels, not separately loaded runtime files. There is no production file-alias registry, dynamic loader, or external build step.
 
@@ -13,9 +13,12 @@ Section boundary comments identify the original feature names inside a bundle. T
 | `WhatevrSettings.lua` | Settings, Settings_pages |
 | `WhatevrOCD.lua` | OCD |
 | `WhatevrPlatform.lua` | TempUIScale, Midnight, Cache, FeatureDomains |
+| `WhatevrInterfaceSync.lua` | InterfaceSync |
+| `WhatevrActionBarProfiles.lua` | ActionBarProfiles |
+| `WhatevrMacros.lua` | Macros |
 | `WhatevrAutomation.lua` | Automation, EasyDestroy |
 | `WhatevrBlizzardUI.lua` | BlizzardUI |
-| `WhatevrTooltips.lua` | UnitTooltips, TooltipRealm_data, TooltipRealms, TooltipDetails |
+| `WhatevrTooltips.lua` | UnitTooltips, TooltipRealm_data, TooltipRealms, TooltipDetails, CollectionStatus |
 | `WhatevrShortcuts.lua` | Shortcuts |
 | `WhatevrVendors.lua` | VendorMarkers, VendorBulkBuy |
 | `WhatevrJournalLootSpecs.lua` | JournalLootSpecs |
@@ -27,7 +30,7 @@ Section boundary comments identify the original feature names inside a bundle. T
 | `WhatevrGroupTools.lua` | QueueTimers, GroupDeathAlerts, Keystone |
 | `WhatevrFeatureSettings.lua` | FeatureDomains_options, General |
 | `WhatevrDarkMode.lua` | DarkMode, DarkMode_options |
-| `WhatevrInteractions.lua` | RightClickModifier, AuctionHouse, AutoQuest, FriendNotes |
+| `WhatevrInteractions.lua` | RightClickModifier, AuctionHouse, AnniversaryQuiz, AutoQuest, FriendNotes |
 | `WhatevrMasque.lua` | MasqueSkins, MasqueBlizzardBars |
 | `WhatevrStackTracker.lua` | StackTracker, StackTracker_options |
 | `WhatevrParagonReputation.lua` | ParagonReputation |
@@ -44,6 +47,7 @@ Section boundary comments identify the original feature names inside a bundle. T
 | `WhatevrAutoJunkLoot.lua` | AutoJunkLoot_store, AutoJunkLoot_rules, MerchantRepair, AutoJunkLoot_seller, AutoJunkLoot_ui, AutoJunkLoot_options, AutoJunkLoot |
 | `WhatevrFeatureOverlaps.lua` | FeatureOverlaps |
 | `WhatevrAutoPotion.lua` | AutoPotion_data, AutoPotion_store, AutoPotion_macros, AutoPotion_options, AutoPotion |
+| `WhatevrAutoFlask.lua` | AutoFlask |
 | `WhatevrPetReminder.lua` | PetReminder_model, PetReminder_ui, PetReminder |
 | `WhatevrActionBarTweaks.lua` | ActionBarTweaks, ActionBarTweaks_options |
 | `WhatevrProfessions.lua` | Profs, Profs_ProfessionTracker, Profs_MoxieVendor, Profs_ReagentTracker, Profs_Settings |
@@ -93,3 +97,8 @@ Validation: all 78 Lua test files and 6 Python packaging tests pass; all 36 ship
 The removed guild RGB controls still had defaults and runtime preference reads. Those were replaced by constants for the selected color. Old RGB saved values no longer affect rendering and are pruned by the existing feature-domain schema cleanup on initialization. The Use Coloured Names toggle and color restoration on disable remain intact. The unused realm-type field in parsed runtime records and an unreferenced inventory error helper were also removed, and the tooltip migration notes were updated to match the final controls. The upstream realm snapshot retains its original record format.
 
 The audit checked removed tooltip specialization, rank, modifier, anchor, offset, scale, realm-field and target preferences; minimap size/border controls; loot-spec customization; combat highlight style; upgrade-icon customization; and the removed Demonic Healthstone entry. Already-fixed runtime behavior and still-used integrations were retained. Realm locale/time-zone metadata supports active flags, item-upgrade code still draws the fixed upgrade icons, and merged controls still need their underlying feature state. Historical names inside bundle markers and feature-owned source categories are still used by tests and page routing.
+
+
+## Module and comment review (2026-11-18)
+
+See [the complete review](2026-11-18-module-review.md) for scope, removals, retained compatibility paths, and validation.

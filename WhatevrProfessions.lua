@@ -1,4 +1,4 @@
--- WhatevrProfs runtime, owned by WhatevrOCD's Professions module.
+-- Profession item buttons, account tracking, reagent UI, and settings owned by WhatevrOCD.
 local addonName,core=...
 local Profs={}
 core.Professions=Profs
@@ -20,7 +20,7 @@ function Profs.RegisterProfessionLifecycle(enable,disable)
 end
 core:RegisterDatabaseRootKey("account","professions")
 
--- Include old item formats until LoadComponents converts them to useItems.
+-- Retain legacy item fields until LoadComponents converts them into useItems.
 local DATABASE_KEYS={
     standaloneImported=true,useItems=true,useItemIDs=true,useItemID=true,useItemName=true,
     itemButtonPos=true,itemButtonHidden=true,itemHideEmpty=true,moxieAutoBuyEnabled=true,
@@ -85,9 +85,7 @@ local itemButtons = {}
 local Masque
 local itemMasqueGroup
 
------------------------------------------------------------------------
--- Utility
------------------------------------------------------------------------
+-- Normalize item IDs, counts, and saved button positions.
 
 local function Print(msg)
     DEFAULT_CHAT_FRAME:AddMessage("|cff00ff7f[WhatevrProfs]|r " .. msg)
@@ -108,9 +106,7 @@ local function GetItemIDFromInput(input)
     return nil
 end
 
------------------------------------------------------------------------
--- Masque + Button
------------------------------------------------------------------------
+-- Create item buttons and attach optional Masque styling.
 
 local function EnsureMasque()
     if Masque then return end
@@ -124,7 +120,7 @@ end
 
 local function SaveButtonPosition(targetButton, posKey)
     if not targetButton then return end
-    local point, relTo, relPoint, x, y = targetButton:GetPoint(1)
+    local point, _, relPoint, x, y = targetButton:GetPoint(1)
     WhatevrProfsDB[posKey] = {
         point = point, relPoint = relPoint, x = x, y = y,
     }
@@ -193,8 +189,8 @@ local function UpdateButtonItemVisual(targetButton, itemID, count, hidden)
         targetButton.count:SetText("")
     end
 
-    -- Protected cooldowns cannot be changed by addon code during combat.
-    -- PLAYER_REGEN_ENABLED refreshes them as soon as lockdown ends.
+    -- Defer protected cooldown changes during combat; PLAYER_REGEN_ENABLED
+    -- refreshes the buttons after lockdown ends.
     if targetButton.cooldown and itemID and not InCombatLockdown() then
         local start, duration, enable = C_Item.GetItemCooldown(itemID)
         if start and duration then
@@ -237,8 +233,8 @@ local function CreateItemAnchor()
     if itemAnchor then return end
 
     itemAnchor = CreateFrame("Frame", "WhatevrProfsItemAnchor", UIParent)
-    -- The anchor remains one button wide. The leftmost visible item occupies
-    -- this position and every other item grows to its right.
+    -- Keep the movable anchor one button wide and place the first visible item
+    -- there; lay out the remaining visible items to its right.
     itemAnchor:SetSize(BUTTON_SIZE, BUTTON_SIZE)
     itemAnchor:SetMovable(true)
     itemAnchor:SetClampedToScreen(true)
@@ -410,9 +406,7 @@ local function ReflowVisibleItemButtons(visibleFlags)
     end
 end
 
------------------------------------------------------------------------
--- Update Button
------------------------------------------------------------------------
+-- Refresh tracked item counts, icons, cooldowns, and visibility.
 
 local function UpdateItemButtonVisual()
     if (Addon.IsRuntimeEnabled and not Addon.IsRuntimeEnabled()) or #useItems == 0 or WhatevrProfsDB.itemButtonHidden or not IsResting() then
@@ -527,9 +521,7 @@ local function SetUseItemGlow(itemID, glowCount)
     Print("Item button not found for item ID: " .. itemID)
 end
 
------------------------------------------------------------------------
--- Settings API
------------------------------------------------------------------------
+-- Expose item-button preferences to the settings controls.
 
 function Addon.GetTrackedItems()
     local items = {}
@@ -596,9 +588,7 @@ function Addon.SetHideEmptyItems(enabled)
     UpdateItemButtonVisual()
 end
 
------------------------------------------------------------------------
--- Slash Commands
------------------------------------------------------------------------
+-- Handle profession commands and item-list edits.
 
 local function SlashHandler(msg)
     if Addon.IsRuntimeEnabled and not Addon.IsRuntimeEnabled() then return end
@@ -719,9 +709,7 @@ SLASH_WHATEVRPROFS1 = "/whatevrprofs"
 SLASH_WHATEVRPROFS2 = "/profs"
 SlashCmdList["WHATEVRPROFS"] = SlashHandler
 
------------------------------------------------------------------------
--- Events
------------------------------------------------------------------------
+-- Register item-data and player-state refresh events.
 
 local frame = CreateFrame("Frame")
 
@@ -1072,42 +1060,6 @@ local function FormatUpdatedTime(character)
     end
 
     return string.format("%dd", math.floor(age / 86400))
-end
-
-local function FormatProfessionList(character)
-    local parts = {}
-    for _, skillLine in ipairs(SortedKeys(character.professions)) do
-        local profession = character.professions[skillLine]
-        table.insert(parts, profession.label or profession.name or tostring(skillLine))
-    end
-
-    if #parts == 0 then
-        return "n/a"
-    end
-
-    return table.concat(parts, ", ")
-end
-
-local function FormatConcentrationList(character)
-    local parts = {}
-    for _, skillLine in ipairs(SortedKeys(character.professions)) do
-        local profession = character.professions[skillLine]
-        local concentration = character.concentration and character.concentration[skillLine]
-        if concentration then
-            table.insert(parts, string.format(
-                "%s %d/%d",
-                profession.label or profession.name,
-                concentration.quantity or 0,
-                concentration.maxQuantity or 1000
-            ))
-        end
-    end
-
-    if #parts == 0 then
-        return "n/a"
-    end
-
-    return table.concat(parts, ", ")
 end
 
 local function FormatTimeToMax(current, maxQuantity)
@@ -1563,7 +1515,7 @@ local function BuildFusedRow(characterKey, character)
     }
 end
 
-local function ShowStandardTooltip(row, characterKey, character, rowData)
+local function ShowStandardTooltip(row, characterKey, _, rowData)
     GameTooltip:SetOwner(row, "ANCHOR_CURSOR")
     GameTooltip:SetText(characterKey)
     for key, value in pairs(rowData) do
@@ -1716,8 +1668,8 @@ local function GetLauncherLayoutKey()
         local ok, info = pcall(C_EditMode.GetLayouts)
         local layout = ok and info and info.layouts and info.layouts[info.activeLayout]
         if layout then
-            -- Names survive layout deletion/reordering; character layouts need
-            -- a character namespace because their names can overlap.
+            -- Key positions by layout name so reordering keeps them stable, and
+            -- namespace character layouts so equal names on different characters stay separate.
             local scope = tostring(layout.layoutType)
             if Enum and Enum.EditModeLayoutType and layout.layoutType == Enum.EditModeLayoutType.Character then
                 scope = scope .. ":" .. GetCharacterKey()
@@ -1753,7 +1705,7 @@ local function ApplyLauncherButtonPosition()
 
     local db = GetModuleDB()
     local positions = db.launcherButton.positions
-    -- Keep the old shared position as the starting point for unsaved layouts.
+    -- Seed new layout positions from the previously saved shared position.
     local position = (positions and positions[GetLauncherLayoutKey()]) or db.launcherButton.position
     launcherButton:ClearAllPoints()
     if position then
@@ -1824,12 +1776,12 @@ local function CreateLauncherButton()
     launcherButton.icon:SetAllPoints(launcherButton)
     launcherButton.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
-    -- Match modern action buttons: fill the icon, then clip its rounded corners.
+    -- Fill the icon area, then mask its corners like a modern action button.
     launcherButton.iconMask = launcherButton:CreateMaskTexture()
     launcherButton.iconMask:SetAtlas("UI-HUD-ActionBar-IconFrame-Mask")
     launcherButton.iconMask:SetAlpha(1)
-    -- The atlas includes transparent padding; fitting it to the button shrinks
-    -- the visible icon. Preserve its native size relative to a 45-pixel button.
+    -- Scale the padded atlas relative to a 45-pixel button so its visible
+    -- artwork retains the intended size.
     local maskInfo = C_Texture.GetAtlasInfo("UI-HUD-ActionBar-IconFrame-Mask")
     launcherButton.iconMask:SetSize(maskInfo.width * 42 / 45, maskInfo.height * 42 / 45)
     launcherButton.iconMask:SetPoint("CENTER", launcherButton.icon, "CENTER", 0, 0)
@@ -1839,7 +1791,7 @@ local function CreateLauncherButton()
     launcherButton.normalTexture = launcherButton:CreateTexture(nil, "OVERLAY", nil, 1)
     launcherButton.normalTexture:SetAtlas("UI-HUD-ActionBar-IconFrame")
     launcherButton.normalTexture:SetPoint("TOPLEFT", launcherButton, "TOPLEFT", 0, 0)
-    -- Blizzard's frame is 46 by 45 around a 45-pixel button.
+    -- Match the native 46-by-45 frame around the 45-pixel button.
     launcherButton.normalTexture:SetSize(42 * 46 / 45, 42)
     launcherButton.normalTexture:SetVertexColor(0.38, 0.42, 0.5)
 
@@ -1963,9 +1915,7 @@ local function ToggleAllWindows()
     end
 end
 
------------------------------------------------------------------------
--- Settings API
------------------------------------------------------------------------
+-- Expose launcher and account-tracker preferences to settings.
 
 function Addon.IsProfessionLauncherEnabled()
     return not GetModuleDB().launcherButton.hidden
@@ -2080,7 +2030,7 @@ frame:SetScript("OnEvent", function(_, event, addon)
     elseif event == "EDIT_MODE_LAYOUTS_UPDATED" or event == "PLAYER_SPECIALIZATION_CHANGED" then
         if event == "PLAYER_SPECIALIZATION_CHANGED" and addon ~= "player" then return end
         FinishLauncherButtonDrag()
-        -- Refresh after Blizzard has applied the selected layout.
+        -- Queue the refresh until the native layout selection has finished applying.
         C_Timer.After(0, function()
             HookGameEditMode()
             CreateLauncherButton()
@@ -2344,9 +2294,8 @@ end
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrProfs_ReagentTracker.lua
--- Reagent window migrated from the personal TestFlight standalone tracker.
--- WhatevrProfs owns the UI and saved preferences; TestFlight supplies tracked
--- recipe/order allocations. No Blizzard objective-tracker frames are modified.
+-- Own the reagent panel and preferences here; read tracked recipe and order
+-- allocations from TestFlight without extending the Blizzard objective tracker.
 local ADDON_NAME,Profs=...
 local Addon,GUI,Reagents,Util
 local Self={rows={},missingNames={}}
@@ -2447,8 +2396,8 @@ end
 function Self:UpdateWidth()
     local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
     local results = page and page.CraftingOutputLog
-    -- Before the first craft the native log is only 76 units wide; panelWidth
-    -- is its intended width. Once resized, include its scrollbar allowance.
+    -- Use panelWidth before the first craft, when the log is only 76 units wide;
+    -- once resized, account for the native scrollbar width too.
     local width = results and math.max(results.panelWidth or 220, results:GetWidth()) or 220
     if results then width = width * results:GetEffectiveScale() / self.frame:GetEffectiveScale() end
     self.frame:SetWidth(width)
@@ -2469,8 +2418,8 @@ function Self:UpdateAnchor()
     if anchor then
         frame:StopMovingOrSizing()
         if anchor == ProfessionsFrame or anchor == ProfessionsCustomerOrdersFrame then
-            -- Fix the bottom edge beside the main window so result-log and
-            -- reagent-content height changes cannot move this docking point.
+            -- Dock from the main window's bottom edge so log and reagent content
+            -- height changes cannot move the attachment point.
             frame:SetPoint("BOTTOMLEFT", anchor, "BOTTOMRIGHT", 20, 0)
         else
             frame:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 20, 0)
@@ -2487,14 +2436,14 @@ function Self:UpdateAnchor()
 end
 
 function Self:Create()
-    -- Same base frame, flat background, and title as Crafting Results, without
-    -- its crafting-result data provider or animation lifecycle.
+    -- Reuse the Crafting Results window assets with an independent reagent
+    -- content model and update lifecycle.
     local frame = CreateFrame("Frame", "WhatevrProfsReagentsPanel", UIParent, "DefaultPanelFlatTemplate")
     self.frame = frame
     frame:SetSize(220, 120)
     frame:SetClampedToScreen(true)
     frame:SetMovable(true)
-    -- Keep the panel above HUD elements such as the micro menu.
+    -- Place the reagent window above HUD elements, including the micro menu.
     frame:SetFrameStrata("DIALOG")
     frame:SetTitle("Reagents")
     self:UpdateAnchor()
@@ -2574,8 +2523,8 @@ function Self:Refresh()
         if self.frame then self.frame:Hide() end
         return
     end
-    -- Test actual recipe/order tracking rather than whether names or materials
-    -- are loaded yet. This also applies while the panel is collapsed.
+    -- Use tracked recipes and orders to decide visibility even when metadata
+    -- is loading or the panel is collapsed.
     local recipes = Addon.Recipes
     local tracked = next(recipes:GetTrackedIDs(false) or {}) ~= nil
         or next(recipes:GetTrackedIDs(true) or {}) ~= nil or Addon.Orders:HasTracked()
@@ -2710,8 +2659,8 @@ function Self:Refresh()
             local label = name or ("Item " .. id)
             local rankIcon = Reagents:GetQualityIcon(id)
             if rankIcon then label = label .. " " .. rankIcon end
-            -- Inventory counts include surplus stock. Display only the part
-            -- allocated to the tracked crafts, alongside any missing balance.
+            -- Show stock allocated to tracked crafts and their missing balance,
+            -- excluding surplus inventory from the owned column.
             local quantity = limits and math.min(items[id], limits[id] or 0) or items[id]
             Line(label, id, nameColor, quantity, icon)
         end
@@ -2793,7 +2742,7 @@ end
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrProfs_Settings.lua
-local ADDON_NAME, Addon, core = ...
+local _, Addon, core = ...
 
 local PANEL_NAME = "Professions"
 local ROW_HEIGHT = 38
@@ -2827,7 +2776,7 @@ local function CreateCheckButton(parent, text, x, y, onClick)
     return checkButton
 end
 
-local title = CreateLabel(panel, PANEL_NAME, "GameFontNormalHuge", 16, -16)
+CreateLabel(panel, PANEL_NAME, "GameFontNormalHuge", 16, -16)
 local subtitle = CreateLabel(
     panel,
     "Configure usable item buttons and profession tracking. Item buttons and the launcher are visible only while resting.",
@@ -3153,7 +3102,7 @@ local module={id="professions",name="Professions",defaultEnabled=true,
 local startup=CreateFrame("Frame")
 local function Start()
     if active then return end
-    -- Old installations must use the bundled bridge before this runtime starts.
+    -- Require the compatibility bridge when a separate WhatevrProfs installation is present.
     if C_AddOns and C_AddOns.IsAddOnLoaded("WhatevrProfs") and not WhatevrProfsCompatibility then
         error("Install the bundled WhatevrProfs compatibility bridge or disable the standalone addon before enabling Professions.")
     end

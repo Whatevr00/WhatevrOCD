@@ -1,4 +1,4 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Manage junk rules, merchant repairs, queued sales, settings, and bag integration.
 
 do
   local function InitializeFeature(...)
@@ -448,7 +448,7 @@ function Repair:EndVisit()
   core:CancelDeferredOwner("merchantRepair"); visit=nil
 end
 function Repair:StartVisit()
-  if visit then return end -- Repeated MERCHANT_SHOW is still the same visit.
+  if visit then return end -- Duplicate MERCHANT_SHOW events belong to this visit.
   local session={salesReady=not core.AutoJunkLoot:GetSetting("autoSell"),resolved=true}
   visit=session
   if not core.AutoJunkLoot:GetSetting("autoRepair") or (InCombatLockdown and InCombatLockdown())
@@ -710,7 +710,7 @@ local function advance(run, sold)
   end
   run.pending = nil
   run.queueIndex = run.queueIndex + 1
-  -- Yield between confirmed sales, including immediately acknowledged moves.
+  -- Defer the next sale even when the previous sale was acknowledged synchronously.
   queueProcess(run)
 end
 
@@ -1235,7 +1235,7 @@ function junk:DisableIntegration()
   junk:UpdateMerchantButton()
 end
 
--- Baganator integration shares the junk feature lifecycle.
+-- Enable and disable Baganator hooks with the junk-selling runtime.
 do
   local pluginID = "whatevrocd_auto_junk_loot"
   local registered = false

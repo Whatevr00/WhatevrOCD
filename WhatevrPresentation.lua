@@ -1,4 +1,4 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Owned CVar changes, sound mutes, transformations, and dressing-room controls.
 
 do
   local function InitializeFeature(...)
@@ -10,7 +10,7 @@ local Read = core.SafeCallValues
 local qol = { cvars = {} }
 core.QualityOfLife = qol
 
--- Restore only values we still own; retain changes made by the player or another addon.
+-- Restore a captured CVar only if its current value still matches our applied value.
 function qol:SetCVar(owner, name, value)
   local current = Read(GetCVar, name)
   if current == nil then return end
@@ -42,12 +42,12 @@ domains:RegisterDomain("qualityOfLife", "qualityOfLife", {
   combatSelfHighlight=true,
 })
 local events = CreateFrame("Frame")
-local tradingToggle, tradingHooked
+local tradingHooked
 local function Enabled(key) return domains:IsEnabled("qualityOfLife", key) end
 local function NotifySelfHighlight()
   core.SafeCall(_G.Settings and Settings.NotifyUpdate,"PROXY_SELF_HIGHLIGHT")
 end
--- Combat-only circle and outline adapted from EnhanceQoL's UIInput settings.
+-- Combat self-highlight circle and outline behavior adapted from EnhanceQoL's UIInput settings.
 local function ApplySelfHighlight(inCombat)
   if not Enabled("combatSelfHighlight") then
     qol:RestoreCVars("combatSelfHighlight")
@@ -67,7 +67,6 @@ local function UpdateTradingPost()
   local frame = PerksProgramFrame
   local toggle = frame and frame.FooterFrame and frame.FooterFrame.ToggleAttackAnimation
   if not toggle then return end
-  tradingToggle = toggle
   if not tradingHooked then
     hooksecurefunc(toggle, "SetChecked", function(self)
       if Enabled("tradingPost") and not InCombatLockdown() and self:GetChecked() then self:Click() end
@@ -151,7 +150,7 @@ local function UpdateMutes(clear)
   end
 end
 
--- Some mount/Soar sounds become available after the player's faction initializes.
+-- Refresh faction-dependent mount and Soar sounds after faction data becomes available.
 local function ReapplyMountSounds()
   if not Enabled("mountSounds") then return end
   local seen = {}
@@ -245,7 +244,7 @@ end
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrAppearance.lua
--- Selected transformation IDs and fishing exception adapted from Leatrix Plus by Leatrix.
+-- Transformation IDs and the fishing exception selected from Leatrix Plus by Leatrix.
 local _, core = ...
 local domains, preset = assert(core.FeatureDomains), assert(core.LeatrixPreset)
 local Read, Field = core.SafeCallValues, core.SafeFieldValue
@@ -270,7 +269,7 @@ local function Scan()
       matches[#matches + 1] = index
     end
   end
-  -- Cancel backwards: removing one buff can shift later aura indices.
+  -- Walk aura indices backwards because canceling a buff shifts subsequent indices.
   for index = #matches, 1, -1 do core.SafeCall(CancelUnitBuff, "player", matches[index]) end
 end
 local function QueueScan()
@@ -315,7 +314,7 @@ end
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrDressingRoom.lua
--- Dressing-room item buttons and model controls adapted from Leatrix Plus by Leatrix.
+-- Dressing-room controls and item buttons adapted from Leatrix Plus by Leatrix.
 local _, core = ...
 local domains = assert(core.FeatureDomains)
 local Read, Field = core.SafeCallValues, core.SafeFieldValue
@@ -429,7 +428,7 @@ end
 local function Apply()
   events:UnregisterAllEvents()
   if not Enabled() then Restore(); return end
-  -- Existing control hooks are reused, and their callbacks check the current setting.
+  -- Reuse installed hooks; each callback reads the current enabled state.
   for control, state in pairs(controls) do
     if not state.active then state.shown=control:IsShown(); state.active=true end
     control:Hide()

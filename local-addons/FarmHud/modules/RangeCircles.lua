@@ -1,28 +1,25 @@
+-- Draw configurable gathering and healing range circles with pooled line segments.
 
-local addon,ns = ...;
+local _, ns = ...;
 local L = ns.L;
 
---[[
-note: could be hide on indoor?
-
-]]
-local maxYards = 40/0.2047; -- calculate from 40 yards to max from percentage value of the heal circle; 195 yards
-local hcScale = 0.2047; -- heal circle (40 yards)
+local maxYards = 40/0.2047; -- Convert the 40-yard healing radius to the full HUD scale.
+local hcScale = 0.2047; -- Scale corresponding to a 40-yard healing radius.
 local gcScale = {
-	0.45, -- gathercircle default size.
-	0.60, -- gathercircle increased 1th time (since dragonflight or with tww? i don't saw it while dragonflight).
-		  -- (continent id 1978)
-	0.80, -- gathercircle increased 2th time.
-		  -- (continent id 2274 and higher/later)
+	0.45, -- Base gathering-circle scale.
+	0.60, -- Gathering-circle scale for continent map 1978.
+		  -- Use this scale for continent map 1978.
+	0.80, -- Gathering-circle scale for continent map 2274 and later supported maps.
+		  -- Use this scale for continent map 2274 and later supported maps.
 }
 
 local updateOptions
 local module = {
 	dbDefaults = {
-		-- { <name|string>, <visible|bool>, <color|table>, <scale|int>, <thickness|int>, <lineScale|int>, <onMinimap|bool>
-		{"GatherCircle",true,{0,1,0,0.35},false,2,1,true}, -- default circle
-		{"HealCircle",true,{0,.7,1,0.35},false,2,1,true}, -- default circle
-		{false,true,{1,1,1,0.5},0.5,2,1,false}, -- custom circle
+		-- Saved circle fields: name, visible, color, scale, thickness, lineScale, onMinimap.
+		{"GatherCircle",true,{0,1,0,0.35},false,2,1,true},
+		{"HealCircle",true,{0,.7,1,0.35},false,2,1,true},
+		{false,true,{1,1,1,0.5},0.5,2,1,false},
 	},
 	OnShow = {frame="FarmHudRangeCircles",func="Update"},
 	OnHide = {frame="FarmHudRangeCircles",func="Update"},
@@ -39,7 +36,7 @@ local function UpdateCircle(parent,circleType,index,force)
 			scale = gcScale[1];
 			if currentContinent==1978 then
 				scale = gcScale[2];
-			elseif currentContinent>=2274 and currentContinent<=2393 then -- tww & silvermoon city
+			elseif currentContinent>=2274 and currentContinent<=2393 then -- Use the enlarged scale for these maps.
 				scale = gcScale[3];
 			elseif currentContinent>2393 then
 				scale = gcScale[2];
@@ -63,7 +60,7 @@ local function UpdateCircle(parent,circleType,index,force)
 		circle = parent.CirclesCustom[index];
 	end
 	if parent.currentParent=="Minimap" and lineScale==1 then
-		lineScale=2; -- too small on minimap
+		lineScale=2; -- Enlarge the minimap circle to retain a visible outline.
 	end
 	circle.info = {}
 	circle.info.type = circleType
@@ -117,45 +114,19 @@ function FarmHudRangeCirclesMixin:Update(force)
 		end
 	end
 end
---[[
-local circlesRotationTicker
-local function circlesRotation_TickerFunc()
-	for i,circle in ipairs(FarmHudRangeCircles.CirclesDefault) do
-		circle:UpdatePos();
-	end
-	for i,circle in ipairs(FarmHudRangeCircles.CirclesCustom) do
-		circle:UpdatePos();
-	end
-end
 
-local function circlesRotationToggle(state)
-	if not circlesRotationTicker and state~=false then
-		circlesRotationTicker = C_Timer.NewTicker(1/24, circlesRotation_TickerFunc);
-	elseif circlesRotationTicker and state==false then
-		circlesRotationTicker:Cancel();
-		circlesRotationTicker = nil;
-	end
-	if not GetPlayerFacing() then
-		state = false;
-	end
-end
-
-if true then
-	circlesRotationToggle();
-end
---]]
 local function opt(info,value,...)
 	local key = info[#info];
 	local circleType,circleIndex = info[#info-1]:match("^(.+)_(%d+)$"); circleIndex=tonumber(circleIndex);
 	local keyIndex = { CircleName=1, CircleShow=2, CircleColor=3, CircleYards=4, CircleLineThickness=5, CircleLineScale=6, CircleMinimap=7 };
 	local tbl = FarmHudDB[circleType=="default" and "defaultCircles" or "rangeCircles"];
 
-	if value~=nil then -- set
+	if value~=nil then
 		if (...) then
 			value = {value,...}
 		end
 		if keyIndex[key]==4 then
-			value = value/maxYards; -- yards to scaling for internal use
+			value = value/maxYards; -- Store the displayed yard value as an internal scale.
 		end
 		tbl[circleIndex][keyIndex[key]] = value;
 		updateOptions()
@@ -167,7 +138,7 @@ local function opt(info,value,...)
 	local defCircle = module.dbDefaults[circleType~="default" and 3 or circleIndex];
 
 	if circleType and circleIndex and #tbl[circleIndex]~=#defCircle then
-		-- different table size; add missing values
+		-- Extend saved circle entries with missing fields from the current defaults.
 		for i=1, #defCircle do
 			if tbl[circleIndex][i]==nil then
 				tbl[circleIndex][i] = defCircle[i];
@@ -176,7 +147,7 @@ local function opt(info,value,...)
 	end
 
 	if keyIndex[key]==4 then
-		result = result*maxYards; -- scaling to yards for user expectation
+		result = result*maxYards; -- Convert the stored scale back to yards for the control.
 	end
 	if type(result)=="table" then
 		return unpack(result)
@@ -211,7 +182,7 @@ local options = {
 			},
 			defaultCirclesHeader = {
 				type="header", order = 3,
-				name=DEFAULT, --L["RangeCirclesDefault"]
+				name=DEFAULT,
 			},
 			defaultCircles = {
 				type = "group", order = 4, inline = true,
@@ -223,7 +194,7 @@ local options = {
 			},
 			customCirclesHeader = {
 				type="header", order = 5,
-				name=CHANNEL_CATEGORY_CUSTOM or VIDEO_QUALITY_LABEL6, --L["RangeCirclesCustom"]
+				name=CHANNEL_CATEGORY_CUSTOM or VIDEO_QUALITY_LABEL6,
 			},
 			add_circle = {
 				type = "execute", order = 6,
@@ -251,9 +222,9 @@ local defaultCircleTpl = {
 		},
 		CircleMinimap = {
 			type = "toggle", order = 2,
-			name =  MINIMAP_LABEL --[[ L["RangeCircleShowOnMinimap"] ]], desc = L["RangeCircleShowOnMinimapDesc"]
+			name =  MINIMAP_LABEL , desc = L["RangeCircleShowOnMinimapDesc"]
 		},
-		--
+
 		CircleColor = {
 			type = "color", order = 3,
 			name = COLOR, desc = L["RangeCircleColorDesc"],
@@ -261,20 +232,15 @@ local defaultCircleTpl = {
 		},
 		CircleResetColor = {
 			type = "execute", order = 4,
-			name = L["ResetColor"], --desc = L["ResetColorDesc"]
+			name = L["ResetColor"],
 		},
-		--
+
 		CircleLineThickness = {
 			type = "range", order = 5, width = "double",
 			name = L["RangeCircleLineThickness"], desc=L["RangeCircleLineThicknessDesc"],
 			min=1, max=15, step=1,
 		},
-		--
-		-- CircleLineScale = {
-		-- 	type = "range", order = 6, hidden=true,
-		-- 	name = L["RangeCircleLineScale"], desc = L["RangeCircleLineScaleDesc"],
-		-- 	min=0.1, max=1, step=0.1, isPercent=true
-		-- },
+
 	}
 }
 
@@ -282,30 +248,28 @@ local customCircleTpl = {
 	type = "group", order = 0, inline=true,
 	name = "",
 	args = {
-		CircleShow = CopyTable(defaultCircleTpl.args.CircleShow), -- order 1
-		CircleMinimap = CopyTable(defaultCircleTpl.args.CircleMinimap), -- order 2
-		--
-		CircleColor = CopyTable(defaultCircleTpl.args.CircleColor), -- order 3
+		CircleShow = CopyTable(defaultCircleTpl.args.CircleShow),
+		CircleMinimap = CopyTable(defaultCircleTpl.args.CircleMinimap),
+
+		CircleColor = CopyTable(defaultCircleTpl.args.CircleColor),
 		CircleName = {
 			type = "input", order = 4,
 			name = NAME, desc = L["RangeCircleNameDesc"]
 		},
-		--
-		CircleLineThickness = CopyTable(defaultCircleTpl.args.CircleLineThickness), -- order 5
-		--
+
+		CircleLineThickness = CopyTable(defaultCircleTpl.args.CircleLineThickness),
+
 		CircleYards = {
 			type = "range", order = 6, width = "double",
 			name = L["Range"], desc = L["RangeCircleYardsDesc"],
 			min=5, max=floor(maxYards), step=1
 		},
-		--
-		--CircleLineScale = CopyTable(defaultCircleTpl.args.CircleLineScale), -- order 7
-		--
+
 		hidden_separator = {
 			type = "description", order=-2, width="full", fontSize="large",
 			name = " "
 		},
-		--
+
 		CircleDelete = {
 			type = "execute", order = -1,
 			name = DELETE, desc = L["RangeCircleDeleteDesc"]
@@ -340,14 +304,14 @@ function updateOptions(oPrefix,oTbl,dbTbl,tpl)
 	wipe(oTbl.args);
 	for i,v in ipairs(dbTbl) do
 		oTbl.args[oPrefix.."_"..i] = CopyTable(tpl);
-		oTbl.args[oPrefix.."_"..i].name = --[[ oPrefix=="default" and ]] L[v[1]] or v[1];
+		oTbl.args[oPrefix.."_"..i].name =  L[v[1]] or v[1];
 		oTbl.args[oPrefix.."_"..i].order = i + (oPrefix=="default" and 0 or 20);
 	end
 end
 
 function options.rangeCircles.args.add_circle.func(info)
 	local n = #FarmHudDB.rangeCircles + 1;
-	local tmp = CopyTable(module.dbDefaults[3]); -- custom
+	local tmp = CopyTable(module.dbDefaults[3]);
 	tmp[1] = (SELF_HIGHLIGHT_MODE_CIRCLE or L["Circle"]).." "..n;
 	tinsert(FarmHudDB.rangeCircles,tmp)
 	updateOptions();
@@ -366,10 +330,10 @@ function module.events.PLAYER_LOGIN()
 		FarmHudDB.rangeCircles = {}
 	end
 	if not FarmHudDB.defaultCircles[1] then
-		FarmHudDB.defaultCircles[1] = CopyTable(module.dbDefaults[1]) -- gather
+		FarmHudDB.defaultCircles[1] = CopyTable(module.dbDefaults[1])
 	end
 	if not FarmHudDB.defaultCircles[2] then
-		FarmHudDB.defaultCircles[2] = CopyTable(module.dbDefaults[2]) -- heal
+		FarmHudDB.defaultCircles[2] = CopyTable(module.dbDefaults[2])
 	end
 	updateOptions()
 	hooksecurefunc(FarmHud,"SetScales",function()
@@ -391,10 +355,7 @@ function module.events.ZONE_CHANGED()
 	FarmHudRangeCircles:Update()
 end
 
--- need event on screen size changed...
-
-
---== Mixin for FarmHudCircleLineTemplate ==--
+-- Draw pooled line segments for FarmHudCircleLineTemplate.
 
 FarmHudCircleLineMixin = {}
 FarmHudCircleLineMixin.info = {
@@ -407,11 +368,12 @@ FarmHudCircleLineMixin.info = {
 };
 
 local function GetRadiusAndSteps(self)
-	-- radius is higher than screen size because the RangeCircles frame is scaled down to 25% to get a smoother line.
+	-- Scale the parent to 25% for smoother lines, so calculations use a radius
+-- four times the displayed radius.
 	local diameter = FarmHudRangeCircles:GetHeight();
 	local radius = diameter/2*self.info.scale;
 
-	-- calculate the number of lines to create the circle
+	-- Calculate the segment count and angular step for this circle.
 	local Steps = floor(360/2*self.info.scale)
 	local s = 48;
 	Steps = (Steps<32 and 32) or (Steps<s and s) or floor(Steps/s)*s;
@@ -421,13 +383,13 @@ local function GetRadiusAndSteps(self)
 end
 
 function FarmHudCircleLineMixin:UpdateDraw(force)
-	-- create line pools
+	-- Allocate the pool used to retain reusable line segments.
 	if not self.linePool then
 		self.linePool={};
 		self.linePoolUnused={};
 	end
 
-	-- flag all lines as dirty; used later to hide unused lines
+	-- Mark pooled segments unused before selecting the current circle's segments.
 	for i=1, #self.linePool do
 		self.linePool[i].dirty=true;
 	end
@@ -438,7 +400,7 @@ function FarmHudCircleLineMixin:UpdateDraw(force)
 	local radius, Steps, step = GetRadiusAndSteps(self)
 	local half_step = step*self.info.lineScale/2;
 
-	-- check to update part of line
+	-- Check which line properties changed before updating the segment.
 	local updateLine,updateThickness,updateColor = force or false,force or false,force or false;
 	if self.linePool[1] then
 		local line = self.linePool[1];
@@ -459,24 +421,24 @@ function FarmHudCircleLineMixin:UpdateDraw(force)
 	for i=0, Steps-1 do
 		local lineIndex = i+1;
 		local angle = i*step;
-		-- get current line
+
 		local forceUpdate,circleLine = false,self.linePool[lineIndex];
 		if not circleLine and #self.linePoolUnused>0 then
 			circleLine = tremove(self.linePoolUnused,1);
 			tinsert(self.linePool,circleLine);
 			forceUpdate = true;
 		elseif not circleLine then
-			-- create new line
+
 			circleLine = self:CreateLine();
 			circleLine.info = {}
 			tinsert(self.linePool,circleLine)
 			forceUpdate = true;
 		end
-		-- check line is hidden (created but unused line)
+
 		if circleLine and not circleLine:IsShown() then
 			forceUpdate = true;
 		end
-		-- update circle line position
+
 		if updateLine or forceUpdate then
 			circleLine:SetStartPoint("CENTER", self, radius*math.cos(angle-half_step), radius*math.sin(angle-half_step));
 			circleLine:SetEndPoint(  "CENTER", self, radius*math.cos(angle+half_step), radius*math.sin(angle+half_step));
@@ -485,13 +447,13 @@ function FarmHudCircleLineMixin:UpdateDraw(force)
 			circleLine.info.scale = self.info.scale;
 			circleLine.info.lineScale = self.info.lineScale;
 		end
-		-- update line thickness
+
 		if updateThickness or forceUpdate then
-			-- the line is 4 times thicker than visible because the parent frame is scaled down to 25% to get a smoother line.
+			-- Use four times the desired line thickness to compensate for the parent's 25% scale.
 			circleLine:SetThickness(self.info.thickness)
 			circleLine.info.thickness = self.info.thickness;
 		end
-		-- update color of circle
+
 		if updateColor or forceUpdate then
 			circleLine:SetColorTexture(unpack(self.info.color))
 			circleLine.info.color = CopyTable(self.info.color);
@@ -499,7 +461,7 @@ function FarmHudCircleLineMixin:UpdateDraw(force)
 		circleLine.dirty=nil;
 	end
 
-	-- hide not used lines
+	-- Hide pooled segments not used by the current circle.
 	for i=#self.linePool, 1, -1 do
 		local line = self.linePool[i];
 		if line.dirty==true then
@@ -510,25 +472,5 @@ function FarmHudCircleLineMixin:UpdateDraw(force)
 		end
 	end
 end
-
---[[
-function FarmHudCircleLineMixin:UpdatePos()
-	local rotateMiniMap = C_CVar.GetCVarBool("rotateMinimap");
-	local facing = rotateMiniMap and GetPlayerFacing() or 0;
-	if self.info.facing == facing then
-		return;
-	end
-	local radius, Steps, step = GetRadiusAndSteps(self)
-	for i=0, Steps-1 do
-		local lineIndex = i+1;
-		local angle = i*step-facing;
-		-- get current line
-		local circleLine = self.linePool[lineIndex];
-		local half_step = step*self.info.lineScale/2;
-		circleLine:SetStartPoint("CENTER", self, radius*math.cos(angle-half_step), radius*math.sin(angle-half_step));
-		circleLine:SetEndPoint(  "CENTER", self, radius*math.cos(angle+half_step), radius*math.sin(angle+half_step));
-	end
-end
---]]
 
 ns.modules["RangeCircles"] = module;

@@ -1,3 +1,4 @@
+-- Adapt world-quest tracker hooks for the optional profession tracker integration.
 ---@class Addon
 local Addon = select(2, ...)
 local GUI, Util = Addon.GUI, Addon.Util
@@ -21,9 +22,7 @@ function Self:RefreshTrackerAnchor()
     WorldQuestTrackerScreenPanel:SetPoint(point, relativeTo, relativePoint, x - 10, y - 20 - WorldQuestTrackerAddon.TrackerHeight - height)
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 ---@param addonName string
 function Self:OnAddonLoaded(addonName)

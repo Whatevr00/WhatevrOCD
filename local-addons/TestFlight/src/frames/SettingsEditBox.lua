@@ -1,6 +1,4 @@
----@type Addon
-local Addon = select(2, ...)
-
+-- Provide the callback-enabled settings edit-box mixin.
 ---@class SettingsEditBox: CallbackRegistryMixin, DefaultTooltip, EditBox
 ---@field Event { OnValueChanged: "OnValueChanged" }
 local Self = CreateFromMixins(CallbackRegistryMixin, DefaultTooltipMixin)
@@ -39,7 +37,7 @@ function Self:OnLoad()
 
     ---@type SettingsEditBox
     self.EditBox = CreateFrame("EditBox", nil, self, "TestFlightSettingsEditBoxTemplate")
-	-- self.EditBox:SetPoint("LEFT", self, "CENTER", -80, -3)
+
 end
 
 ---@param initializer SettingsListElementInitializer

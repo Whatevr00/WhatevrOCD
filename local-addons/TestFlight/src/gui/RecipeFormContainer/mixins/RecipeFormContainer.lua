@@ -1,3 +1,4 @@
+-- Share recipe container and embedded form setup.
 ---@class Addon
 local Addon = select(2, ...)
 local Buffs, GUI, Reagents = Addon.Buffs, Addon.GUI, Addon.Reagents
@@ -17,9 +18,7 @@ function Self:ModifyRecipeListFilter()
     end)
 end
 
----------------------------------------
---              Util
----------------------------------------
+-- Util
 
 function Self:GetProfessionInfo()
     return Professions.GetProfessionInfo()

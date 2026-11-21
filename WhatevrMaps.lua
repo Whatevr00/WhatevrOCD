@@ -1,4 +1,4 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- World-map controls and reversible minimap button layout and hover visibility.
 
 do
   local function InitializeFeature(...)
@@ -14,7 +14,6 @@ domains:RegisterDomain("map", "mapTools", DEFAULTS)
 
 local eventFrame = CreateFrame("Frame")
 local slashRegistered = false
-local coreCommandsRegistered = false
 local mapNameCache
 local Resolver = {}
 core.MapResolver = Resolver
@@ -156,29 +155,6 @@ local function RefreshSlashCommands()
   SlashCmdList.WHATEVROCDCLEARWAY = ClearWaypoint
 end
 
-local function CoreSetWaypoint(message)
-  SetWaypoint((message or ""):match("^%s*%S+%s*(.-)%s*$") or "")
-end
-
-local function RegisterCoreCommands()
-  if coreCommandsRegistered or not core.RegisterSlashSubcommand then return coreCommandsRegistered end
-  if core:RegisterSlashSubcommand("way", CoreSetWaypoint) ~= true then return false end
-  if core:RegisterSlashSubcommand("clearway", ClearWaypoint) ~= true then
-    if core.UnregisterSlashSubcommand then core:UnregisterSlashSubcommand("way", CoreSetWaypoint) end
-    return false
-  end
-  coreCommandsRegistered = true
-  return true
-end
-
-local function UnregisterCoreCommands()
-  if not coreCommandsRegistered then return end
-  if not core.UnregisterSlashSubcommand then return end
-  core:UnregisterSlashSubcommand("way", CoreSetWaypoint)
-  core:UnregisterSlashSubcommand("clearway", ClearWaypoint)
-  coreCommandsRegistered = false
-end
-
 local function ApplyAll()
   RefreshSlashCommands()
 end
@@ -201,9 +177,9 @@ local function RefreshEvents()
 end
 
 domains:RegisterController("map",{
-  Initialize=function() RegisterCoreCommands(); ApplyAll(); RefreshEvents() end,
+  Initialize=function() ApplyAll(); RefreshEvents() end,
   Apply=function() ApplyAll(); RefreshEvents() end,
-  Disable=function() core:CancelDeferredOwner("map"); eventFrame:UnregisterAllEvents(); UnregisterSlashCommands(); UnregisterCoreCommands() end,
+  Disable=function() core:CancelDeferredOwner("map"); eventFrame:UnregisterAllEvents(); UnregisterSlashCommands() end,
 })
 -- END FEATURE: WhatevrMap.lua
   end
@@ -213,7 +189,7 @@ end
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrMinimap.lua
--- Selected minimap behavior adapted from Leatrix Plus by Leatrix, with author permission.
+-- Minimap behavior selected from Leatrix Plus by Leatrix, with author permission.
 local _, core = ...
 local domains = assert(core.FeatureDomains)
 local Read = core.SafeCallValues
@@ -294,7 +270,7 @@ local function ScanButtons()
   if lib and lib.GetButtonList and lib.ShowOnEnter then
     for _,name in ipairs(lib:GetButtonList()) do TrackButton(lib:GetMinimapButton(name),name,lib) end
   end
-  -- Keep original custom buttons and their click/tooltip handlers; no proxy icons.
+  -- Reposition original addon buttons so their click and tooltip handlers stay attached.
   for _,button in ipairs({Minimap:GetChildren()}) do
     local name=button:GetName()
     if button:IsObjectType("Button") and name and not name:find("^LibDBIcon")
@@ -303,8 +279,8 @@ local function ScanButtons()
       if name~="Narci_MinimapButton" then TrackButton(button) end
     end
   end
-  -- These installed addons can place their original icon outside Minimap or use
-  -- a LibDBIcon-looking name without registering it with the library.
+  -- Discover supported icons outside Minimap too, including buttons that use
+  -- a LibDBIcon-style name without registering with LibDBIcon.
   for _,name in ipairs({"ZygorGuidesViewerMapIcon","BtWQuestsMinimapButton",
     "ChoreTrackerMinimapButton","EllesmereUIMinimapButton","LibDBIcon10_MethodRaidTools","WIM3MinimapButton"}) do
     TrackButton(_G[name])
@@ -318,7 +294,7 @@ local function UpdateButtons()
     end
   end
   for button,state in pairs(buttons) do
-    -- Stop the library fade so the whole cluster remains visible while hovered.
+    -- Stop LibDBIcon's fade while the combined minimap cluster is hovered.
     local fade=button.fadeOut
     if fade and Read(fade.IsPlaying,fade)==true then Read(fade.Stop,fade) end
     local alpha=hovered and state.alpha or 0
@@ -415,7 +391,7 @@ end)
 domains:RegisterController("minimap",{
   Initialize=Initialize,Apply=Apply,
   Disable=function()
-    -- Retain the combat-end event until protected frame changes can be restored.
+    -- Keep listening for combat end until deferred protected-frame restoration finishes.
     events:UnregisterAllEvents()
     if InCombatLockdown() then events:RegisterEvent("PLAYER_REGEN_ENABLED")
     else Release() end

@@ -1,18 +1,10 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Action-button styling, cooldown presentation, visual restoration, and related settings.
 
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrActionBarTweaks.lua
--- WhatevrActionBarTweaks.lua
--- Action-bar styling and cooldown presentation.
--- Includes:
---   - Per-actionbar Dark/Clear cooldown presentation
---   - Prevent "[]" hotkey flicker by hooking HotKey:SetText and blanking "[]"
---   - Optional dark square icon backdrop toggle
---   - Cooldown desaturation and icon-only alpha without breaking resource tint
--- Notes:
---   - Options panel is in WhatevrActionBarTweaks_options.lua
---   - Ensure your .toc loads core FIRST, then options.
+-- Style Blizzard action buttons and restore captured visuals on disable.
+-- The options section at the end of this bundle registers the controls.
 
 local _, core = ...
 core:RegisterDatabaseRootKey("account", "actionBarTweaks")
@@ -83,7 +75,7 @@ local function EnsureActionBarDatabase()
     end
 
     local database = WhatevrOCDDB.actionBarTweaks
-    -- Upgrade the old default once, then retain subsequent slider changes.
+    -- Migrate the previous default once; later slider edits remain authoritative.
     if database.macroFontSizeRevision ~= 1 then
         if database.macroFontSize == nil or database.macroFontSize == 10 then
             database.macroFontSize = ACTION_BAR_DEFAULTS.macroFontSize
@@ -141,7 +133,7 @@ local function SafelyCallButton(callback, ...)
     return false
 end
 
--- Behavior toggles
+-- Fixed presentation choices used alongside the saved per-bar options.
 local SHOW_KEYBINDS     = true
 local SHOW_BACKDROP     = false
 local SHOW_COOLDOWN_DECIMALS = false
@@ -159,7 +151,7 @@ local restoreAttempts = 0
 local eventFrame
 local Unpack = unpack or table.unpack
 
--- Save only properties we modify, before their first modification.
+-- Capture each modified property once, before applying addon styling.
 local function CaptureProperty(object, getter, setter)
     if not object or type(object[getter]) ~= "function" then return true end
     local state = originalVisuals[object]
@@ -189,8 +181,8 @@ local function CaptureButtonVisuals(button)
     if button.Name then
         local state = originalVisuals[button.Name]
         if not state.points then
-            -- Publish anchors only after every point has been read. A failed
-            -- read must not leave a partial snapshot that looks complete.
+            -- Retain anchors only after every point is readable, so restoration never
+            -- uses a partially captured layout.
             local points, pointsComplete = {}, true
             local count = button.Name:GetNumPoints()
             if issecretvalue and issecretvalue(count) then
@@ -267,31 +259,29 @@ local function ApplyExtraActionClickThrough()
     end
 end
 
--- Custom font for macro/name text (place your .ttf in Fonts/)
+-- Use the bundled name font, with a Blizzard font fallback and bounded retries.
 local CUSTOM_NAME_FONT  = "Interface\\AddOns\\WhatevrOCD\\Fonts\\MyFont.ttf"
 local FALLBACK_NAME_FONT = "Fonts\\FRIZQT__.TTF"
 local NAME_FLAGS        = "OUTLINE"
 local nameFontRetries = setmetatable({}, { __mode = "k" })
 local NAME_FONT_RETRY_DELAYS = { 0.25, 1, 3 }
 
--- Macro/macro-name positions & sizes
+-- Raise macro labels relative to the button's lower edge.
 local NAME_Y_OFFSET         = 4
 
--- Count text: Bar 1 bigger (22); others 20 (font size only, position is default)
+-- Use 22-point counts on bar 1 and 20-point counts elsewhere; retain native anchors.
 local COUNT_FONT_SIZE_BAR1   = 22
 local COUNT_FONT_SIZE_OTHERS = 20
 local COUNT_FLAGS            = "OUTLINE"
 
--- Backdrop style
-local BACKDROP_ALPHA = 0.50 -- tweak if desired
+-- Opacity and range tint for the addon-owned button textures.
+local BACKDROP_ALPHA = 0.50 -- Alpha used when the optional backdrop is shown.
 local OUT_OF_RANGE_TINT = {r = 1.0, g = 0.05, b = 0.05, a = 0.45}
 
--- Colors
+-- Gold tint for macro labels.
 local goldColor  = {r = 1.0, g = 0.82, b = 0.0}
 
-------------------------------------------------------------
--- Helpers
-------------------------------------------------------------
+-- Resolve cached bar definitions and restore captured button properties.
 local function GetBarDefinitionForButton(btn)
     if btn and btn.__WAB_BarDefinition then
         return btn.__WAB_BarDefinition
@@ -325,7 +315,7 @@ local function ApplyMacroFont(fs)
     if file == CUSTOM_NAME_FONT and retry and (retry.pending or retry.exhausted) then
         file = FALLBACK_NAME_FONT
     end
-    -- Read the live font: login and other addons can replace it after our write.
+    -- Compare the current font because login processing or another addon can replace it.
     local currentFile, currentSize, currentFlags = fs:GetFont()
     if not (issecretvalue and (issecretvalue(currentFile)
         or issecretvalue(currentSize) or issecretvalue(currentFlags)))
@@ -336,8 +326,8 @@ local function ApplyMacroFont(fs)
     fs.__WAB_ApplyingNameFont = true
     local succeeded, fontSet = pcall(fs.SetFont, fs, file, size, NAME_FLAGS)
     if (not succeeded or fontSet ~= true) and file == CUSTOM_NAME_FONT then
-        -- A failed font load is local to this label and may be temporary.
-        -- Keep readable text while retrying, without poisoning other buttons.
+        -- Keep a readable fallback while this label retries its font load;
+        -- other buttons retain their own retry state.
         retry = retry or { attempts = 0 }
         nameFontRetries[fs] = retry
         local delay = NAME_FONT_RETRY_DELAYS[retry.attempts + 1]
@@ -438,7 +428,7 @@ local function EnsureRangeIndicatorHook()
     rangeIndicatorHookInstalled = true
 end
 
--- Bar mapping for per-bar cooldown modes (Bar 1..8)
+-- Map Blizzard button prefixes to the eight configurable action bars.
 local function GetBarKeyForButton(btn)
     local definition = GetBarDefinitionForButton(btn)
     return definition and definition.key or nil
@@ -521,9 +511,7 @@ local function ApplyCooldownFrameStyle(btn, cooldownInfo)
     end
 end
 
-------------------------------------------------------------
--- Per-button initialization and settings
-------------------------------------------------------------
+-- Capture and style each discovered action button.
 local function InitializeButtonVisuals(btn)
     if not btn or not IsDefaultActionBarButton(btn) then return end
     if btn.__WAB_VisualsInitialized then return end
@@ -537,7 +525,7 @@ local function InitializeButtonVisuals(btn)
     local nameFS = btn.Name
     local hotkey = btn.HotKey
 
-    -- Hard block "[]": Blizzard may briefly set it on hover/update
+    -- Suppress the transient empty hotkey marker on every native text update.
     if hotkey and not hotkey.__WAB_TextHooked then
         hooksecurefunc(hotkey, "SetText", function(fs, txt)
             if not runtimeEnabled then return end
@@ -551,14 +539,14 @@ local function InitializeButtonVisuals(btn)
         hotkey.__WAB_TextHooked = true
     end
 
-    -- Macro name (gold)
+    -- Apply the shared font and gold color to macro labels.
     if nameFS then
         nameFS:SetTextColor(goldColor.r, goldColor.g, goldColor.b)
         nameFS:ClearAllPoints()
         nameFS:SetPoint("BOTTOM", btn, "BOTTOM", 0, NAME_Y_OFFSET)
     end
 
-    -- Count / charges text (default position)
+    -- Resize stack and charge counts while keeping their existing anchors.
     if count then
         count:SetShadowColor(0, 0, 0, 0.8)
         count:SetShadowOffset(1, -1)
@@ -584,8 +572,8 @@ local function ApplyButtonSettings(btn, skipCooldownStyle)
     local hotkey = btn.HotKey
     if hotkey then
         if SHOW_KEYBINDS and type(btn.UpdateHotkeys) == "function" then
-            -- Omitting buttonType makes Blizzard use ACTIONBUTTON even for
-            -- secondary bars and overwrites the button's bindingAction.
+            -- Pass the button's type explicitly so secondary bars keep their own
+            -- bindingAction instead of receiving the ACTIONBUTTON default.
             btn:UpdateHotkeys(btn.buttonType)
         else
             local shouldShow = false
@@ -615,9 +603,7 @@ local function ApplyButtonSettings(btn, skipCooldownStyle)
     if not skipCooldownStyle then ApplyCooldownFrameStyle(btn) end
 end
 
-------------------------------------------------------------
--- Button iteration (default action bars)
-------------------------------------------------------------
+-- Discover and cache buttons from Blizzard's action bars.
 local cachedButtons
 
 local function GetButtons()
@@ -663,9 +649,7 @@ local function RestoreButtonPresentation()
     end)
 end
 
-------------------------------------------------------------
--- Cooldown curves
-------------------------------------------------------------
+-- Curves used for cooldown dimming and countdown presentation.
 local desaturationCurve, darkIconAlphaCurve, clearIconAlphaCurve
 local sharedDesaturationCurve, sharedDarkIconAlphaCurve, sharedClearIconAlphaCurve
 
@@ -684,8 +668,7 @@ local function InitCurves()
     local darkAlpha = CreateStepCurve(1, 0.10)
     local clearAlpha = CreateStepCurve(1, 0.33)
 
-    -- A shared category cooldown is intentionally less prominent than the
-    -- action that actually triggered it.
+    -- Dim cooldowns shared through a category less than cooldowns triggered by this action.
     local sharedDesaturation = CreateStepCurve(0, 0.55)
     local sharedDarkAlpha = CreateStepCurve(1, 0.40)
     local sharedClearAlpha = CreateStepCurve(1, 0.60)
@@ -768,8 +751,8 @@ local function IsSharedCategoryCooldown(actionType, actionID, cooldownInfo)
 
     local succeeded, sourceSpellID, sourceItemID = pcall(C_Spell.GetLastCategoryCooldownSource, category)
     if IsSecretValue(sourceSpellID) or IsSecretValue(sourceItemID) then
-        -- Restricted combat values cannot be compared safely. Treat the
-        -- cooldown as belonging to this action so it receives the full dim.
+        -- When cooldown identity is restricted, apply the full action dim without
+        -- comparing the opaque combat values.
         return false
     end
     if not succeeded or (not sourceSpellID and not sourceItemID) then
@@ -793,9 +776,7 @@ local function IsSharedCategoryCooldown(actionType, actionID, cooldownInfo)
     return true
 end
 
-------------------------------------------------------------
--- Cooldown dim/desaturate (per-bar mode)
-------------------------------------------------------------
+-- Apply the selected bar mode to cooldown alpha and desaturation.
 local function RefreshButtonCooldownVisual(button)
     InitCurves()
     if not capturedButtons[button] then
@@ -810,8 +791,7 @@ local function RefreshButtonCooldownVisual(button)
     end
 
     if duration then
-        -- Shared-category emphasis is optional; lookup failures must never
-        -- leave an active cooldown looking ready.
+        -- If category lookup fails, retain the active cooldown's full dim.
         local classified, isSharedCooldown = SafelyCallButton(IsSharedCategoryCooldown, actionType, actionID, cooldownInfo)
         isSharedCooldown = classified and isSharedCooldown == true
         local mode = GetDimModeForButton(button)
@@ -829,8 +809,8 @@ local function RefreshButtonCooldownVisual(button)
         button.icon:SetDesaturation(0)
         button.icon:SetAlpha(1)
     end
-    -- Cosmetic reads and countdown formatting must not prevent the essential
-    -- icon cooldown update above from taking effect.
+    -- Update icon cooldown styling before optional text formatting, so a cosmetic
+    -- read failure cannot skip the cooldown state.
     ApplyCooldownFrameStyle(button, cooldownInfo)
 end
 
@@ -848,7 +828,7 @@ end
 
 local buttonRefreshQueued = false
 local buttonRefreshIncludesCooldowns = false
--- Coalesce bursts of button callbacks into one short, targeted refresh batch.
+-- Batch repeated button notifications into one deferred refresh of affected buttons.
 local cooldownRefreshQueued = false
 local queuedCooldownButtons = {}
 local refreshAllCooldownButtons = false
@@ -1016,8 +996,8 @@ end
 local function HookButton(btn)
     if not btn or not IsDefaultActionBarButton(btn) then return end
     if btn.Name then
-        -- Font resets can happen after the login refresh, without an action
-        -- event. Defer our correction until the caller finishes its layout.
+        -- Correct font resets after the caller finishes layout; those resets may
+        -- arrive without an action event.
         for _, method in ipairs({"SetFont", "SetFontObject", "SetFontHeight", "SetTextHeight"}) do
             local hookKey = "__WAB_Name" .. method .. "Hooked"
             if not btn.Name[hookKey] and type(btn.Name[method]) == "function" then
@@ -1054,8 +1034,8 @@ local function HookButton(btn)
             if not runtimeEnabled then return end
             local owner = cooldown:GetParent()
             if owner then
-                -- Completion may fire inside Blizzard's Clear/SetCooldown path.
-                -- Finish that update before reading or restyling its frames.
+                -- Defer completion handling until the native Clear/SetCooldown call has
+                -- finished changing the cooldown frame.
                 QueueCooldownVisualRefresh(owner)
             end
         end)
@@ -1063,21 +1043,17 @@ local function HookButton(btn)
     end
 end
 
-------------------------------------------------------------
--- Init
-------------------------------------------------------------
+-- Initialize discovered buttons and install their runtime hooks.
 local function InitialSetup()
     EnsureRangeIndicatorHook()
     IterateButtons(function(b)
-        -- Install hooks even if styling fails, and style even if a hook fails.
+        -- Protect styling and hook installation separately so either can succeed alone.
         SafelyCallButton(HookButton, b)
         ApplyButtonSettings(b)
     end)
 end
 
-------------------------------------------------------------
--- Public apply function (used by Options file)
-------------------------------------------------------------
+-- Apply saved options to cached buttons from the settings section below.
 function core.ActionBarTweaksShared.ApplySettings()
     if not DB then return end
     SHOW_KEYBINDS    = (DB.showKeybinds   ~= false)
@@ -1092,9 +1068,7 @@ function core.ActionBarTweaksShared.ApplySettings()
     ApplyExtraActionClickThrough()
 end
 
-------------------------------------------------------------
--- Events + queued refresh
-------------------------------------------------------------
+-- Register runtime events and coalesce their refresh requests.
 local events = {
     "PLAYER_ENTERING_WORLD","ACTIONBAR_UPDATE_COOLDOWN","SPELL_UPDATE_CHARGES",
     "SPELL_UPDATE_COOLDOWN","UPDATE_SHAPESHIFT_FORM","ACTIONBAR_SLOT_CHANGED","UPDATE_BINDINGS",
@@ -1127,13 +1101,12 @@ local function HandleEvent(_, evt, ...)
     end
 
     if evt == "ACTIONBAR_UPDATE_COOLDOWN" or evt == "LOSS_OF_CONTROL_ADDED" or evt == "LOSS_OF_CONTROL_UPDATE" then
-        -- Blizzard updates default buttons through the global
-        -- ActionButton_UpdateCooldown path, which bypasses the per-button
-        -- UpdateCooldown hook. Refresh every cached button after that update.
+        -- The global ActionButton_UpdateCooldown path can bypass a button's
+        -- UpdateCooldown hook, so schedule all cached buttons after that path runs.
         QueueCooldownVisualRefresh()
     elseif evt == "SPELL_UPDATE_COOLDOWN" then
         local spellID, baseSpellID, _, _, itemID = ...
-        -- Queue the source button as a targeted spell-event fallback.
+        -- Also queue the reported button when a spell event identifies its source.
         QueueSourceCooldownVisualRefreshes(spellID, baseSpellID, itemID, false)
     elseif evt == "SPELL_UPDATE_CHARGES" then
         local spellID = ...
@@ -1224,8 +1197,7 @@ end
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrActionBarTweaks_options.lua
--- WhatevrActionBarTweaks_options.lua
--- Native Settings.* UI for action-bar options.
+-- Register action-bar controls through the addon's settings registry.
 
 local _, core = ...
 local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
@@ -1298,7 +1270,7 @@ local function InitializeSettings()
 
     local category = Settings.RegisterVerticalLayoutSubcategory(rootCategory, "Action Bars")
 
-    -- SECTION: General
+    -- General styling controls and their dependent options.
     FullWidthHeader(category, "General")
 
     local macroText = AddBooleanSetting(
@@ -1344,7 +1316,7 @@ local function InitializeSettings()
         "Prevents ExtraActionBarFrame, ExtraAbilityContainer, and ZoneAbilityFrame.Style art from intercepting mouse input."
     )
 
-    -- SECTION: Action Bars On Cooldown Mode
+    -- Cooldown presentation controls for each Blizzard action bar.
     FullWidthHeader(category, "Action Bars On Cooldown Mode")
 
     for _, definition in ipairs(BAR_DEFINITIONS) do

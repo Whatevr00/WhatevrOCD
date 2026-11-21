@@ -1,6 +1,6 @@
--- Personal sound and appearance presets, with source attribution below.
+-- Sound and appearance data used by the presentation controllers.
 -- Selected data adapted from Leatrix Plus 12.1.09 by Leatrix, with author permission.
--- Personal migration preset captured 2026-10-14. Only active non-minimap selections are included.
+-- The 2026-10-14 preset contains the selected non-minimap entries.
 local _, core = ...
 core.LeatrixPreset = { version = 1, sounds = {}, transforms = {} }
 local preset = core.LeatrixPreset
@@ -96,14 +96,14 @@ preset.emoteZones = {
   ["夏日露臺"] = true,
 }
 
--- Additional personal sound selection.
+-- Add the selected Death Knight Horsemen sounds to the base preset.
 preset.sounds[#preset.sounds + 1] = { key = "MuteDKHorsemen", label = "DK Horsemen", kind = "game", ids = { 1366181, 1366182, 1366183, 1366184 } }
 
--- Additional enabled EnhanceQoL sound selections.
+-- Merge the selected EnhanceQoL groups into the base sound list.
 do
--- Enabled sound selections captured from EnhanceQoL 13.16.1 on 2026-10-31.
 -- Sound file IDs and labels adapted from EnhanceQoLSound/Init.lua and EnhanceQoL/Locales/enUS.lua.
--- Only the selected groups are included; playback and muting are owned by WhatevrAudio.lua.
+-- These selections were captured from EnhanceQoL 13.16.1 on 2026-10-31.
+-- The audio section in WhatevrPresentation.lua applies their mute state.
 local sounds=preset.sounds
 local existing={}
 for _,group in ipairs(sounds) do existing[group.key]=group end
@@ -128,9 +128,9 @@ sounds[#sounds+1]={key="sounds_dungeon_stonevault",label="The Stonevault",kind="
 sounds[#sounds+1]={key="sounds_dungeon_valeera",label="Delves (Valeera in-combat comments)",kind="game",master="dungeonSounds",ids={7430043,7430047,7430050,7430053,7430056,7430059,7430063,7430066,7430069,7430072,7430075,7430078,7430082,7430086,7430089,7430092,7430095,7430098,7430101,7430104,7430107,7430110,7430113,7430116,7430119,7430122,7430125,7430156,7430159,7430162,7430165,7430168,7430171,7430174,7430177,7430180,7430183,7430186,7430189}}
 sounds[#sounds+1]={key="sounds_dungeon_windrunner_spire_lirath_windrunner",label="Lirath Windrunner (Windrunner Spire)",kind="game",master="dungeonSounds",ids={7236569,7236598,7236624,7236683,7236712,7236742,7238309,7238310,7238311,7238312,7238313,7238314,7238315,7238316,7238317,7238318,7238319,7238320,7238321,7238322,7238323,7238324,7238325,7238326,7238327,7238328,7238329,7238330}}
 sounds[#sounds+1]={key="sounds_dungeon_xalatath",label="Xal'atath voice lines in dungeons",kind="game",master="dungeonSounds",ids={2530794,2530811,2530835,5770084,5770087,5834619,5834623,5834632,5835195,5835211,5835212,5835214,5835215,5835725,5835726,5835729,5854705,5854706,6178494,6178497,6178498,6178500,6178502,6178504,6178506,6178508}}
-Extend("MuteTrains",{4737561,4738601,4739531,4741007,6021052,6021067}) -- sounds_emotes_train
+Extend("MuteTrains",{4737561,4738601,4739531,4741007,6021052,6021067}) -- Source group: sounds_emotes_train.
 sounds[#sounds+1]={key="sounds_misc_eating",label="Eating",kind="game",master="miscSounds",ids={567612}}
-Extend("MuteBikes",{568252}) -- sounds_mounts_mount_chopper
+Extend("MuteBikes",{568252}) -- Source group: sounds_mounts_mount_chopper.
 sounds[#sounds+1]={key="sounds_mounts_mount_g99_breakneck",label="G-99 Breakneck",kind="mount",master="mountSounds",ids={1487173,1487174,1487175,1487176,1487177,1487178,1487179,1487180,1487181,1487182,1659508,1659509,1659510,1659511,2138705,2431461,2431464,2431465,6254769,6382128,6382130,6382181,6382183,6382185,6382187,6382189,6382191,6382193,6654849,6654851,6654853,6654855,6654857,6654859,6654861,6654863,6654865,6654867}}
 sounds[#sounds+1]={key="sounds_mounts_mount_the_dreadwake",label="The Dreadwake",kind="mount",master="mountSounds",ids={566064,1838477,2066768,2066769,2066770,2066771,2066772,2066773,2066774,2066775,2066776,2066777}}
 sounds[#sounds+1]={key="sounds_mounts_peafowl",label="Peafowl cry",kind="mount",master="mountSounds",ids={5546937,5546939,5546941,5546943}}

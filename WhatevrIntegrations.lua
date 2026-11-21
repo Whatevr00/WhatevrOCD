@@ -1,3 +1,4 @@
+-- Manage configured BigWigs colors and Zygor waypoint preference integration.
 local _, core = ...
 local domains = assert(core.FeatureDomains, "WhatevrFeatureDomains.lua must load first")
 

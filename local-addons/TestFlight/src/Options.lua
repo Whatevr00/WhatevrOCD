@@ -1,3 +1,4 @@
+-- Apply TestFlight option changes to pricing, crafting forms, and filter views.
 ---@type string
 local Name = ...
 ---@class Addon
@@ -13,7 +14,7 @@ function Self:RegisterCategories()
 end
 
 function Self:RegisterGeneralSettings()
-    -- Auto enable experimentation mode
+
     self:CreateCheckbox(
         "autoEnable",
         true,
@@ -21,7 +22,6 @@ function Self:RegisterGeneralSettings()
         "Enable experimentation mode if needed when opening tracked recipes."
     )
 
-    -- Reagents tooltip
     self:CreateCheckbox(
         "tooltip",
         false,
@@ -29,7 +29,7 @@ function Self:RegisterGeneralSettings()
         "Toggle reagent tooltip info."
     )
 
-    -- The standalone reagent panel is configured by WhatevrOCD's Professions module.
+    -- Delegate reagent-panel configuration to WhatevrOCD's Professions module.
     if GUI.objectiveTrackerIntegrationEnabled~=false then
         self:CreateCheckbox(
             "reagents",
@@ -47,20 +47,18 @@ function Self:RegisterGeneralSettings()
 
     end
 
-    -- Restocking
     self:CreateCheckbox(
         "restock",
         true,
         "Restocking",
         "Toggle restocking feature and UI elements",
         function (_, value)
-            -- Update recipe forms
+
             for _, form in pairs(GUI.forms) do repeat ---@cast form GUI.RecipeForm.WithRestock
                 if not form.UpdateRestockElements or not form.form:IsVisible() then break end
                 form:UpdateRestockElements()
             until true end
 
-            -- Update filter views
             for _, container in pairs(GUI.formContainers) do repeat ---@cast container GUI.RecipeFormContainer.WithFilterViews
                 local filters, Restock = container.filterList, container.Filter and container.Filter.Restock
                 if not filters or value == (filters[#filters] == Restock) then break end
@@ -72,7 +70,6 @@ function Self:RegisterGeneralSettings()
 
     self:CreateHeading("Prices")
 
-    --- Price source
     Settings.CreateDropdown(
         self.category,
         Settings.RegisterProxySetting(
@@ -98,7 +95,6 @@ function Self:RegisterGeneralSettings()
         "Select the price source for reagents and items."
     )
 
-    -- TSM price string
     if Prices.SOURCES.TradeSkillMaster:IsAvailable() then
         self:CreateEditBox(
             self.category,
@@ -128,9 +124,7 @@ function Self:RegisterGeneralSettings()
     end
 end
 
----------------------------------------
---               Util
----------------------------------------
+-- Util
 
 ---@param name string
 ---@param defaultValue boolean
@@ -168,9 +162,7 @@ function Self:CreateHeading(label, layout)
 	layout:AddInitializer(CreateSettingsListSectionHeaderInitializer(label));
 end
 
----------------------------------------
---               Events
----------------------------------------
+-- Events
 
 function Self:OnLoaded()
     self:RegisterCategories()

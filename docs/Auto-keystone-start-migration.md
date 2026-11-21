@@ -2,7 +2,7 @@
 
 EnhanceQoL 13.16.1's Default profile on account `57246143#2` had `autoKeyStart=true` on October 31, 2026. Its `enableKeystoneHelper=false` setting meant the original automatic start was dormant: EnhanceQoL calls StartChallengeMode only when its own local helper button's timer reaches zero.
 
-The replacement uses native `START_PLAYER_COUNTDOWN` events initiated by the player. This supports WhatevrOCD's `/pull` and `/what pull` commands, plus other local countdowns which use Blizzard's countdown API. Countdown events initiated by other players and DBM-only addon messages do not arm automatic start. No keystone helper buttons, ready checks, or chat announcements are added.
+The replacement uses native `START_PLAYER_COUNTDOWN` events initiated by the player. This supports WhatevrOCD's `/pull` command, plus other local countdowns which use Blizzard's countdown API. Countdown events initiated by other players and DBM-only addon messages do not arm automatic start. No keystone helper buttons, ready checks, or chat announcements are added.
 
 **Combat & HUD > Instance Automation > Start Keystone After Pull Countdown** is enabled by default.
 

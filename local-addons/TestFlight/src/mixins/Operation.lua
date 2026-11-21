@@ -1,3 +1,4 @@
+-- Model a crafting operation, including reagents, skill, auras, prices, and results.
 ---@class Addon
 local Addon = select(2, ...)
 local Allocations, Buffs, C, Cache, Prices, Reagents, Recipes, Util = Addon.Allocations, Addon.Buffs, Addon.Constants, Addon.Cache, Addon.Prices, Addon.Reagents, Addon.Recipes, Addon.Util
@@ -37,7 +38,6 @@ function Static:GetKey(recipe, allocation, orderOrRecraftGUID, applyConcentratio
         Prices:GetRecipeScanTime(recipe, nil, order, recraftMods) or 0
     )
 
-    -- Reagents
     for slotIndex,slot in pairs(recipe.reagentSlotSchematics) do repeat
         key = key .. ";"
 
@@ -69,15 +69,12 @@ function Static:GetKey(recipe, allocation, orderOrRecraftGUID, applyConcentratio
     return key
 end
 
--- A crafting operation
 ---@class Operation
 ---@field recipe CraftingRecipeSchematic
 ---@field allocation RecipeAllocation
 ---@field orderOrRecraftGUID? CraftingOrderInfo | string
 ---@field applyConcentration? boolean
 local Self = Static.Mixin
-
--- CREATE
 
 ---@param recipe CraftingRecipeSchematic
 ---@param allocation? RecipeAllocation
@@ -262,8 +259,6 @@ function Self:WithAuras(auras)
     return op
 end
 
--- CLASS
-
 ---@param recipe CraftingRecipeSchematic
 ---@param allocation? RecipeAllocation
 ---@param orderOrRecraftGUID? CraftingOrderInfo | string
@@ -283,10 +278,9 @@ function Self:Init(recipe, allocation, orderOrRecraftGUID, applyConcentration, e
     local order = self:GetOrder()
 
     for slotIndex,slot in pairs(recipe.reagentSlotSchematics) do repeat
-        -- Remove non-modifying reagents
+
         if not Reagents:IsModified(slot) then self.allocation[slotIndex] = nil break end
 
-        -- Allocate provided or min. required reagents
         local provided = Reagents:IsProvided(slot, order, self:GetRecraftMods())
         local alloc = self.allocation[slotIndex]
 
@@ -348,12 +342,10 @@ function Self:GetOperationInfo()
     if not self.operationInfo then
         self.operationInfo = Recipes:GetOperationInfo(self.recipe, self:GetReagents(), self.orderOrRecraftGUID)
 
-        -- Extra skill
         if self.extraSkill > 0 then
             Buffs:ApplyExtraSkill(self)
         end
 
-        -- Profession tool
         local currentTool = Buffs:GetCurrentTool(self:GetProfessionInfo().profession)
 
         if not self.toolGUID then
@@ -363,7 +355,6 @@ function Self:GetOperationInfo()
             Buffs:ApplyTool(self.operationInfo, self.toolGUID, 1)
         end
 
-        -- Auras
         local currentAuras = Buffs:GetCurrentAuras(self.recipe)
 
         if not self.auras then
@@ -387,8 +378,6 @@ function Self:GetExpansionID()
     local result = self:GetResult()
     if result then return select(15, C_Item.GetItemInfo(result)) --[[@as number?]] end
 end
-
--- Reagents
 
 function Self:GetQualityReagentSlots()
     if not self.qualityReagentSlots then
@@ -467,8 +456,6 @@ function Self:HasAllRequirementsMet()
     return Util:TblEveryWhere(C_TradeSkillUI.GetRecipeRequirements(self.recipe.recipeID), "met", true)
 end
 
--- Quality
-
 function Self:GetQuality()
     return self:GetOperationInfo().craftingQuality
 end
@@ -501,8 +488,6 @@ function Self:CanChangeQuality()
 
     return canDecrease or false, canIncrease or false
 end
-
--- Difficulty, Skill, Weight, Concentration
 
 function Self:GetDifficulty()
     local operationInfo = self:GetOperationInfo()
@@ -670,8 +655,6 @@ function Self:GetConcentrationCost(weight)
     return currCon
 end
 
--- Stats
-
 ---@param stat BonusStatModifier
 ---@return number
 function Self:GetStatBonus(stat)
@@ -694,8 +677,6 @@ function Self:GetMulticraftFactor()
     end
     return self.multicraftFactor
 end
-
--- Prices
 
 function Self:GetPriceScanTime()
     return Prices:GetRecipeScanTime(self.recipe, self:GetResult(), self:GetOrder(), self:GetRecraftMods())
@@ -759,8 +740,6 @@ function Self:HasProfit()
     return Prices:HasItemPrice(item)
 end
 
--- Crafting
-
 function Self:IsToolEquipped()
     return not self.toolGUID or self.toolGUID == Buffs:GetCurrentTool(self:GetProfessionInfo().profession)
 end
@@ -801,8 +780,6 @@ function Self:Craft(amount)
         C_TradeSkillUI.CraftRecipe(recipe.recipeID, amount, self:GetReagents(), nil, nil, self.applyConcentration)
     end
 end
-
--- CACHE
 
 Static.Cache = {
     ---@type Cache<number[], fun(self: Cache, operation: Operation): string>

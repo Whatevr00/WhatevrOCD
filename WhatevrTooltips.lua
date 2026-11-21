@@ -1,4 +1,4 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Unit tooltip behavior, realm metadata, detail rows, and item collection status.
 
 do
   local function InitializeFeature(...)
@@ -218,7 +218,7 @@ end
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrTooltipRealm_data.lua
--- Realm facts from Blizzard Game Data API, generated 2026-05-16.
+-- Realm snapshot generated from Blizzard Game Data API on 2026-05-16.
 -- Selected data adapted from the installed EnhanceQoLTooltip RealmInfoData.lua.
 local _,core=...
 core.TooltipRealmData={generatedAt="2026-05-16",realms={
@@ -1036,7 +1036,7 @@ end
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrTooltipDetails.lua
--- Selected tooltip behavior and profile values adapted from EnhanceQoLTooltip.
+-- Tooltip behavior and profile selections adapted from EnhanceQoLTooltip.
 local _,core=...
 local domains=assert(core.FeatureDomains)
 local Read,Method,F=core.SafeCallValues,core.SafeMethod,core.SafeFieldValue
@@ -1230,7 +1230,7 @@ local function FinishInspect(clear)
   if clear and owned and not InspectBusy() then core.SafeCall(ClearInspectPlayer) end
 end
 local function Cache(guid,value)
-  -- Existing entries refresh in O(1); eviction scans only when adding to a full cache.
+  -- Refresh existing inspection entries directly; scan for eviction only on a full-cache insert.
   if not cache[guid] then
     if cacheSize>=64 then
       local oldest,oldTime=nil,math.huge
@@ -1424,7 +1424,7 @@ do
 -- BEGIN FEATURE: WhatevrCollectionStatus.lua
 -- Collection/source matching, binding colors, exceptions and icons adapted from
 -- Can I Mog It? 12.1.5-1 by RoseTwiddler/TorelTwiddler, Ami Yuy and gewoonnico.
--- Whutevr's concise equipment + decor preset; no CanIMogIt runtime is required.
+-- Apply Whutevr's equipment and decor selections without requiring that addon at runtime.
 local _, core = ...
 local domains = assert(core.FeatureDomains)
 local Read, Field, Method = core.SafeCallValues, core.SafeFieldValue, core.SafeMethod
@@ -1474,22 +1474,22 @@ end
 function Collection:GetDecorOwnership(link)
   local api = C_HousingCatalog
   if not api or type(api.GetCatalogEntryInfoByItem) ~= "function" then return nil end
-  -- Legacy clients need a catalog searcher to populate ownership data after a
-  -- catalog reset. Retain one handle; do not run a whole-catalog search.
+  -- Retain a catalog searcher for clients that need it to initialize ownership
+  -- after catalog reset; creating it does not launch a full search.
   if not catalogSearcher then catalogSearcher = Read(api.CreateCatalogSearcher) end
   local info = Read(api.GetCatalogEntryInfoByItem, link)
   if not info then return nil end
   local entryType = Field(info, "entryType") or Field(Field(info, "entryID"), "entryType")
   local decorType = Enum and Enum.HousingCatalogEntryType and Enum.HousingCatalogEntryType.Decor or 1
   if entryType ~= decorType then return nil end
-  -- Support the installed catalog shape and the newer aggregate variant counts.
+  -- Read both per-variant ownership fields and aggregate catalog counts.
   local stored = Field(info, "totalNumStored") or Field(info, "quantity")
   local placed = Field(info, "totalNumPlaced") or Field(info, "numPlaced")
   local redeemable = Field(info, "remainingRedeemable")
   if (type(stored)=="number" and stored>0) or (type(placed)=="number" and placed>0)
     or (type(redeemable)=="number" and redeemable>0) then return true end
   if type(stored)=="number" and type(placed)=="number" then return false end
-  return nil -- Missing ownership data must not become an uncollected result.
+  return nil -- Keep unknown ownership distinct from an uncollected item.
 end
 
 local function HasSource(sourceID)
@@ -1534,8 +1534,8 @@ local function Classify(link)
       local info = Read(api.GetAppearanceSourceInfo, otherID)
       local otherLink = Field(info, "itemLink") or Read(api.GetSourceItemID, otherID)
       local otherItemID, _, _, _, _, otherClass, otherSubclass = Read(C_Item.GetItemInfoInstant, otherLink)
-      -- An appearance shared by another armor type does not collect this one.
-      -- Cosmetic sources are universal, as in CanIMogIt's source matching.
+      -- Require an armor-compatible appearance source; cosmetic sources count
+      -- for every armor type, following CanIMogIt source matching.
       if (otherClass==4 and otherSubclass==5) or (otherClass==classID and otherSubclass==subclassID) then
         return { kind="equipment", status="other" }
       end

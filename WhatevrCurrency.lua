@@ -1,10 +1,9 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Currency and item tracker data, event-driven rows, and display settings.
 
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrCurrency_data.lua
--- WhatevrCurrency_data.lua
--- Authoritative seasonal content, display order, and section definitions.
+-- Seasonal tracker sections, their entries, and their display order.
 
 local _, core = ...
 
@@ -59,10 +58,9 @@ end
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrCurrency.lua
--- WhatevrCurrency: compact currency/item tracker above the bag bar.
+-- Display selected currencies and items above the bag bar.
 local _, core = ...
 local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
-local SettingsPanel = core.SettingsPanel or SettingsPanel
 core:RegisterDatabaseRootKey("character", "currency")
 
 local TRACKER_NAME, GAP, SECTION_GAP, ICON_SIZE = "WhatevrOCDCurrencyAnchor", -2, 14, 34
@@ -88,7 +86,7 @@ for sectionIndex, section in ipairs(SECTIONS) do
   end
 end
 
--- Database
+-- Normalize and migrate the character's tracker preferences.
 local currencyDB
 local function InitializeDatabase()
   WhatevrOCDCharDB = WhatevrOCDCharDB or {}
@@ -127,7 +125,7 @@ end
 local function GetGeneralConfig() return currencyDB.general end
 local function GetEntryConfig(entry) return currencyDB.entries[entry.key] end
 
--- Cached metadata, quantities, and profession eligibility
+-- Cache entry metadata, quantities, and profession visibility.
 local TryMethod = assert(core.SafeMethod, "WhatevrOCD safe method helper must load first")
 local SafeCall = assert(core.SafeCallValues, "WhatevrOCD safe value helpers must load first")
 local SafeField = assert(core.SafeFieldValue, "WhatevrOCD safe value helpers must load first")
@@ -206,7 +204,7 @@ local function RefreshItems(itemID)
   for _,entry in ipairs(ITEM_ENTRIES) do RefreshItem(entry) end
 end
 
--- Tracker frame
+-- Create the tracker anchor and its display rows.
 local tracker, MasqueGroup, nameFont, valueFont
 local masqueActive=false
 local function CreateTracker()
@@ -243,7 +241,7 @@ local function ShowInstant() EnsureFrameFades(); tracker.fadeOutGroup:Stop(); tr
 local function FadeIn() EnsureFrameFades(); tracker.fadeOutGroup:Stop(); tracker.fadeInGroup:Stop(); tracker.fadeInGroup:Play() end
 local function FadeOut() EnsureFrameFades(); tracker.fadeInGroup:Stop(); tracker.fadeOutGroup:Stop(); tracker.fadeOutGroup:Play() end
 
--- Stable keyed rows and coordinated fades
+-- Reuse rows by entry key and coordinate their visibility fades.
 local rowsByKey, renderedOrder, renderedKeys = {}, {}, {}
 local activeRowFades=0
 local QueueUpdate
@@ -293,7 +291,7 @@ local function CreateRow(entry)
 end
 local function GetRow(entry) return rowsByKey[entry.key] or CreateRow(entry) end
 
--- Visibility and display policy
+-- Resolve automatic, always shown, and hidden display modes.
 local visibilityMode, visibilityRestingState, lastShouldShow = AUTOMATIC
 local function ShouldShowTracker()
   local resting=IsResting()
@@ -364,7 +362,7 @@ local function UpdateVisibility()
   return shouldShow
 end
 
--- Event-specific dirty-state controller
+-- Mark only the data affected by each event for the next refresh.
 local dirty = {}
 local queuedCurrencyIDs, queuedItemIDs = {}, {}
 local refreshAllCurrencies, refreshAllItems = false, false
@@ -454,7 +452,7 @@ local function HandleInventoryBatch(active)
   end
 end
 
--- API consumed by WhatevrCurrency_options.lua
+-- Expose tracker preferences to the options section below.
 local shared={sections=SECTIONS,GetGeneralConfig=GetGeneralConfig,GetEntryConfig=GetEntryConfig}
 core.CurrencyShared=shared
 function shared.GetEntrySettingLabel(entry) return string.format("|T%d:14:14:0:0|t %s",entry.state.icon or 134400,entry.labelOverride or entry.state.name) end
@@ -531,8 +529,7 @@ end
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrCurrency_options.lua
--- WhatevrCurrency_options.lua
--- Native Settings UI for the Currency tracker.
+-- Register currency tracker controls through the addon's settings registry.
 
 local _, core = ...
 local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })

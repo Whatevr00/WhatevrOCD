@@ -1,3 +1,4 @@
+-- Core helpers, saved-data migrations, module lifecycle, slash commands, and shared settings rows.
 local addonName, core = ...
 local Settings = core.SettingsAPI or setmetatable({}, { __index=function(_, key) return _G.Settings and _G.Settings[key] end })
 local SettingsPanel = core.SettingsPanel or SettingsPanel
@@ -64,7 +65,7 @@ function core.SafeField(object, field)
   return true, value
 end
 
--- Value readers omit the success flag for callers that use nil as a fallback.
+-- Return only readable values; callers use nil to select their fallback.
 function core.SafeCallValues(callback, ...)
   local succeeded, first, second, third, fourth, fifth, sixth, seventh, eighth = core.SafeCall(callback, ...)
   if not succeeded then return nil end
@@ -81,7 +82,7 @@ local function PackResults(...)
   return { n=select("#", ...), ... }
 end
 
--- Enumeration APIs can return more than the eight values used by SafeCall.
+-- Enumerators need every return value, beyond SafeCall's eight-value limit.
 function core.SafeMethodResults(object, methodName)
   if not core.IsUsableObject(object) then return false end
   local read, method = core.SafeField(object, methodName)
@@ -119,11 +120,6 @@ end
 function core:PrintWarning(message, context)
   local label = context and ("WhatevrOCD " .. context) or "WhatevrOCD"
   print(("|cffffcc00%s|r: %s"):format(label, tostring(message)))
-end
-
-function core:PrintError(message, context)
-  local label = context and ("WhatevrOCD " .. context) or "WhatevrOCD"
-  print(("|cffff6060%s|r: %s"):format(label, tostring(message)))
 end
 
 local function RemoveDeferred(key)
@@ -288,7 +284,7 @@ function core:ParseItemID(value)
   return itemID and itemID > 0 and itemID < math.huge and math.floor(itemID) or nil
 end
 
--- Saved sets use numeric IDs and true values; repair them in place.
+-- Normalize saved ID sets in place to positive integer keys with true values.
 function core:ValidateItemSet(value)
   if type(value) ~= "table" then return {} end
   for itemID, selected in pairs(value) do
@@ -448,7 +444,7 @@ SlashCmdList.WHATEVROCD = dispatchWhatCommand
 function core:PruneDatabaseTable(database, allowedKeys)
   if type(database) ~= "table" or type(allowedKeys) ~= "table" then return end
   for key in pairs(database) do
-    -- A defaults table may declare a valid setting with a false default.
+    -- A false default still declares a setting that belongs in the saved schema.
     if allowedKeys[key] == nil then database[key] = nil end
   end
 end
@@ -707,9 +703,8 @@ function core:AddSettingsSummary(category, text)
     return
   end
 
-  -- Summary rows need their own frame pool. Reusing
-  -- SettingsListSectionHeaderTemplate here and changing its font/anchors causes
-  -- Blizzard to recycle those changes into ordinary section headers elsewhere.
+  -- Use a dedicated pool for summary rows so their font and anchors cannot
+  -- carry into Blizzard section headers when frames are recycled.
   local initializer = Settings.CreateElementInitializer("WhatevrOCD_SettingsSummaryTemplate", { text = text, dynamicHeight = type(text) == "function" })
   function initializer:GetExtent()
     return self.extent or 90

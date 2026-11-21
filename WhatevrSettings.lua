@@ -1,15 +1,15 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Render the private settings registry and compose feature controls into sidebar pages.
 
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrSettings.lua
 local _, core = ...
 
--- Private settings registry. The feature pages keep their getters/setters, while
--- no longer depending on Blizzard_Settings or registering Blizzard categories.
+-- Store feature categories, getters, and setters in the addon's private
+-- registry, which renders them without registering Blizzard settings categories.
 local API = { VarType={ Boolean="boolean", Number="number", String="string" }, Default={ True=true, False=false } }
 core.SettingsAPI = API
-local Panel = { categories={}, callbacks={} }
+local Panel = { categories={} }
 core.SettingsPanel = Panel
 local window, selected
 
@@ -59,16 +59,10 @@ function API.RegisterProxySetting(_, id, valueType, label, default, getter, sett
   function setting:GetValue() return getter() end
   function setting:SetValue(value)
     setter(value)
-    if Panel.callbacks[id] then Panel.callbacks[id](self, getter()) end
     Panel:RefreshValues()
   end
   return setting
 end
-function API.RegisterAddOnSetting(category, id, key, storage, valueType, label, default)
-  return API.RegisterProxySetting(category, id, valueType, label, default,
-    function() return storage[key] end, function(value) storage[key] = value end)
-end
-function API.SetOnValueChangedCallback(id, callback) Panel.callbacks[id] = callback end
 local function Control(category, kind, setting, tooltip, options)
   local row = Initializer(kind, { setting=setting, tooltip=tooltip, options=options })
   category:AddInitializer(row)
@@ -217,7 +211,7 @@ local function CreateRow(row, parent, width)
       local check = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
       check:SetSize(30, 30); check:SetPoint("TOPLEFT", 0, -2)
       check:SetScript("OnClick", function(self) data.setting:SetValue(self:GetChecked() == true) end)
-      -- The whole label and description are clickable, like Blizzard's options.
+      -- Make both label and description part of the checkbox's click target.
       local hit = CreateFrame("Button", nil, frame)
       hit:SetPoint("TOPLEFT", 34, 0); hit:SetPoint("BOTTOMRIGHT",data.moveOrder and -32 or 0,0)
       hit:SetScript("OnClick", function(self,button)
@@ -348,7 +342,7 @@ local function StyleMasterHeader(frame)
   end
 end
 
--- One bordered inset contains the master header and options down each column.
+-- Frame each column with one inset spanning its master toggle and controls.
 local function LayoutOptionsInset(category, width, columns)
   local inset=window.optionsInset
   if not inset then
@@ -388,8 +382,8 @@ local function LayoutOptionsInset(category, width, columns)
   window.sections={};window.sectionMenu:Hide()
 end
 
--- Keep sections intact in columns. Large forms and custom editors use the full
--- page; their ordinary controls can share rows, while custom controls span both.
+-- Keep each section together when assigning columns. Full-width forms can
+-- pair ordinary controls while their custom editors span the available width.
 function Panel:Layout()
   if not window or not selected or self.layingOut then return end
   self.layingOut = true
@@ -422,7 +416,7 @@ function Panel:Layout()
   local bottoms = {0, 0}
   local measurements
   local function Measure(row,rowWidth)
-    -- Dependencies affect width and indentation, but measuring never moves rows.
+    -- Measure dependency width and indentation without changing row positions.
     local alignment=row.alignWith or row
     local indent=alignment.parent and (alignment.kind=="slider" and 0 or alignment.kind=="checkbox" and 16 or 28) or 0
     rowWidth=rowWidth-indent
@@ -485,8 +479,8 @@ function Panel:Layout()
     local paired = full and columns==2 and not (block.header and block.header.layoutSingleColumn)
     local cellWidth = paired and (innerWidth-gap)/2 or innerWidth
     local pending, pendingHeight
-    -- A toggle and its dependent fields belong in the same column. Treat them
-    -- as a single group when pairing controls in a wide section.
+    -- Pair dependent controls as a group so their parent toggle stays in the
+    -- same column.
     local groups, membership = {}, {}
     for _, row in ipairs(block.rows) do
       if row~=master then
@@ -618,7 +612,7 @@ function Panel:RefreshNavigation()
     while ancestor do if ancestor == category then expanded=true end; ancestor=ancestor.parent end
     if expanded then
       if category.parent then
-        -- Section headings stay on the page; only registered pages belong here.
+        -- Build sidebar entries from registered pages, leaving section headings in the page.
         local children = {}
         for _, child in ipairs(self.categories) do if child.parent == category then children[#children+1]=child end end
         table.sort(children,function(a,b) return a.name<b.name end)
@@ -634,7 +628,7 @@ function Panel:RefreshNavigation()
     window.navigation:SetHeight(math.max(1,y))
     return
   end
-  -- The registry root is the Modules page; its immediate children are top-level categories.
+  -- Treat the registry root as Modules and its children as sidebar pages.
   local top = {}
   for _, category in ipairs(self.categories) do
     if not category.parent then AddCategory(category,0)
@@ -730,8 +724,8 @@ do
 local _,core=...
 local panel=assert(core.SettingsPanel)
 
--- Feature-owned categories keep their IDs and setters. The sidebar presents
--- their sections together by task, including links from older feature pages.
+-- Compose task-oriented pages from feature categories while retaining the
+-- original setting IDs, setters, and category links.
 local definitions={
   {"general","General"},{"actionBars","Action Bars"},{"appearance","Appearance"},
   {"audio","Audio & Sounds"},{"combat","Combat & HUD"},{"tooltips","Tooltips"},
@@ -751,7 +745,7 @@ local sources={
   Integrations={"combat",60},Tooltips={"tooltips",10},Audio={"audio",10},
 }
 
-local function Route(source,heading,row)
+local function Route(source,heading)
   local name=source.name
   local key,order=unpack(sources[name])
   local title=heading or name
@@ -784,7 +778,7 @@ local function Route(source,heading,row)
   return key,title,order
 end
 
--- Keep the reference available even when optional command owners are disabled.
+-- Show command help even when an optional command's runtime is disabled.
 local commandSections={
   {"General",{
     {"/what","List the currently registered /what commands in chat. Feature commands require their module or setting to be enabled. [Brackets] mark optional arguments; <angle brackets> mark required values."},
@@ -795,15 +789,15 @@ local commandSections={
     {"/what contacts","Open the Favorite Contacts manager."},
   }},
   {"Settings Shortcuts",{
-    {"/what editmode  |  /em  |  /edit  |  /editmode","Toggle Blizzard Edit Mode outside combat."},
-    {"/what keybind  |  /kb","Toggle Blizzard Quick Keybind Mode outside combat."},
-    {"/what cdm  |  /cdm  |  /wa","Toggle Blizzard Cooldown Manager settings outside combat. /wa is available only when WeakAuras is not loaded."},
-    {"/what reload  |  /rl","Reload the UI."},
-    {"/what pull [seconds]  |  /pull [seconds]","Start a pull countdown outside combat. Omit seconds to use the configured duration; use 0 to cancel. Shortcut aliases are registered only when another addon has not claimed them."},
+    {"/em  |  /edit  |  /editmode","Toggle Blizzard Edit Mode outside combat."},
+    {"/kb","Toggle Blizzard Quick Keybind Mode outside combat."},
+    {"/cdm  |  /wa","Toggle Blizzard Cooldown Manager settings outside combat. /wa is available only when WeakAuras is not loaded."},
+    {"/rl","Reload the UI."},
+    {"/pull [seconds]","Start a pull countdown outside combat. Omit seconds to use the configured duration; use 0 to cancel. Shortcut aliases are registered only when another addon has not claimed them."},
   }},
   {"Waypoints",{
-    {"/what way [zone or mapID] <x> <y> [title]","Place and track a waypoint, using the current zone when omitted. Aliases: /zway and /way with the same arguments. /way is available when unclaimed. Uses Zygor when that integration is enabled."},
-    {"/what clearway  |  /cway  |  /clearway","Clear the active waypoint, or Zygor waypoints when preferred. /clearway is available when unclaimed."},
+    {"/way [zone or mapID] <x> <y> [title]","Place and track a waypoint, using the current zone when omitted. Alias: /zway with the same arguments. /way is available when unclaimed. Uses Zygor when that integration is enabled."},
+    {"/cway  |  /clearway","Clear the active waypoint, or Zygor waypoints when preferred. /clearway is available when unclaimed."},
   }},
   {"Inventory Manager",{
     {"/what inventory","Toggle Inventory Manager."},
@@ -914,7 +908,7 @@ function panel:GetDisplayPages()
           if row.kind=="header" then
             heading,originalHeader,index=row.data.text,row,index+1
           else
-            local key,title,order=Route(source,heading,row)
+            local key,title,order=Route(source,heading)
             local page=self.pageCache[key]
             local grouped=source.name=="Junk" or source.name=="Deposits"
             local token=source.id..":"..(grouped and "group" or index)..":"..key

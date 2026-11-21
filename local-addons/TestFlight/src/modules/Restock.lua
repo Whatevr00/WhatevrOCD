@@ -1,3 +1,4 @@
+-- Store restock targets and profit thresholds by recipe and quality.
 ---@class Addon
 local Addon = select(2, ...)
 local Recipes, Util = Addon.Recipes, Addon.Util
@@ -6,13 +7,9 @@ local Recipes, Util = Addon.Recipes, Addon.Util
 ---@field Event Restock.Event
 local Self = Mixin(Addon.Restock, CallbackRegistryMixin)
 
-Self.MAX_PROFIT = 9999 * 10000 -- 9999g
+Self.MAX_PROFIT = 9999 * 10000 -- Limit restock profit input to 9,999 gold.
 
----------------------------------------
---              Tracking
----------------------------------------
-
--- Get
+-- Tracking
 
 ---@param recipeOrOrder RecipeOrOrder
 ---@param quality? number
@@ -78,8 +75,6 @@ function Self:GetTrackedMinProfit(recipeOrOrder, quality)
     return profits and profits[quality or 1] or 0
 end
 
--- Set
-
 ---@param recipeOrOrder RecipeOrOrder
 ---@param quality number
 ---@param amount? number
@@ -133,9 +128,7 @@ function Self:SetTrackedMinProfit(recipeOrOrder, quality, profit)
     self:TriggerEvent(Self.Event.TrackedMinProfitUpdated, recipeID, quality, profit or 0)
 end
 
----------------------------------------
---              Util
----------------------------------------
+-- Util
 
 function Self:IsEnabled()
     return Addon.DB.Account.restock
@@ -196,9 +189,7 @@ function Self:GetItemCount(item, allChars)
     return count
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 ---@class Restock.Event
 ---@field TrackedUpdated "TrackedUpdated"

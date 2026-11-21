@@ -1,3 +1,4 @@
+-- Extend customer orders with experiment, quantity, and reagent-cost controls.
 ---@class Addon
 local Addon = select(2, ...)
 local GUI, Orders, Util = Addon.GUI, Addon.Orders, Addon.Util
@@ -22,27 +23,22 @@ function Self:InsertReagentPrice()
     ---@type Region, Region
     local prev, curr
 
-    -- TimeRemaining
     prev, curr = parent.Tip, parent.TimeRemaining
     curr:ClearAllPoints()
     curr:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, 6)
 
-    -- Duration
     prev, curr = parent.Tip, parent.Duration
     curr:ClearAllPoints()
     curr:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, 6)
 
-    -- PostingFee
     prev, curr = curr, parent.PostingFee
     curr:ClearAllPoints()
     curr:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, 6)
 
-    -- TotalPrice
     prev, curr = curr, parent.TotalPrice
     curr:ClearAllPoints()
     curr:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, 6)
 
-    -- Cost label
     prev, curr = curr, parent:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     curr:SetSize(110, 40)
     curr:SetJustifyH("RIGHT")
@@ -50,7 +46,6 @@ function Self:InsertReagentPrice()
     curr:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, 6)
     self.costLabel = curr
 
-    -- Cost value
     curr = GUI:InsertElement("Frame", parent, "MoneyDisplayFrameTemplate") --[[@as MoneyDisplayFrame]]
     curr:SetPoint("LEFT", self.costLabel, "RIGHT", 10, 0)
     curr:SetPoint("RIGHT")
@@ -71,17 +66,13 @@ function Self:UpdateReagentPrice()
     self.costValue:SetAmount(price)
 end
 
----------------------------------------
---               Util
----------------------------------------
+-- Util
 
 function Self:GetTrackRecipeCheckbox()
     return self.form.TrackRecipeCheckbox.Checkbox
 end
 
----------------------------------------
---               Hooks
----------------------------------------
+-- Hooks
 
 function Self:Init()
     local s = Enum.CraftingOrderState
@@ -108,17 +99,13 @@ function Self:UpdateListOrderButton()
     listOrderButton:SetScript("OnLeave", GameTooltip_Hide)
 end
 
----------------------------------------
---               Util
----------------------------------------
+-- Util
 
 function Self:GetOrder()
     return self.form and self.form.order
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 function Self:OnRefresh()
     Parent.OnRefresh(self)
@@ -150,31 +137,22 @@ function Self:OnAddonLoaded(addonName)
 
     Parent.OnAddonLoaded(self)
 
-    -- Elements
-
-    -- Insert experiment checkbox
     self:InsertExperimentBox(
         self.form.ReagentContainer,
         "LEFT", self.form.AllocateBestQualityCheckbox.text, "RIGHT", 20, 0
     )
 
-    -- Insert track order spinner
     self:InsertTrackOrderBox(
         "LEFT", self.form.TrackRecipeCheckbox, "RIGHT", 10, 0
     )
     self.trackOrderBox:SetScale(0.9)
 
-    -- Insert tracked amount spinner
     self:InsertAmountSpinner(
         "LEFT", self.trackOrderBox, "RIGHT", 98, 0
     )
     self.amountSpinner:SetScale(0.9)
 
-    -- Insert cost frame
-
     self:InsertReagentPrice()
-
-    -- Hooks
 
     hooksecurefunc(self.form, "Init", Util:FnBind(self.Init, self))
     hooksecurefunc(self.form, "InitSchematic", Util:FnBind(self.InitSchematic, self))

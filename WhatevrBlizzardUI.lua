@@ -1,3 +1,4 @@
+-- Apply feature-controlled Blizzard UI changes and restore owned state when disabled.
 local _, core = ...
 local Unpack = unpack or table.unpack
 local domains = assert(core.FeatureDomains, "WhatevrFeatureDomains.lua must load first")
@@ -323,7 +324,7 @@ end
 local function ApplyMinimapCoordinates()
   if not C_CVar or not C_CVar.GetCVar or not C_CVar.SetCVar then return end
   local value = C_CVar.GetCVar("minimapShowPlayerCoords")
-  if value == nil then return end -- Not present on older clients.
+  if value == nil then return end -- Skip globals absent from this client.
   if minimapCoordinatesState == nil then minimapCoordinatesState = value end
   local desired = Enabled("hideMinimapCoordinates") and "0" or "1"
   if value ~= desired then C_CVar.SetCVar("minimapShowPlayerCoords", desired) end

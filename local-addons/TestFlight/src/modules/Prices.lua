@@ -1,16 +1,14 @@
+-- Resolve price providers and calculate reagent costs and expected crafting revenue.
 ---@type string
 local Name = ...
 ---@class Addon
 local Addon = select(2, ...)
 local C, Orders, Recipes, Reagents, Util = Addon.Constants,Addon.Orders, Addon.Recipes, Addon.Reagents, Addon.Util
 
-
 ---@class Prices
 local Self = Addon.Prices
 
----------------------------------------
---              Source
----------------------------------------
+-- Source
 
 ---@type table<string, PriceSource>
 Self.SOURCES = {}
@@ -20,7 +18,7 @@ Self.SOURCE = nil
 function Self:GetSource()
     if self.SOURCE then return self.SOURCE end
 
-    -- Use preferred or fist installed source
+    -- Use the preferred price provider when available, otherwise the first installed provider.
     local pref = Addon.DB.Account.priceSource
     if pref and C_AddOns.IsAddOnLoaded(pref) then
         self.SOURCE = self.SOURCES[pref]
@@ -89,9 +87,7 @@ function Self:GetRecipeScanTime(recipe, result, order, recraftMods)
     return time
 end
 
----------------------------------------
---              Crafts
----------------------------------------
+-- Crafts
 
 ---@param recipe CraftingRecipeSchematic
 ---@param operationInfo CraftingOperationInfo
@@ -137,7 +133,6 @@ function Self:GetRecipeAllocationPrice(recipe, allocation, order, recraftMods, r
 
         local missing = reagent.required and reagent.quantityRequired or 0
 
-        -- Reagents provided by crafter
         if Orders:IsCreatingProvided(order, slotIndex) then break end
 
         local allocations = allocation and allocation[reagent.slotIndex]
@@ -187,7 +182,7 @@ function Self:GetRecipeResultPrice(recipe, operationInfo, optionalReagents, qual
     if not self:HasItemPrice(item) then return 0 end
 
     local price = self:GetItemPrice(item)
-    local quantity = (recipe.quantityMin + recipe.quantityMax) / 2 -- TODO
+    local quantity = (recipe.quantityMin + recipe.quantityMax) / 2
 
     return price * quantity
 end
@@ -224,9 +219,7 @@ function Self:GetRecipeProfit(recipe, operationInfo, allocation, reagentPrice, r
     return profit, revenue, resourcefulness, multicraft, rewards, traderCut
 end
 
----------------------------------------
---              Stats
----------------------------------------
+-- Stats
 
 ---@param recipe CraftingRecipeSchematic
 ---@param operationInfo CraftingOperationInfo
@@ -255,9 +248,7 @@ function Self:GetMulticraftValue(recipe, operationInfo, resultPrice, optionalRea
     return (1 - C.AUCTION_HOUSE_CUT) * itemPrice * factor
 end
 
----------------------------------------
---             Reagents
----------------------------------------
+-- Reagents
 
 ---@param reagent? Reagent
 function Self:GetReagentPrice(reagent)
@@ -295,17 +286,13 @@ function Self:GetReagentsPrice(reagents)
     return price
 end
 
----------------------------------------
---              Sources
----------------------------------------
+-- Sources
 
 ---@class PriceSource
 ---@field IsAvailable fun(self: self): boolean
 ---@field GetItemPrice fun(self: self, item: string | number): number?
 ---@field GetFullScanTime? fun(self: self): number?
 ---@field GetItemScanTime? fun(self: self, item: string | number): number?
-
--- TradeSkillMaster
 
 ---@class TradeSkillMasterPriceSource
 Self.SOURCES.TradeSkillMaster = {}
@@ -318,8 +305,6 @@ function Self.SOURCES.TradeSkillMaster:GetItemPrice(item)
     local priceStr = Addon.DB.Account.tsmPriceString or C.TSM_PRICE_STRING
     return TSM_API.GetCustomPriceValue(priceStr, itemStr)
 end
-
--- Auctionator
 
 ---@class AuctionatorPriceSource
 Self.SOURCES.Auctionator = {}
@@ -340,8 +325,6 @@ function Self.SOURCES.Auctionator:GetFullScanTime()
     if n > -1 then return n end
 end
 
--- RECrystallize
-
 ---@class RECrystallizePriceSource
 Self.SOURCES.RECrystallize = {}
 
@@ -359,8 +342,6 @@ function Self.SOURCES.RECrystallize:GetFullScanTime()
     return RECrystallize.Config.LastScan
 end
 
--- OribosExchange
-
 ---@class OribosExchangePriceSource
 Self.SOURCES.OribosExchange = { result = {} }
 
@@ -371,8 +352,6 @@ function Self.SOURCES.OribosExchange:GetItemPrice(item)
     local res = OEMarketInfo(item, self.result)
     return res and ((res.market or 0) > 0 and res.market or (res.region or 0) > 0 and res.region) or nil
 end
-
--- Auctioneer
 
 ---@class AuctioneerPriceSource
 Self.SOURCES.Auctioneer = {}

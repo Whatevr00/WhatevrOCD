@@ -1,4 +1,4 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Combat indicators, durability warnings, and readable or opaque healer-mana display.
 
 do
   local function InitializeFeature(...)
@@ -471,7 +471,8 @@ end
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrDurabilityWarning.lua
--- Durability warning behavior adapted from EnhanceQoL's ItemInventory settings.
+-- Durability warning behavior adapted from EnhanceQoL's ItemInventory settings;
+-- this section manages the warning frame and its events.
 local _,core=...
 local domains=assert(core.FeatureDomains)
 local Read,Method=core.SafeCallValues,core.SafeMethod
@@ -631,7 +632,8 @@ end
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrHealerMana.lua
--- Healer mana display adapted from EnhanceQoL's GroupTools, with independent lifecycle handling.
+-- Healer mana presentation adapted from EnhanceQoL's GroupTools; this section
+-- registers and tears down its own display lifecycle.
 local _,core=...
 local domains=assert(core.FeatureDomains)
 local Read,Method,F=core.SafeCallValues,core.SafeMethod,core.SafeFieldValue
@@ -679,15 +681,15 @@ local function Output(entry,value,showName)
   if readable and entry.lastValue==value and entry.lastName==entry.name and entry.lastShowName==showName then return end
   if showName then entry.line:SetFormattedText("%s%% - %s",value,entry.name)
   else entry.line:SetFormattedText("%s%%",value) end
-  -- Never retain or compare opaque values. After one, the next readable value redraws.
+  -- Clear the cached display after opaque input so the next readable value redraws.
   entry.lastValue=readable and value or nil
   entry.lastName,entry.lastShowName=entry.name,showName
 end
 local function SetMana(entry,override)
   local line=entry.line
   local showName=Get("showName")==true
-  -- Opaque mana values go directly through Blizzard's formatter to a UI sink.
-  -- They must never be compared, rounded, or concatenated in Lua.
+  -- Pass opaque mana through Blizzard's formatter directly to the display;
+  -- Lua comparisons, rounding, and concatenation require readable values.
   local ok,displayed=pcall(function()
     local percent=override
     if percent==nil then

@@ -1,5 +1,6 @@
+-- Provide on-screen FarmHud toggle controls.
 
-local addon, ns = ...;
+local _, ns = ...;
 local L = ns.L;
 
 local dirs = {
@@ -42,22 +43,9 @@ local function updateButtons()
 	end
 end
 
-function module.ToggleButtons(state)
-	if not FarmHudDB.buttons_show then return end
-	if state==nil then
-		state = FarmHudDB.buttons_show
-	end
-	FarmHud.onScreenButtons:SetShown(state)
-	if state then
-		updateButtons()
-	end
-end
-
 function module.OnShow()
 	updateButtons()
 end
-
---function module.OnHide() end
 
 local function opt(info,value,...)
 	local key = info[#info];

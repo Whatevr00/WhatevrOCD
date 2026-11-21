@@ -1,3 +1,4 @@
+-- Integrate crafting-order recipe containers with shared form behavior.
 ---@class Addon
 local Addon = select(2, ...)
 local GUI, Util = Addon.GUI, Addon.Util
@@ -10,9 +11,7 @@ local Parent = Util:TblCombineMixins(NS.RecipeFormContainer, NS.WithCrafting)
 ---@field frame OrdersView
 local Self = Mixin(GUI.RecipeFormContainer.OrdersView, Parent)
 
----------------------------------------
---            Hooks
----------------------------------------
+-- Hooks
 
 function Self:OnShow()
     if ProfessionsUtil.IsCraftingMinimized() then
@@ -22,9 +21,7 @@ function Self:OnShow()
     end
 end
 
----------------------------------------
---            Tools
----------------------------------------
+-- Tools
 
 function Self:InsertToolButtons()
     ---@type ItemButton[]
@@ -59,9 +56,7 @@ function Self:InsertToolButtons()
     self.frame.HideInventorySlots = ProfessionsCraftingPageMixin.HideInventorySlots
 end
 
----------------------------------------
---            CreateButton
----------------------------------------
+-- CreateButton
 
 ---@param frame Button
 ---@param buttonName "LeftButton" | "RightButton"
@@ -90,9 +85,7 @@ function Self:UpdateCreateButton(frame)
     Util:TblHookScript(self.frame.CreateButton, "OnEnter", self.CreateButtonOnEnter, self)
 end
 
----------------------------------------
---               Util
----------------------------------------
+-- Util
 
 function Self:GetConfirmationDialog()
     local _, dialog = StaticPopup_Visible("GENERIC_CONFIRMATION")
@@ -101,9 +94,7 @@ function Self:GetConfirmationDialog()
     end
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 ---@param addonName string
 function Self:OnAddonLoaded(addonName)
@@ -123,7 +114,7 @@ function Self:OnAddonLoaded(addonName)
 
     hooksecurefunc(self.frame, "UpdateCreateButton", Util:FnBind(self.UpdateCreateButton, self))
 
-    -- This is just a visual fix
+    -- Change display state only; this hook does not change the order transaction.
     self.frame.CompleteOrderButton:SetPoint("BOTTOMRIGHT", -20, 7)
 end
 

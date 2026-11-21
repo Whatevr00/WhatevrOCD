@@ -1,18 +1,17 @@
+-- Build aura reagent slots, their flyout entries, and tooltips.
 ---@class Addon
 local Addon = select(2, ...)
-local Buffs, GUI, Util = Addon.Buffs, Addon.GUI, Addon.Util
+local Buffs, GUI = Addon.Buffs, Addon.GUI
 local NS = GUI.RecipeForm
 
----------------------------------------
---          AuraFlyoutButton
----------------------------------------
+-- AuraFlyoutButton
 
 ---@class GUI.RecipeForm.AuraFlyoutButtonMixin: ItemButtonMixin, ProfessionsItemFlyoutButtonMixin
 local Self = {}
 
 ---@class GUI.RecipeForm.AuraFlyoutButton: Frame, GUI.RecipeForm.AuraFlyoutButtonMixin
 
----@param self GUI.RecipeForm.AuraFlyoutButton 
+---@param self GUI.RecipeForm.AuraFlyoutButton
 ---@param elementData FlyoutElementData
 function Self:Init(elementData)
 	local item = elementData.item
@@ -59,9 +58,7 @@ end
 
 TestFlightAuraFlyoutButtonMixin = Self
 
----------------------------------------
---         AuraFlyoutBehavior
----------------------------------------
+-- AuraFlyoutBehavior
 
 ---@class GUI.RecipeForm.AuraFlyoutBehaviorMixin
 local Self = {}
@@ -106,9 +103,7 @@ end
 
 local TestFlightAuraFlyoutBehaviorMixin = Self
 
----------------------------------------
---             AuraFlyout
----------------------------------------
+-- AuraFlyout
 
 local MaxColumns = 3
 local HideUnavailableCvar = "professionsFlyoutHideUnowned"
@@ -224,9 +219,7 @@ function NS.ToggleAuraFlyout(owner, parent, slot, recipe)
     end
 end
 
----------------------------------------
---           AuraSlotButton
----------------------------------------
+-- AuraSlotButton
 
 local Parent = ProfessionsReagentSlotButtonMixin
 
@@ -281,9 +274,7 @@ end
 
 TestFlightAuraSlotButtonMixin = Self
 
----------------------------------------
---           AuraReagentSlot
----------------------------------------
+-- AuraReagentSlot
 
 ---@class GUI.RecipeForm.AuraReagentSlotMixin
 ---@field slot Buffs.AuraSlot

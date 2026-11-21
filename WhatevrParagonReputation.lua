@@ -1,3 +1,4 @@
+-- Show paragon reputation progress and pending-reward overlays.
 local _, core = ...
 core:RegisterDatabaseRootKey("account", "paragonReputation")
 

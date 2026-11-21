@@ -1,8 +1,7 @@
+-- Schedule cooperative promise work with bounded frame budgets and cancellation.
 ---@class Addon
 local Addon = select(2, ...)
 local Util = Addon.Util
-
--- STATIC
 
 ---@class Promise.Static
 local Static = Addon.Promise
@@ -11,16 +10,15 @@ local Static = Addon.Promise
 ---@diagnostic disable-next-line: missing-fields
 Static.Mixin = {}
 
--- Add stacktrace to error messages
+-- Include a stack trace in promise errors when enabled.
 Static.DEBUG_STACK = true
--- Add locals to error messages
+-- Optionally include locals in promise error reports.
 Static.DEBUG_LOCALS = false
--- Keep background work responsive without consuming a large part of a frame.
--- This only changes time slicing; queued work and execution order stay intact.
+-- Budget background promise work per frame while preserving queue order.
 Static.MAX_FRAMETIME_PERCENT = 0.2
--- Protect against invalid/unlimited FPS CVars producing an excessive budget.
+-- Clamp the FPS-derived budget so invalid or unlimited CVars cannot monopolize a frame.
 Static.MAX_FRAMETIME_MS = 8
--- Max. runtime per promise resume (scaled by priority)
+-- Scale each promise's resume budget by its priority.
 Static.MAX_RUNTIME_MS = 1
 
 ---@enum Promise.Status
@@ -43,33 +41,27 @@ Static.Event = {
     OnFinally = "finally"
 }
 
--- Start time of current frame
 Static.start = debugprofilestop()
--- Queue of pending promises
+
 ---@type Promise[]
 Static.queue = {}
--- Queue bounds (avoid shifting every remaining promise when dequeuing)
+-- Use queue indices to dequeue without shifting all remaining promises.
 Static.queueHead = 1
 Static.queueTail = 0
--- Currently runnning promises
+
 ---@type Promise[]
 Static.stack = {}
 
----------------------------------------
---                API
----------------------------------------
+-- API
 
--- Check if parameter is a promise object
 function Static:IsPromise(obj)
     return type(obj) == "table" and obj.__promise__ == true
 end
 
--- Get the currenly running promise
 function Static:GetCurrent()
     return Static.stack[#Static.stack]
 end
 
--- Check if currently in a coroutine and yielding is possible
 ---@param level? number
 function Static:CanYield(level)
     if not coroutine.running() then return false end
@@ -78,14 +70,14 @@ function Static:CanYield(level)
     return true
 end
 
--- Yield if currently in a coroutine, do nothing if not
+-- Yield only when called from a yieldable coroutine.
 ---@vararg any
 function Static:Yield(...)
     if not coroutine.running() then return end
     return coroutine.yield(...)
 end
 
--- Yield if currently in a promise that has not suspended before
+-- Yield once when a promise first reaches this point.
 ---@vararg any
 function Static:YieldFirst(...)
     local current = self:GetCurrent()
@@ -95,7 +87,7 @@ function Static:YieldFirst(...)
     return true
 end
 
--- Yield if currently in a promise and some time has passed since resuming it
+-- Yield an active promise after its current time budget is spent.
 function Static:YieldTime(...)
     local current = self:GetCurrent()
     if not current then return end
@@ -107,15 +99,14 @@ function Static:YieldTime(...)
     return true
 end
 
--- Yield if currently in a promise, some time has passed since resuming it, and i % n == 0
+-- Check the time budget every n iterations and yield when it is spent.
 ---@param i number
 ---@param n? number
 function Static:YieldTimeN(i, n, ...)
     if i % (n or 10) == 0 then return Static:YieldTime(...) end
 end
 
--- Yield if currently in a promise and some time has passed since resuming it,
--- only publish progress updates if not
+-- Yield when the active promise spends its budget; otherwise publish progress.
 ---@vararg any
 function Static:YieldProgress(...)
     if self:YieldTime(...) then return true end
@@ -128,7 +119,7 @@ function Static:YieldProgress(...)
     current:TriggerCallbacks(Static.Event.OnProgress, ...)
 end
 
--- Resolves when n promises resolve, rejects if #promises - n reject or cancel
+-- Resolve after n successes; reject once remaining promises cannot reach n.
 ---@param promises Promise[]
 ---@param n number Number of promises to resolve
 ---@param level? number Debug info stack level (default: 1)
@@ -165,14 +156,14 @@ function Static:Some(promises, n, level)
     end, (level or 1) + 1)
 end
 
--- Resolves when all promises resolve, rejects if any reject or cancel
+-- Resolve after every promise succeeds; reject on a failure or cancellation.
 ---@param promises Promise[]
 ---@return Promise promise resolves with a table of promise results
 function Static:All(promises)
     return self:Some(promises, #promises, 2)
 end
 
--- Resolves when any promise resolves, rejects if all reject or cancel
+-- Resolve on the first success; reject when every candidate fails or cancels.
 ---@param promises Promise[]
 ---@return Promise promise resolves with first promise results
 function Static:Any(promises)
@@ -181,7 +172,7 @@ function Static:Any(promises)
     end)
 end
 
--- Resolves when any promise resolves or rejects, rejects if all cancel
+-- Settle from the first resolution or rejection; reject if every candidate cancels.
 ---@param promises Promise[]
 ---@return Promise promise resolves with first promise success status and results
 function Static:Race(promises)
@@ -212,14 +203,11 @@ function Static:Race(promises)
     end, 2)
 end
 
----------------------------------------
---             Execution
----------------------------------------
+-- Execution
 
 local schedulerFrame, SchedulerOnUpdate
 local schedulerActive = false
 
--- Queue promise for execution on the next frame
 ---@param promise Promise
 function Static:Enqueue(promise)
     self.queueTail = self.queueTail + 1
@@ -230,7 +218,7 @@ function Static:Enqueue(promise)
     end
 end
 
--- Remove the next queued promise in constant time
+-- Advance queue bounds to remove the next promise in constant time.
 ---@return Promise? promise
 function Static:Dequeue()
     if self.queueHead > self.queueTail then return end
@@ -255,7 +243,6 @@ local function GetTargetFramerate()
     return Util:GetCVarBool("useTargetFPS") and Util:GetCVarNum("targetFPS") or Util:GetCVarBool("useMaxFPS") and Util:GetCVarNum("maxFPS") or max(GetFramerate(), 60)
 end
 
--- Execute promise if there is still time in the current frame
 ---@param promise? Promise
 ---@param force? boolean Ignore time, always execute
 ---@return true? promiseExecuted
@@ -280,9 +267,9 @@ end
 
 SchedulerOnUpdate = function ()
     Static.start = debugprofilestop()
-    -- Execute at least one promise per frame
+    -- Resume at least one queued promise even when the frame budget has been spent.
     local res = Static:Execute(nil, true)
-    -- Execute as many as possible
+    -- Continue queued work while the current frame budget permits it.
     while res do res = Static:Execute() end
     if Static:IsQueueEmpty() then
         schedulerActive = false
@@ -292,14 +279,11 @@ end
 
 schedulerFrame = CreateFrame("Frame")
 
--- INSTANCE
-
 ---@class Promise
 local Self = Static.Mixin
 
 Self.__promise__ = true
 
--- Create promise, queue for execution on the next frame
 ---@param runner? fun(resolve: function, reject: function, cancel: fun()): any
 ---@param level? number Debug info stack level (default: 1)
 ---@param parent? Promise
@@ -309,13 +293,12 @@ function Static:Create(runner, level, parent)
     return promise
 end
 
--- Create promise that resolves when the function ends
 ---@param fn function
 function Static:Async(fn)
     return Static:Create(function (res) res(fn()) end, 2)
 end
 
--- Make sure only one promise is running for the given location, and prefer an already running promise.
+-- Reuse the running promise for a keyed location instead of starting a duplicate.
 ---@param obj table
 ---@param key any
 ---@param fn function
@@ -349,11 +332,8 @@ function Self:Init(runner, level, parent)
     self.startDebugInfo = ("In promise from:\n%s---"):format(self:GetDebugInfo((level or 1) + 1))
 end
 
----------------------------------------
---                API
----------------------------------------
+-- API
 
--- Handle resolved or rejected promise
 ---@param onDone? function
 ---@param onError? function
 ---@vararg any
@@ -361,21 +341,18 @@ function Self:Then(onDone, onError, ...)
     return self:Chain(onDone, onError, ...)
 end
 
--- Handle resolved promise
 ---@param onDone function
 ---@vararg any
 function Self:Done(onDone, ...)
     return self:Chain(onDone, nil, ...)
 end
 
--- Handle rejected promise
 ---@param onError function
 ---@vararg any
 function Self:Error(onError, ...)
     return self:Chain(nil, onError, ...)
 end
 
--- Start promise immediately
 ---@param onWait? function Runs once if the promise is still pending, can return another callback to run when the promise is finalized
 ---@vararg any
 function Self:Start(onWait, ...)
@@ -390,7 +367,6 @@ function Self:Start(onWait, ...)
     return self
 end
 
--- Run callback for suspended promise
 ---@param onProgress function Runs once if the promise is suspended, and every time the promise suspends
 ---@vararg any
 function Self:Progress(onProgress, ...)
@@ -403,7 +379,6 @@ function Self:Progress(onProgress, ...)
     return self
 end
 
--- Run callback for finalized promise
 ---@param onFinally function
 ---@vararg any
 function Self:Finally(onFinally, ...)
@@ -415,7 +390,7 @@ function Self:Finally(onFinally, ...)
     return self
 end
 
--- Yield current coroutine until the promise is finalized
+-- Suspend the current coroutine until the awaited promise settles.
 ---@vararg any
 ---@return boolean resolved
 ---@return any ... result
@@ -429,7 +404,6 @@ function Self:Timeout(s)
     return self
 end
 
--- Cancel the promise
 ---@param depth? number Cancel only some parent promises
 function Self:Cancel(depth)
     if depth == nil or depth == true then depth = math.huge end
@@ -443,7 +417,6 @@ function Self:Cancel(depth)
     end
 end
 
--- Resolve the promise
 ---@vararg any
 function Self:Resolve(...)
     if self:IsFinalized() then return end
@@ -455,7 +428,6 @@ function Self:Resolve(...)
     end
 end
 
--- Reject the promise
 ---@vararg any
 function Self:Reject(...)
     if self:IsFinalized() then return end
@@ -477,33 +449,28 @@ function Self:Result()
     return unpack(self.statusResult)
 end
 
--- Check if promise has yet to be finalized
 function Self:IsPending()
     return Util:OneOf(self.status, Static.Status.Created, Static.Status.Started, Static.Status.Running, Static.Status.Suspended)
 end
 
--- Check if promise has been finalized
 function Self:IsFinalized()
     return Util:OneOf(self.status, Static.Status.Canceled, Static.Status.Done, Static.Status.Error)
 end
 
--- Check if promise has been resolved or rejected
 function Self:IsSettled()
     return Util:OneOf(self.status, Static.Status.Done, Static.Status.Error)
 end
 
--- Check if promise has been canceled
 function Self:IsCanceled()
     return self.status == Static.Status.Canceled
 end
 
--- Set execution priority
 ---@param priority number Higher priority means the promise will run longer until suspending
 function Self:SetPriority(priority)
     self.priority = priority
 end
 
--- Make sure only one promise is running for the given location, by canceling any already running promise.
+-- Cancel any earlier promise at this keyed location before queueing its replacement.
 ---@param obj table
 ---@param key any
 function Self:Singleton(obj, key)
@@ -513,9 +480,7 @@ function Self:Singleton(obj, key)
     return self
 end
 
----------------------------------------
---              Execution
----------------------------------------
+-- Execution
 
 ---@param onDone? function
 ---@param onError? function
@@ -621,9 +586,7 @@ function Self:Finalize(status, ...)
     return handled, errorMsg
 end
 
----------------------------------------
---             Callbacks
----------------------------------------
+-- Callbacks
 
 ---@param type Promise.Event
 ---@param handler function
@@ -659,9 +622,7 @@ function Self:TriggerCallbacks(type, ...)
     self:HandleError(errorMsg)
 end
 
----------------------------------------
---             Errors
----------------------------------------
+-- Errors
 
 ---@param levelOrCoroutine? number | thread
 function Self:GetDebugInfo(levelOrCoroutine)
@@ -669,7 +630,7 @@ function Self:GetDebugInfo(levelOrCoroutine)
 
     local info = ""
 
-    -- Stacktrace without internal stacks
+    -- Strip promise-internal frames from the reported stack trace.
     if Static.DEBUG_STACK then
         local skip = false
         local stack = debugstack(levelOrCoroutine)

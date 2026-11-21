@@ -1,4 +1,4 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Store favorite recipients and integrate their picker with mail and crafting orders.
 
 do
   local function InitializeFeature(...)
@@ -244,10 +244,6 @@ function Store:SaveContact(id, recipient, icon, note)
   id = id or NewManualID(accountStore)
   accountStore.contacts[id] = { recipient = recipient, icon = icon, note = note, kind = "manual" }
   return id
-end
-
-function Store:SaveManual(id, recipient, icon, note)
-  return self:SaveContact(id, recipient, icon, note)
 end
 
 function Store:DeleteContact(id)

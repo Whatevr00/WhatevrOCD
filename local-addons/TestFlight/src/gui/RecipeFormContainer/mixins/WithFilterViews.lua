@@ -1,10 +1,7 @@
+-- Scan, sort, and display tracked or optimized recipe views with deferred work.
 ---@class Addon
 local Addon = select(2, ...)
 local Buffs, Cache, GUI, Optimization, Prices, Promise, Recipes, Restock, Util = Addon.Buffs, Addon.Cache, Addon.GUI, Addon.Optimization, Addon.Prices, Addon.Promise, Addon.Recipes, Addon.Restock, Addon.Util
-local NS = GUI.RecipeFormContainer
-
----@type GUI.RecipeFormContainer.RecipeFormContainer
-local Parent = NS.RecipeFormContainer
 
 ---@class WithFilterViewsForm: GUI.RecipeForm.RecipeForm, GUI.RecipeForm.WithCrafting, GUI.RecipeForm.WithRestock
 
@@ -27,11 +24,11 @@ Self.SortComparator = {
     [Self.Filter.Scan] = function (self, a, b)
         if a and b then
             local a, b = a:GetData(), b:GetData()
-            -- Sort by name if no value
+            -- Fall back to recipe names when neither row has a calculated value.
             if not a.value or not b.value then return a.recipeInfo.name < b.recipeInfo.name end
-            -- Low price before high price
+            -- Sort cost values in ascending order.
             if self:GetFilterSort(self.filter) == Optimization.Method.Cost then return a.value < b.value end
-            -- High profit before low profit
+            -- Sort profit values in descending order.
             return a.value > b.value
         end
         return a ~= b and b == nil
@@ -39,7 +36,7 @@ Self.SortComparator = {
     [Self.Filter.Restock] = function (self, a, b)
         if a and b then
             local a, b = a:GetData(), b:GetData()
-            -- Non zero amount before zero amount
+            -- Place rows with a requested quantity before zero-quantity rows.
             if (a.amount ~= 0) ~= (b.amount ~= 0) then return a.amount ~= 0 end
         end
         return self.sortComparator[self.Filter.Scan](a, b)
@@ -50,21 +47,21 @@ Self.SortComparator = {
             local amounts = self.Cache.CurrentCraftAmount
             local aMaxAmount, bMaxAmount = amounts:Val(a), amounts:Val(b)
 
-            -- Craftable before non craftable
+            -- Place craftable recipes before recipes that cannot currently be crafted.
             local aCraftable, bCraftable = aMaxAmount > 0, bMaxAmount > 0
             if aCraftable ~= bCraftable then return aCraftable end
 
-            -- Non missing aura before missing aura
+            -- Prefer recipes whose required aura is already available.
             local auras = self.Cache.CurrentMissingAura
             local aAura, bAura = auras:Val(a), auras:Val(b)
             if (not aAura ~= not bAura) then return not aAura end
 
-            -- Full craftable before non full craftable
+            -- Prefer recipes with enough materials for their full requested quantity.
             local aFullCraftable = aCraftable and a.amount <= aMaxAmount
             local bFullCraftable = bCraftable and b.amount <= bMaxAmount
             if aFullCraftable ~= bFullCraftable then return aFullCraftable end
 
-            -- Has tool before not has tool
+            -- Prefer recipes with an available profession tool.
             local currentTool = Buffs:GetCurrentTool(a.operation:GetProfessionInfo().profession)
             local aHasTool = (a.operation.toolGUID or currentTool) == currentTool
             local bHasTool = (b.operation.toolGUID or currentTool) == currentTool
@@ -82,9 +79,7 @@ Self.sort = nil
 ---@type TreeDataProviderMixin
 Self.dataProvider = CreateTreeDataProvider()
 
----------------------------------------
---            RecipeList
----------------------------------------
+-- RecipeList
 
 ---@param frame RecipeList
 ---@param recipeInfo TradeSkillRecipeInfo | { favoritesInstance?: boolean }
@@ -93,7 +88,7 @@ function Self:RecipeListSelectRecipe(frame, recipeInfo, scrollToRecipe)
     local node = self.recipeList.selectionBehavior:GetFirstSelectedElementData() --[[@as RecipeTreeNode?]]
     local data = node and node:GetData()
 
-    -- Skip if recipe is already selected, to prevent selecting a different quality
+    -- Keep an already-selected recipe in place so clicking it cannot switch quality.
     if data and data.recipeInfo and Util:TblMatch(data.recipeInfo, "recipeID", recipeInfo.recipeID, "favoritesInstance", recipeInfo.favoritesInstance) then
         return
     end
@@ -109,7 +104,6 @@ function Self:InitRecipeListRecipe(frame, node, reuse)
 
     local data = node:GetData()
 
-    -- Hook OnClick
     if not reuse then
         local wasSelected
         frame:SetScript("OnMouseDown", function ()
@@ -145,7 +139,6 @@ function Self:InitRecipeListRecipe(frame, node, reuse)
     local value, amount, recipeInfo, quality = data.value, data.amount, data.recipeInfo, data.quality
     local r, g, b = frame:GetLabelColor():GetRGB()
 
-    -- Set amount
     if amount then
         if not frame.Amount then
             frame.Amount = GUI:InsertFontString(frame, "OVERLAY", "GameFontHighlight_NoShadow")
@@ -159,17 +152,14 @@ function Self:InitRecipeListRecipe(frame, node, reuse)
         frame.Amount:SetText(tostring(amount))
         frame.Amount:SetVertexColor(r, g, b)
 
-        -- Adjust other elements
         frame.SkillUps:Hide()
         frame.Label:SetPoint("LEFT", frame.Amount, "RIGHT", 6, 0)
     elseif frame.Amount then
         frame.Amount:Hide()
 
-        -- Adjust other elements
         frame.Label:SetPoint("LEFT", frame.SkillUps, "RIGHT", 4, 0)
     end
 
-    -- Set value
     if value then
         if not frame.Value then
             frame.Value = GUI:InsertFontString(frame, "OVERLAY", "GameFontHighlight_NoShadow")
@@ -182,7 +172,6 @@ function Self:InitRecipeListRecipe(frame, node, reuse)
         frame.Value:SetText(Util(value):RoundCurrency():CurrencyString(false)())
         frame.Value:SetVertexColor(r, value < 0 and 0 or g, value < 0 and 0 or b)
 
-        -- Adjust other elements
         if frame.LockedIcon:IsShown() then
             frame.LockedIcon:ClearAllPoints()
             frame.LockedIcon:SetPoint("RIGHT", frame.Value, "LEFT")
@@ -191,7 +180,6 @@ function Self:InitRecipeListRecipe(frame, node, reuse)
         frame.Value:Hide()
     end
 
-    -- Set quality
     if quality then
         frame.Count:Show()
         frame.Count:SetText(" " .. Recipes:GetQualityIcon(recipeInfo, quality))
@@ -201,7 +189,6 @@ function Self:InitRecipeListRecipe(frame, node, reuse)
 
     if not (amount or value or quality) then return end
 
-    -- Adjust label
     local padding = 10
     local leftWidth = amount and frame.Amount:GetWidth() + select(4, frame.Label:GetPoint(1)) or frame.SkillUps:GetWidth()
     local countWidth = frame.Count:IsShown() and frame.Count:GetStringWidth() or 0
@@ -242,7 +229,6 @@ function Self:ModifyRecipeListFilter()
 
         rootDescription:CreateRadio(NONE, IsFilterSelected, SetFilterSelected)
 
-        -- Add sort menu
         if Prices:IsSourceInstalled() then
             local sortSubmenu = rootDescription:CreateRadio("Scan", IsFilterSelected, SetFilterSelected, self.Filter.Scan) --[[@as ElementMenuDescriptionProxy]]
 
@@ -257,19 +243,15 @@ function Self:ModifyRecipeListFilter()
             until true end
         end
 
-        -- Add queue option
         rootDescription:CreateRadio("Queue", IsFilterSelected, SetFilterSelected, self.Filter.Queue)
 
-        -- Add restock option
         if Restock:IsEnabled() then
             rootDescription:CreateRadio("Restock", IsFilterSelected, SetFilterSelected, self.Filter.Restock)
         end
 
-        -- Add buff filters
         Buffs:AddAuraFilters(rootDescription)
     end)
 
-    -- Update reset filter button state
     local dropdown = self.recipeList.FilterDropdown
     hooksecurefunc(dropdown, "ValidateResetState", function ()
         if dropdown.ResetButton:IsShown() or not self.filter then return end
@@ -353,7 +335,6 @@ function Self:UpdateRecipeList(refresh, flush, updateSelected)
     flush = flush or professionChanged
     updateSelected = updateSelected or professionChanged or hasCustomProvider
 
-    -- Update selected
     if updateSelected then
         local node = selectionBehavior:GetFirstSelectedElementData() --[[@as RecipeTreeNode]]
         if node then
@@ -364,7 +345,6 @@ function Self:UpdateRecipeList(refresh, flush, updateSelected)
         end
     end
 
-    -- Flush or clear data provider
     if flush then
         provider:GetRootNode():Flush()
     else
@@ -376,24 +356,21 @@ function Self:UpdateRecipeList(refresh, flush, updateSelected)
         until true end
     end
 
-    -- Set data provider
     if not hasCustomProvider then
         scrollBox:SetDataProvider(provider, ScrollBoxConstants.RetainScrollPosition)
         selectionBehavior:ClearSelections()
     end
 
-    -- Set sort comparator
     local sortComparator = self.sortComparator[filter]
     if provider.sortComparator ~= sortComparator then
         provider:SetSortComparator(sortComparator, false, true)
     end
 
-    -- Refresh recipes
     if refresh then
         if professionChanged then self.Cache.Filter:Clear() end
 
         Promise:Async(function ()
-            -- Spread large profession scans across frames to avoid UI hitches.
+            -- Yield during large profession scans to keep work spread across frames.
             Promise:GetCurrent():SetPriority(2)
 
             ---@type table<number, table<number, RecipeTreeNode[]>>
@@ -432,13 +409,12 @@ function Self:UpdateRecipeList(refresh, flush, updateSelected)
 
                     local amount, amountShown, amountTotal = self:GetFilterRecipeAmount(filter, recipe, quality, value)
 
-                    -- Show restock or result quality
                     local qualityShown = recipeInfo.supportsQualities and quality or nil
                     if qualityShown and filter ~= Self.Filter.Restock then
                         qualityShown = operation:GetResultQuality()
                     end
 
-                    -- Find existing node in the scan-local index
+                    -- Reuse nodes through the index built for this scan.
                     local qualityKey = qualityShown or 0
                     local matchingNodes = recipeNodes[qualityKey]
                     local node = matchingNodes and matchingNodes[1]
@@ -455,7 +431,6 @@ function Self:UpdateRecipeList(refresh, flush, updateSelected)
                     data.amountShown = amountShown
                     data.amountTotal = amountTotal
 
-                    -- Insert node or update visible frame
                     if not node then
                         node = provider:Insert(data)
                         recipeNodes[qualityKey] = { node }
@@ -466,16 +441,14 @@ function Self:UpdateRecipeList(refresh, flush, updateSelected)
                     usedNodes[node] = true
                 until true end
 
-                -- Remove unused qualities
                 for _,nodes in pairs(recipeNodes) do
                     for _,node in ipairs(nodes) do
                         if not usedNodes[node] then provider:Remove(node) end
                     end
                 end
 
-                -- Update progress and maybe yield
                 if not hasCustomProvider and recipeID == self.selectedRecipeID and not selectionBehavior:HasSelection() then
-                    Promise:Yield(i, n, recipeID) -- Yield to restore selection
+                    Promise:Yield(i, n, recipeID) -- Let the queued selection restoration run.
                 else
                     Promise:YieldProgress(i, n)
                 end
@@ -617,11 +590,7 @@ function Self:GetFilterRecipeAmount(filter, recipe, quality, value)
     end
 end
 
----------------------------------------
---        Filter buttons
----------------------------------------
-
--- Craft/Restock
+-- Filter buttons
 
 ---@return RecipeTreeNode?
 function Self:GetNextTrackedCraftable()
@@ -699,8 +668,6 @@ function Self:CraftRestockButtonOnClick()
     end
 end
 
--- Prev/Next filter
-
 function Self:PrevFilterButtonOnClick()
     local curr = Util:TblIndexOf(self.filterList, self.filter) or 0
     self:SetFilterSelected(self.filterList[curr - 1])
@@ -710,8 +677,6 @@ function Self:NextFilterButtonOnClick()
     local curr = Util:TblIndexOf(self.filterList, self.filter) or 0
     self:SetFilterSelected(self.filterList[curr + 1])
 end
-
--- Insert/Update buttons
 
 function Self:InsertFilterButtons()
     if Prices:IsSourceInstalled() then
@@ -801,9 +766,7 @@ function Self:UpdateFilterButtons()
     self.nextFilterBtn.tooltipText = Util:TblIndexOf(self.Filter, next) --[[@as string?]]
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 function Self:OnShow()
     if not self.filter then return end
@@ -821,19 +784,16 @@ function Self:OnRecipeListRecipeInitialized(frame, node)
     self:InitRecipeListRecipe(frame, node)
 end
 
--- Search text changed
 function Self:OnRecipeListSearchTextChanged()
     if not self.filter or not self.frame:IsVisible() then return end
     self:UpdateRecipeList()
 end
 
--- Filter reset
 function Self:OnSetDefaultFilters()
     if not self.filter or not self.frame:IsVisible() then return end
     self:SetFilterSelected()
 end
 
--- Filter changed
 function Self:OnTradeSkillListUpdate()
     if not self.filter or not self.frame:IsVisible() then return end
     self:UpdateRecipeList()
@@ -903,9 +863,7 @@ function Self:OnAddonLoaded()
     EventRegistry:RegisterFrameEventAndCallback("UNIT_INVENTORY_CHANGED", OnOwnedItemsUpdated, self)
 end
 
----------------------------------------
---              Caches
----------------------------------------
+-- Caches
 
 Self.Cache = {
     ---@type Cache<Operation[], fun(self: self, method: Optimization.Method, recipe: CraftingRecipeSchematic): number, number?>
@@ -928,9 +886,7 @@ Self.Cache = {
     )
 }
 
----------------------------------------
---              Types
----------------------------------------
+-- Types
 
 ---@class RecipeTreeNode: TreeNodeMixin
 ---@field GetData fun(self: self): RecipeTreeNodeData

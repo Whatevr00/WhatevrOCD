@@ -42,7 +42,6 @@ src/modules/GUI.lua
 
 # GUI
 
-src/gui/ItemFlyout.lua
 src/gui/OrdersPage.lua
 src/gui/Auctionator.lua
 

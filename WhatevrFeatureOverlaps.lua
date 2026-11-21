@@ -1,3 +1,4 @@
+-- Detect supported addon overlaps and provide settings links for resolving them.
 local _,core=...
 local Overlaps={}
 core.FeatureOverlaps=Overlaps
@@ -16,14 +17,14 @@ local function Domain(domain,key)
   return core.FeatureDomains and core.FeatureDomains:IsEnabled(domain,key)==true or false
 end
 local function Setting(root,key)
-  -- Equipment status tooltips have no master switch in CanIMogIt.
+  -- Check the individual CanIMogIt equipment-tooltip options; there is no master toggle.
   if root=="CanIMogIt" and key=="equipmentTooltips" then return true end
   local db=root=="EnhanceQoL" and Profile() or root=="EnhanceQoLPrivate" and _G.EnhanceQoLDBPrivate
     or root=="Leatrix" and _G.LeaPlusDB or root=="Plumber" and _G.PlumberDB
   if type(db)~="table" then return nil end
   if root=="EnhanceQoL" and key=="showMissingEnchantOverlayOnCharframe" then
-    -- The overlay style defaults on, but does nothing unless character-frame
-    -- enchant display is enabled. Inspect-frame options do not affect our panel.
+    -- Report an overlay overlap only when character-frame enchant display is
+    -- active; inspect-frame preferences do not control this panel.
     local display=db.charDisplayOptions
     local enchants=type(display)=="table" and display.enchants==true
       or display==nil and db.showEnchantOnCharframe==true
@@ -35,7 +36,7 @@ local function Setting(root,key)
   local value=db[key]
   if value==true or value=="On" then return true end
   if value==false or value=="Off" then return false end
-  return nil -- An absent saved value can mean a source addon's default.
+  return nil -- Resolve missing values through the source addon's default.
 end
 local function Active()
   return core.InventoryManager and core.InventoryManager:IsEnabled()

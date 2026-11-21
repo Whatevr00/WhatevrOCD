@@ -1,3 +1,4 @@
+-- Toggle simulated crafting inputs without changing the real transaction.
 ---@class Addon
 local Addon = select(2, ...)
 local GUI, Util = Addon.GUI, Addon.Util
@@ -34,9 +35,7 @@ function Self:UpdateExperimentBox()
     self.experimentBox:SetChecked(Addon.enabled)
 end
 
----------------------------------------
---             Events
----------------------------------------
+-- Events
 
 function Self:OnRefresh()
     if self.form:IsVisible() then return end

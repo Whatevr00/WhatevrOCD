@@ -430,11 +430,12 @@ for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "ACTIVE_TALENT
   Emit(event, event == "ACTIONBAR_SLOT_CHANGED" and 1 or "player"); Flush()
 end
 core.slash.barprofiles("barprofiles follow"); Flush()
-Check(mutations == loginMutations and bindingWrites == loginBindings and creationCount == loginCreations
-  and slots[1].id == 100 and slots[7].id == 600 and GetCurrentBindingSet() == 1,
-  "login, loading, talent, macro, binding, spell and pet events must not apply an alt's setup, even with a legacy follow setting")
-Check(NoAltRestoreState() and profiles:GetStatus():find("manual apply", 1, true),
-  "alts must report manual application without creating an automatic restore backup")
+Check(mutations == loginMutations and bindingWrites > loginBindings and creationCount == loginCreations
+  and slots[1].id == 100 and slots[7].id == 600 and GetCurrentBindingSet() == 2
+  and activeBindings["0:PAD1"] == "ACTIONBUTTON1" and activeBindings["0:F"] == "MACRO 1",
+  "login must load the main's spec bindings on an alt without copying its bars or macros")
+Check(NoAltRestoreState() and profiles:GetStatus():find("alt", 1, true),
+  "alts must report their role without creating an automatic restore backup")
 buttons["Apply This Spec's Backup"]()
 ChoosePopup("keep")
 Check(slots[1].id == 102 and slots[2].kind == "macro" and slots[2].id == 1, "a matching alt must receive the main's bars and shared macro reference")
@@ -710,7 +711,7 @@ do
 end
 
 -- Main keybinds are independent per spec and load before automatic capture.
--- Alt restoration remains manual even for a character that is a main elsewhere.
+-- Bars/macros remain manual even for a character that is a main elsewhere.
 do
   specID = 250
   Switch("main", { [1] = { kind = "spell", id = 100 } })
@@ -786,13 +787,108 @@ do
   local beforeAltEdits = mutations
   SetBinding("K", "LOCAL_ALT_SPEC", 0); Flush()
   Check(activeBindings["0:K"] == "LOCAL_ALT_SPEC" and mutations == beforeAltEdits,
-    "a main character's non-source spec must still behave as a manual-only alt")
+    "local edits in a main character's alt spec must stay local without restoring bars")
   specID = 251; Emit("PLAYER_SPECIALIZATION_CHANGED", "player"); Flush()
   Check(activeBindings["0:K"] ~= "LOCAL_ALT_SPEC", "returning from an alt spec must reload the character's main-spec bindings")
   mainBlood.source, mainBlood.current = bloodSource, bloodSnapshot
   Check(Count(accountBindings) == Count(sharedBefore), "main spec switching must retain shared account keybinds")
   for key, command in pairs(sharedBefore) do Check(accountBindings[key] == command, "main spec switching must never edit shared account bindings") end
   specID = 250; Emit("PLAYER_SPECIALIZATION_CHANGED", "player"); Flush()
+end
+
+-- Alts consume per-spec main keybinds one way, independently of manual bars.
+do
+  local records=WhatevrOCDDB.actionBarProfiles.classes[6]
+  local blood,frost=records[250],records[251]
+  local oldBlood,oldFrost,oldBloodHistory=blood.current,frost.current,Copy(blood.history)
+  local oldOtherMacros,oldAccount=Copy(characters.other.macros),Copy(accountMacros)
+  local oldSources={blood=Copy(blood.source),frost=Copy(frost.source)}
+  blood.source.enabled,blood.source.selected=true,true
+  frost.source.enabled,frost.source.selected=true,true
+  blood.current,frost.current=Copy(oldBlood),Copy(oldFrost)
+  blood.current.bindings={
+    ["0:K"]={key="K",context=0,command="BLOOD_ALT_KEY"},
+    ["0:SHIFT-K"]={key="SHIFT-K",context=0,command="BLOOD_ALT_KEY"},
+    ["0:PAD1"]={key="PAD1",context=0,command="ACTIONBUTTON1"},
+    ["1:R"]={key="R",context=1,command="HOUSING"},
+  }
+  frost.current.bindings={["0:K"]={key="K",context=0,command="FROST_ALT_KEY"}}
+  local sourceBlood,sourceFrost=blood.current,frost.current
+  specID=250;characters.other.selected=1
+  local beforeBars,beforeMacros=mutations,creationCount
+  Switch("other",{[1]={kind="spell",id=101}})
+  Check(GetCurrentBindingSet()==2 and activeBindings["0:K"]=="BLOOD_ALT_KEY" and activeBindings["0:SHIFT-K"]=="BLOOD_ALT_KEY"
+    and activeBindings["0:PAD1"]=="ACTIONBUTTON1" and activeBindings["1:R"]=="HOUSING",
+    "alt login must consume the matching main's complete spec bindings, including secondary, gamepad and contextual keys")
+  Check(slots[1].id==101 and mutations==beforeBars and creationCount==beforeMacros and NoAltRestoreState(),
+    "automatic alt keybind loading must not apply bars, copy macros or save an alt backup")
+  SetBinding("K","LOCAL_ALT_EDIT",0)
+  for _,event in ipairs({"UPDATE_BINDINGS","UPDATE_MACROS","SPELLS_CHANGED","PLAYER_TALENT_UPDATE","PLAYER_ENTERING_WORLD"}) do Emit(event);Flush() end
+  Check(activeBindings["0:K"]=="LOCAL_ALT_EDIT" and not profiles:Capture() and not profiles:Capture(true),
+    "same-spec alt edits must remain local and may never be captured into the source")
+  Emit("PLAYER_LOGOUT")
+  Check(blood.current==sourceBlood and frost.current==sourceFrost,"alt edits and logout must never replace either main snapshot")
+  specID=251;Emit("PLAYER_SPECIALIZATION_CHANGED","player");Flush()
+  Check(activeBindings["0:K"]=="FROST_ALT_KEY" and activeBindings["0:SHIFT-K"]==nil and slots[1].id==101,
+    "alt spec changes must load the incoming main's bindings and clear stale outgoing keys without restoring bars")
+  SetBinding("K","LOCAL_FROST_EDIT",0)
+  specID=250;Emit("PLAYER_SPECIALIZATION_CHANGED","player");Flush()
+  Check(activeBindings["0:K"]=="BLOOD_ALT_KEY" and frost.current==sourceFrost,"returning to an alt spec must reload its main's keys without two-way syncing edits")
+  SetBinding("K","LOCAL_RELOAD_EDIT",0);Switch("other",{[1]={kind="spell",id=101}})
+  Check(activeBindings["0:K"]=="BLOOD_ALT_KEY" and blood.current==sourceBlood,"an alt reload must take the main's keys again instead of publishing the alt's edits")
+
+  -- A real source edit is published, then consumed on the alt's next login.
+  Switch("main",{[1]={kind="spell",id=100}})
+  SetBinding("K","PUBLISHED_BY_MAIN",0)
+  local published=blood.current
+  Check(published.bindings["0:K"].command=="PUBLISHED_BY_MAIN","the designated main must continue publishing its own keybind edits")
+  Switch("other",{[1]={kind="spell",id=101}})
+  Check(activeBindings["0:K"]=="PUBLISHED_BY_MAIN" and blood.current==published,"an alt must consume the latest published main keybinds")
+
+  -- Missing directly-bound macros do not trigger automatic macro copying or
+  -- prevent ordinary keys from loading. Preserve the visible key, not a
+  -- dormant character binding, when switching away from account bindings.
+  published.macros[120]={scope="account",name="Deferred Alt Macro",body="/say deferred alt binding",icon=19}
+  published.bindings["0:M"]={key="M",context=0,command="MACRO 120",macro=120}
+  published.bindings["0:N"]={key="N",context=0,command="MACRO 120",macro=120}
+  characters.other.selected=1;characters.other.bindings["0:M"]="DORMANT_M"
+  characters.other.bindings["0:N"]="DORMANT_N"
+  accountBindings["0:M"]="LOCAL_M"
+  beforeMacros=creationCount;Switch("other",{[1]={kind="spell",id=101}})
+  Check(activeBindings["0:K"]=="PUBLISHED_BY_MAIN" and activeBindings["0:M"]=="LOCAL_M" and activeBindings["0:N"]==nil and profiles.issues.altBindings
+    and profiles:CanApply() and creationCount==beforeMacros and blood.current==published,
+    "missing macro keys must preserve their active local binding while other spec keys load and manual apply stays available")
+  accountMacros[96]={name="Deferred Alt Macro",body="/say deferred alt binding",icon=19}
+  Switch("other",{[1]={kind="spell",id=101}})
+  Check(activeBindings["0:M"]=="MACRO 96" and not profiles.issues.altBindings and creationCount==beforeMacros,
+    "automatic alt keybind loading must reuse a matching account macro at its current index")
+
+  failSave=true;Switch("other",{[1]={kind="spell",id=101}})
+  Check(profiles.issues.altBindings and profiles:CanApply() and blood.current==published,"a failed alt keybind save must report the failure without blocking manual setup or changing the main")
+  failSave=false;Emit("PLAYER_REGEN_ENABLED");Flush()
+  Check(not profiles.issues.altBindings and activeBindings["0:K"]=="PUBLISHED_BY_MAIN","a safe-state retry must finish a failed alt keybind load")
+  local beforeWrites=bindingWrites
+  combat=true;Switch("other",{[1]={kind="spell",id=101}})
+  Check(bindingWrites==beforeWrites,"automatic alt keybind loading must wait for combat to end")
+  combat=false;Emit("PLAYER_REGEN_ENABLED");Flush()
+  Check(activeBindings["0:K"]=="PUBLISHED_BY_MAIN" and blood.current==published,"leaving combat may load the main's bindings without publishing destination state")
+  beforeWrites=bindingWrites;cursor={kind="item",id=987};Switch("other",{[1]={kind="spell",id=101}})
+  Check(bindingWrites==beforeWrites and cursor.id==987,"automatic alt loading must preserve a busy cursor")
+  cursor=nil;Emit("CURSOR_CHANGED");Flush()
+  Check(activeBindings["0:K"]=="PUBLISHED_BY_MAIN" and NoAltRestoreState(),"an empty cursor must allow the deferred one-way keybind load")
+  accountBindings["0:M"]=nil
+  for key,command in pairs(originalAccount) do Check(accountBindings[key]==command,"automatic alt loads must never rewrite shared account bindings") end
+
+  beforeWrites=bindingWrites;blood.current=nil
+  Switch("other",{[1]={kind="spell",id=101}})
+  Check(bindingWrites==beforeWrites,"an alt with no main backup must retain its local bindings")
+  blood.current=published;blood.source.enabled=false
+  Switch("other",{[1]={kind="spell",id=101}})
+  Check(bindingWrites==beforeWrites,"a paused source assignment must not trigger automatic keybind writes")
+  blood.current,frost.current,blood.history=oldBlood,oldFrost,oldBloodHistory
+  blood.source,frost.source=oldSources.blood,oldSources.frost
+  characters.other.macros,accountMacros=oldOtherMacros,oldAccount
+  specID=250;Switch("main",{[1]={kind="spell",id=100}})
 end
 
 -- Migration captures the old addon's live setup explicitly, without competing
@@ -992,7 +1088,7 @@ do
   local originalMacros, originalAccount = Copy(characters.other.macros), Copy(accountMacros)
   characters.other.selected = 1
   characters.other.bindings = { ["0:Q"] = "MACRO 121", ["0:LOCAL"] = "LOCAL_BINDING" }
-  -- Loading old character data removes saved alt setups without touching live state.
+  -- Loading removes old alt setups while only the new binding loader may apply.
   characters.other.db.actionBarProfiles.backups = { [250] = { macros = Copy(originalMacros), bindings = Copy(characters.other.bindings) } }
   characters.other.db.actionBarProfiles.lastApplied = { [250] = 99 }
   characters.other.db.actionBarProfiles.lastOperation = { [250] = "all" }
@@ -1001,8 +1097,8 @@ do
   Switch("other", { [1] = { kind = "spell", id = 100 }, [2] = { kind = "macro", id = 121 },
     [3] = { kind = "spell", id = 101 }, [4] = { kind = "macro", id = 122 }, [6] = { kind = "macro", id = 150 } })
   Check(NoAltRestoreState() and SameCollection(characters.other.macros, originalMacros)
-    and slots[2].id == 121 and characters.other.bindings["0:Q"] == "MACRO 121" and GetCurrentBindingSet() == 1,
-    "old alt restore data must be removed on load without changing live macros, bars or bindings")
+    and slots[2].id == 121 and GetCurrentBindingSet() == 2,
+    "old alt restore data must be removed on load without changing macros or bars; spec bindings use character scope")
   local beforeDeletes, beforeCreates, beforeBars, beforeBindings = macroDeletions, creationCount, mutations, bindingWrites
   buttons["Apply This Spec's Backup"]()
   Check(shownPopup and shownPopup.message:find("30", 1, true) and shownPopup.message:find("all 5", 1, true)
@@ -1099,8 +1195,10 @@ do
     [49]={kind="spell",id=100},[50]={kind="spell",id=100},[60]={kind="spell",id=100},
     [61]={kind="spell",id=100},[62]={kind="spell",id=100},[72]={kind="spell",id=100},[73]={kind="spell",id=100},[144]={kind="spell",id=100},
     [145]={kind="spell",id=100},[146]={kind="item",id=600},[156]={kind="spell",id=100},[157]={kind="spell",id=100},[180]={kind="spell",id=100}})
+  -- Make a local edit after the automatic login load to isolate button scope.
+  characters.other.bindings={["0:Q"]="LOCAL_ALT_BINDING"};LoadBindings(1);Flush()
   local writes,deletions,accountCount=bindingWrites,macroDeletions,Count(accountMacros)
-  buttons["Apply This Spec's Main Action Bars"]()
+  buttons["Apply Spec's Main Bars"]()
   Check(not shownPopup and not next(profiles.issues) and slots[1].id==102 and slots[12].id==103
     and slots[49].id==103 and slots[60].id==101 and slots[61].id==102 and slots[72].id==103
     and slots[50]==nil and slots[62]==nil and slots[145].id==101 and slots[156].id==102 and slots[146]==nil,
@@ -1112,7 +1210,7 @@ do
     and NoAltRestoreState(),"partial bar application must not apply keybinds or save the alt's setup")
 
   local currentBars,beforeBars=Copy(slots),mutations
-  buttons["Apply This Spec's Macros"]();ChoosePopup("keep")
+  buttons["Apply Class Macros"]();ChoosePopup("keep")
   Check(not next(profiles.issues) and Count(characters.other.macros)==2 and mutations==beforeBars
     and bindingWrites==writes and GetCurrentBindingSet()==1 and Count(accountMacros)==accountCount and NoAltRestoreState(),
     "macros-only Keep Existing must add unused saved character macros without applying bars, bindings or account macros")
@@ -1120,7 +1218,7 @@ do
   for slot,action in pairs(currentBars) do Check(slots[slot].kind==action.kind and slots[slot].id==action.id,"macros-only must preserve each existing action") end
   characters.other.macros[123]={name="Local Extra",icon=9,body="/say old local"}
   local beforeReplacement=mutations
-  buttons["Apply This Spec's Macros"]()
+  buttons["Apply Class Macros"]()
   Check(shownPopup.message:find("clears their old buttons",1,true),"the macro-only replacement prompt must explain native macro-button removal")
   ChoosePopup("replace")
   Check(Count(characters.other.macros)==2 and slots[6]==nil and slots[1].id==102 and slots[145].id==101
@@ -1330,6 +1428,7 @@ do
   StaticPopupDialogs[stale.which].OnAccept(stale,stale.data)
   Check(mutations==before,"a stale confirmation must not clear a different spec")
   specID=250;Emit("PLAYER_SPECIALIZATION_CHANGED","player");Flush()
+  writes=bindingWrites -- Spec transitions load keybinds independently of Clear.
   local hasAction=C_ActionBar.HasAction
   C_ActionBar.HasAction=function(slot) if slot==180 then error("unreadable occupancy") end;return hasAction(slot) end
   Check(not profiles:Clear("bars") and mutations==before,"unreadable slot occupancy must reject clearing before its first mutation")
@@ -1364,6 +1463,7 @@ do
   local shared=Copy(accountBindings)
   characters.other.selected=1;characters.other.bindings={["0:Q"]="DORMANT_CHARACTER_CONTROL"}
   Switch("other",{[1]={kind="spell",id=100}})
+  characters.other.bindings={["0:Q"]="DORMANT_CHARACTER_CONTROL"};LoadBindings(1);Flush()
   local before=bindingWrites
   buttons["Clear All Keybinds"]();ChoosePopup("cancel")
   Check(bindingWrites==before and GetCurrentBindingSet()==1,"canceling keybind clearing must preserve bindings and the selected set")
@@ -1458,7 +1558,7 @@ do
   Switch("other",{[1]={kind="spell",id=100}})
   local savedTalents=template.talents
   template.talents=nil
-  Check(not buttonEnabled["Apply Talents Loadout"]() and not profiles:ApplyTalentsLoadout(),
+  Check(not buttonEnabled["Apply Talents"]() and not profiles:ApplyTalentsLoadout(),
     "old backups must request a fresh main capture before enabling talent import")
   Check(profiles:Apply() and imports==0 and loads==0,"full restore must keep working with an older backup without talents")
   template.talents=savedTalents
@@ -1468,7 +1568,7 @@ do
   Check(not profiles:CanApplyTalents() and profiles:Apply() and imports==0,
     "malformed optional talent data must disable talent import without blocking the normal full restore")
   template.talents=savedTalents
-  Check(buttonEnabled["Apply Talents Loadout"](),"a matching alt with a talent backup must have an enabled standalone button")
+  Check(buttonEnabled["Apply Talents"](),"a matching alt with a talent backup must have an enabled standalone button")
   local beforeBars,beforeBindings,beforeCreates=mutations,bindingWrites,creationCount
   combat=true;Check(not profiles:ApplyTalentsLoadout() and imports==0,"combat must block talent imports");combat=false
   cursor={kind="item",id=987}
@@ -1487,12 +1587,12 @@ do
     "a full loadout list must produce a diagnostic without deleting or overwriting a loadout");capacity=true
   rejectImport=true
   Check(not profiles:ApplyTalentsLoadout() and imports==1 and profiles.issues.talentsApply,"a rejected native import must be reported");rejectImport=false
-  buttons["Apply Talents Loadout"]()
-  Check(imports==2 and requested=="BLOOD2" and not buttonEnabled["Apply Talents Loadout"](),
+  buttons["Apply Talents"]()
+  Check(imports==2 and requested=="BLOOD2" and not buttonEnabled["Apply Talents"](),
     "the standalone button must import the backed-up build and disable itself during native application")
   Check(not profiles:ApplyTalentsLoadout() and imports==2,"repeated clicks during import must not create duplicate loadouts")
   exports[102]=requested;Emit("TRAIT_CONFIG_UPDATED",102);Flush()
-  Check(buttonEnabled["Apply Talents Loadout"]() and not profiles.issues.talentsApply and record.current==template
+  Check(buttonEnabled["Apply Talents"]() and not profiles.issues.talentsApply and record.current==template
     and NoAltRestoreState() and mutations==beforeBars and bindingWrites==beforeBindings and creationCount==beforeCreates,
     "completing a talent import must leave addon bars, macros, keybinds and source ownership alone without backing up the alt")
   Check(profiles:ApplyTalentsLoadout() and imports==2 and loads==0,"an already matching active build must not be imported again")
@@ -1508,7 +1608,7 @@ do
   configs={};capacity=true
   Check(profiles:ApplyTalentsLoadout(),"an explicit import must be available after freeing capacity")
   Emit("CONFIG_COMMIT_FAILED",102)
-  Check(profiles.issues.talentsApply:find("failed",1,true) and buttonEnabled["Apply Talents Loadout"](),
+  Check(profiles.issues.talentsApply:find("failed",1,true) and buttonEnabled["Apply Talents"](),
     "a failed native commit must end the operation and re-enable explicit retry")
   local calls=imports
   Check(profiles:ApplyTalentsLoadout(),"an accepted import must be verified until completion or timeout")
@@ -1521,7 +1621,7 @@ do
     "an incomplete native import must time out without retrying protected writes or polling indefinitely")
   Check(profiles:ApplyTalentsLoadout(),"another explicit click may retry a timed-out import")
   specID=251;Emit("PLAYER_SPECIALIZATION_CHANGED","player");Flush()
-  Check(profiles.issues.talentsApply and not buttonEnabled["Apply Talents Loadout"](),
+  Check(profiles.issues.talentsApply and not buttonEnabled["Apply Talents"](),
     "switching specs must stop monitoring the old import and use only the new spec's backup")
   specID=250;Emit("PLAYER_SPECIALIZATION_CHANGED","player");Flush()
   Check(profiles:ApplyTalentsLoadout(),"returning to the original spec must allow a fresh explicit import")
@@ -1540,6 +1640,293 @@ do
     "a newly assigned main with unapplied edits must not copy talent data from the previous source")
   staged=false;specID=250
   C_ClassTalents,C_Traits,PlayerSpellsUtil,PlayerSpellsFrame=oldClassTalents,oldTraits,oldUtil,oldFrame
+  Switch("main",{[1]={kind="spell",id=100}})
+end
+
+-- Login/reload talent notices are max-level, read-only and once per session.
+do
+  local oldClass,oldTraits,oldLevel,oldMaximum=C_ClassTalents,C_Traits,UnitLevel,GetMaxLevelForLatestExpansion
+  local oldUtil,oldLoader=PlayerSpellsUtil,C_AddOns.LoadAddOn
+  local record=WhatevrOCDDB.actionBarProfiles.classes[6][250]
+  local savedTalents,savedGUID=record.current.talents,record.current.guid
+  record.current.talents="BACKUPBUILD"
+  local level,maximum,current=90,90,"DIFFERENTBUILD"
+  local staged,failExport,delayed=false,false,0
+  local exports,uiWrites=0,0
+  UnitLevel=function(unit) Check(unit=="player","talent notices must check the player's real level");return level end
+  GetMaxLevelForLatestExpansion=function() return maximum end
+  C_ClassTalents={GetActiveConfigID=function() return 100+specID end}
+  C_Traits={ConfigHasStagedChanges=function() return staged end,
+    GenerateImportString=function()
+      exports=exports+1
+      if failExport then error("talents unavailable") end
+      if delayed>0 then delayed=delayed-1;return nil end
+      return current
+    end}
+  PlayerSpellsUtil={OpenToClassTalentsTab=function() uiWrites=uiWrites+1;error("a notice must not open talents") end}
+  C_AddOns.LoadAddOn=function() uiWrites=uiWrites+1;error("a notice must not load native UI") end
+  local function Login(initial,reloading)
+    specID=250;Switch("alt",{[1]={kind="spell",id=101}})
+    local count=#errors
+    Emit("PLAYER_ENTERING_WORLD",initial,reloading);Flush()
+    return count
+  end
+  specID=250;Switch("alt",{[1]={kind="spell",id=101}})
+  local baseline=#errors
+  local source=record.current
+  local beforeBars,beforeBindings,beforeMacros=mutations,bindingWrites,creationCount
+  Emit("PLAYER_LOGIN");Emit("PLAYER_ENTERING_WORLD",true,false);Flush()
+  Check(#errors==baseline+1 and errors[#errors]=="Your talents do not match the spec backup.",
+    "a max-level login must print the requested notice once for a different applied build")
+  Check(record.current==source and source.talents=="BACKUPBUILD" and mutations==beforeBars and bindingWrites==beforeBindings
+    and creationCount==beforeMacros and uiWrites==0,"talent comparison must not import, open UI, change bindings/bars/macros or update the source")
+  Emit("PLAYER_ENTERING_WORLD",true,false);Emit("PLAYER_ENTERING_WORLD",false,false)
+  Emit("TRAIT_CONFIG_UPDATED");Flush()
+  specID=251;Emit("PLAYER_SPECIALIZATION_CHANGED","player");Flush()
+  Check(#errors==baseline+1,"duplicate startup events, zoning, talent edits and spec changes must not repeat the login notice")
+
+  baseline=Login(false,true)
+  Check(#errors==baseline+1,"a UI reload must check talents even if PLAYER_LOGIN was already missed")
+  current="BACKUPBUILD";baseline=Login(true,false)
+  Check(#errors==baseline,"matching talent builds must remain silent")
+  current="DIFFERENTBUILD";Emit("TRAIT_CONFIG_UPDATED");Flush()
+  Check(#errors==baseline,"editing talents later in the session must not trigger a login warning")
+  level=89;baseline=Login(true,false)
+  Check(#errors==baseline,"characters below the level cap must not receive talent mismatch notices")
+  level=90;Emit("PLAYER_LEVEL_UP",90);Flush()
+  Check(#errors==baseline,"reaching max level later must not start a login check")
+  level,maximum=100,100;baseline=Login(false,true)
+  Check(#errors==baseline+1,"the level cap must come from the current expansion API rather than a hardcoded level")
+  level,maximum=90,nil;baseline=Login(true,false)
+  Check(#errors==baseline and not next(timers),"an unknown level cap must finish bounded retries silently")
+  maximum=90;record.current.talents=nil;baseline=Login(true,false)
+  Check(#errors==baseline,"a backup without talents must not produce a mismatch notice")
+  record.current.talents="BACKUPBUILD";record.current.guid="Player-foreign";baseline=Login(true,false)
+  Check(#errors==baseline,"a stale snapshot from another source must not be compared")
+  record.current.guid=savedGUID
+  delayed=2;baseline=Login(true,false)
+  Check(#errors==baseline+1 and delayed==0,"login comparison must retry while the active talent export is loading")
+  failExport=true;local beforeExports=exports;baseline=Login(true,false)
+  Check(#errors==baseline and exports>beforeExports and exports-beforeExports<50 and not next(timers),
+    "persistently unavailable talents must finish bounded retries without a false warning or idle polling")
+  failExport=false;staged=true;baseline=Login(true,false)
+  Check(#errors==baseline and not next(timers),"unapplied talent edits must not be compared as the active build")
+  staged=false
+  specID=250;Switch("alt",{[1]={kind="spell",id=101}});baseline=#errors
+  Emit("PLAYER_LOGIN");specID=251;Emit("PLAYER_SPECIALIZATION_CHANGED","player");Flush()
+  Check(#errors==baseline,"a queued login notice must not warn about a different spec after a transition")
+  specID=250;Switch("alt",{[1]={kind="spell",id=101}});baseline=#errors
+  Emit("PLAYER_LOGIN")
+  local stale=timers["actionBarProfiles.talentNotice.check"]
+  module:OnDisable();if stale then stale.callback() end;Flush()
+  Check(#errors==baseline and not next(timers),"disabling must cancel pending and stale talent notice callbacks")
+  module:OnEnable();Flush();Emit("PLAYER_ENTERING_WORLD",false,false);Flush()
+  Check(#errors==baseline,"enabling during an existing session or zoning must not start a login notice")
+  Emit("PLAYER_LOGIN");settings.WHATEVROCD_ACTION_PROFILES.set(false);Flush()
+  Check(#errors==baseline and not next(timers),"disabling the settings checkbox must cancel queued notices too")
+  settings.WHATEVROCD_ACTION_PROFILES.set(true);Flush()
+  Check(uiWrites==0,"all talent-notice paths must remain read-only without loading talent UI")
+  record.current.talents=savedTalents;record.current.guid=savedGUID
+  C_ClassTalents,C_Traits,UnitLevel,GetMaxLevelForLatestExpansion=oldClass,oldTraits,oldLevel,oldMaximum
+  PlayerSpellsUtil,C_AddOns.LoadAddOn=oldUtil,oldLoader
+  specID=250;Switch("main",{[1]={kind="spell",id=100}})
+end
+
+-- CDM backup must not enter native Lua getters or refresh live viewers.
+-- Apply writes an isolated native-format bank and reloads before using it.
+do
+  local oldSettings,oldAPI,oldEncoding,oldRegistry,oldReload=CooldownViewerSettings,C_CooldownViewer,C_EncodingUtil,EventRegistry,ReloadUI
+  local oldLoader,oldCompression=C_AddOns.LoadAddOn,Enum.CompressionMethod
+  local function Layout(id,tag,first)
+    return {layoutID=id,layoutName="Personal "..id,classAndSpecTag=tag,
+      orderedCooldownIDs={first,first+1},cooldownInfo={[first]={category=1,alerts={{event=1,soundID=42}}}},
+      hiddenGroupBuffs={[42]=true},groupBuffVisualAlerts={[42]={{event=2,color={r=1,g=0,b=0}}}}}
+  end
+  -- Native save-format fixtures, including a different spec that must survive.
+  local function Bank(first,second)
+    return {[1]=5,[2]={[61]=10,[62]=20},[4]={[10]="Personal 10",[20]="Personal 20"},[3]={
+      [61]={[10]={[1]={first,first+1},[2]={[1]={first}},[3]={[first]={{event=1,soundID=42}}},
+        [4]={[42]=true},[5]={[42]={{event=2,color={r=1,g=0,b=0}}}}}},
+      [62]={[20]={[1]={second,second+1},[2]={[1]={second}},[3]={[second]={{event=1,soundID=42}}}}}}}
+  end
+  local stores={main={layouts={[10]=Layout(10,61,101),[20]=Layout(20,62,201)},active={[61]=10,[62]=20}},
+    other={layouts={[10]=Layout(10,61,301),[20]=Layout(20,62,401)},active={[61]=10,[62]=20}}}
+  local function Store() return stores[player] end
+  local function Tag() return 60+GetSpecialization() end
+  local writes,reloads,nativeCalls,loads=0,0,0,0
+  local failSet,badReadback,failEncode,shown=false,false,false,false
+  local wire,sequence={},0
+  local function Encode(bank)
+    sequence=sequence+1;local token="bank"..sequence;wire[token]=Copy(bank);return "1|"..token
+  end
+  local function Decode(serialized) return Copy(wire[serialized:sub(3)]) end
+  stores.main.saved=Encode(Bank(101,201));stores.other.saved=Encode(Bank(301,401))
+  Enum.CompressionMethod={Deflate=1}
+  C_EncodingUtil={
+    DecodeBase64=function(token) Check(wire[token],"native bank must use encoding 1");return token end,
+    DecompressString=function(token,method) Check(method==1,"native deflate decoding is required");return token end,
+    DeserializeCBOR=function(token) return Copy(wire[token]) end,
+    SerializeCBOR=function(bank) if failEncode then return nil end;return Encode(bank):sub(3) end,
+    CompressString=function(token,method) Check(method==1,"native deflate encoding is required");return token end,
+    EncodeBase64=function(token) return token end,
+  }
+  C_CooldownViewer={GetLayoutData=function() return Store().saved end,
+    SetLayoutData=function(value)
+      if failSet then error("native save rejected") end
+      writes=writes+1;Store().saved=badReadback and "1|discarded" or value
+    end}
+  ReloadUI=function() reloads=reloads+1 end
+  local function Poison(_,key)
+    if type(key)=="string" and key:match("^[A-Z]") then
+      return function() nativeCalls=nativeCalls+1;error("unsafe native CDM method: "..key) end
+    end
+  end
+  local provider=setmetatable({}, {__index=Poison})
+  local settingsUI=setmetatable({dataProvider=provider,IsShown=function() return shown end},{__index=Poison})
+  for _,store in pairs(stores) do
+    store.manager=setmetatable({layouts=store.layouts,lastActiveLayoutIDsPerSpec=store.active,hasPendingChanges=false}, {__index=Poison})
+  end
+  local function ReadyNative(who)
+    local store=stores[who]
+    store.manager.currentSpecTag=Tag();store.manager.activeLayoutID=store.active[Tag()]~=0 and store.active[Tag()] or nil
+    settingsUI.layoutManager=store.manager
+  end
+  local function NativeSwitch(who)
+    ReadyNative(who);Switch(who,{[1]={kind="spell",id=100}})
+  end
+  local function FinishReload()
+    -- Only the native startup, simulated here, recreates the live graph.
+    local store=Store();local bank=Decode(store.saved)
+    store.layouts={};store.active=Copy(bank[2])
+    for tag,layouts in pairs(bank[3] or {}) do for id,saved in pairs(layouts) do
+      local layout={layoutID=id,layoutName=bank[4][id],classAndSpecTag=tag,orderedCooldownIDs=Copy(saved[1]),
+        hiddenGroupBuffs=Copy(saved[4]),groupBuffVisualAlerts=Copy(saved[5])}
+      for category,ids in pairs(saved[2] or {}) do for _,cooldownID in ipairs(ids) do
+        layout.cooldownInfo=layout.cooldownInfo or {};layout.cooldownInfo[cooldownID]={category=category}
+      end end
+      for cooldownID,alerts in pairs(saved[3] or {}) do
+        layout.cooldownInfo=layout.cooldownInfo or {};layout.cooldownInfo[cooldownID]=layout.cooldownInfo[cooldownID] or {}
+        layout.cooldownInfo[cooldownID].alerts=Copy(alerts)
+      end
+      store.layouts[id]=layout
+    end end
+    store.manager.layouts=store.layouts;store.manager.lastActiveLayoutIDsPerSpec=store.active
+    ReadyNative(player);Emit("PLAYER_ENTERING_WORLD");Flush()
+  end
+  local registry={callbacks={}}
+  function registry:RegisterCallback(event,callback,owner) self.callbacks[event]=self.callbacks[event] or {};self.callbacks[event][owner]=callback end
+  function registry:UnregisterCallback(event,owner) if self.callbacks[event] then self.callbacks[event][owner]=nil end end
+  function registry:Fire() for owner,callback in pairs(self.callbacks["CooldownViewerSettings.OnDataChanged"] or {}) do callback(owner) end end
+  EventRegistry,CooldownViewerSettings=registry,settingsUI
+  C_AddOns.LoadAddOn=function() loads=loads+1;error("backup must never load Blizzard's CDM UI from addon execution") end
+  specID=250;NativeSwitch("main")
+  local record=WhatevrOCDDB.actionBarProfiles.classes[6][250]
+  Check(record.current.cdm and record.current.cdm.layout.orderedCooldownIDs[1]==101 and nativeCalls==0,
+    "automatic source backup must use settled raw fields without native getter/cache/refresh calls")
+  local revision=record.current.revision
+  Check(profiles:Capture(true) and record.current.revision==revision,"unchanged CDM must not duplicate main history")
+  stores.main.layouts[10].cooldownInfo[101].alerts[1].soundID=99
+  Check(record.current.cdm.layout.cooldownInfo[101].alerts[1].soundID==42,"backups must not alias native layout tables")
+  registry:Fire();Flush()
+  Check(record.current.revision==revision+1 and record.current.cdm.layout.cooldownInfo[101].alerts[1].soundID==99,
+    "native source edits must publish automatically without invoking native refreshes")
+  stores.main.layouts[10].orderedCooldownIDs={102,101}
+  provider.layoutChangeUpdateQueued=true
+  Check(profiles:Capture(true) and record.current.cdm.layout.orderedCooldownIDs[1]==101,"queued spec changes must retain the previous CDM backup")
+  provider.layoutChangeUpdateQueued=nil;stores.main.manager.currentSpecTag=nil
+  Check(profiles:Capture(true) and record.current.cdm.layout.orderedCooldownIDs[1]==101 and stores.main.manager.currentSpecTag==nil,
+    "backup during spec changes must never populate Blizzard's lazy spec-tag cache")
+  stores.main.manager.currentSpecTag=62
+  Check(profiles:Capture(true) and record.current.cdm.specTag==61,"another spec's native state must never replace this spec's backup")
+  ReadyNative("main");Check(profiles:Capture(true) and record.current.cdm.layout.orderedCooldownIDs[1]==102,"settled data must capture normally")
+  CooldownViewerSettings=nil;Emit("PLAYER_LOGOUT");profiles:Capture(true)
+  Check(record.current.cdm.layout.orderedCooldownIDs[1]==102 and loads==0,"logout and manual backup must retain prior CDM without loading native UI")
+  CooldownViewerSettings=settingsUI
+  stores.main.manager.activeLayoutID=nil;stores.main.active[61]=0
+  Check(profiles:Capture(true) and record.current.cdm.isDefault,"native defaults must be backed up explicitly")
+  local defaultBackup=Copy(record.current.cdm)
+  stores.main.active[61]=10;ReadyNative("main");Check(profiles:Capture(true),"custom layouts must remain capturable after defaults")
+  local template,saved=record.current,record.current.cdm
+  characters.other.macros=Copy(characters.main.macros);NativeSwitch("other")
+  template.cdm=nil
+  Check(not buttonEnabled["Apply CDM"]() and not profiles:ApplyCDM() and profiles:Apply() and writes==0,"old snapshots must keep full restore available without CDM")
+  template.cdm={version=99}
+  Check(not profiles:CanApplyCDM() and profiles:Apply() and writes==0,"malformed optional CDM must not block full restore")
+  template.cdm=saved
+  Check(profiles:Apply() and profiles:Apply(nil,false,"bars") and profiles:Apply(nil,false,"macros") and writes==0,"only the standalone CDM action may write CDM")
+  Check(buttonEnabled["Apply CDM"](),"a matching alt must have the standalone button enabled")
+  combat=true;Check(not profiles:ApplyCDM() and writes==0,"combat must block CDM");combat=false
+  cursor={kind="item",id=987};Check(not profiles:ApplyCDM() and cursor.id==987 and writes==0,"CDM must preserve an occupied cursor");cursor=nil
+  provider.layoutChangeUpdateQueued=true;Check(not profiles:ApplyCDM() and writes==0,"queued native changes must block application");provider.layoutChangeUpdateQueued=nil
+  shown=true;Check(not profiles:ApplyCDM() and writes==0,"Blizzard settings must be closed before saving and reloading");shown=false
+  Store().manager.hasPendingChanges=true;Check(not profiles:ApplyCDM() and writes==0,"unsaved native edits must not be overwritten by a stale bank");Store().manager.hasPendingChanges=false
+  local goodBank=Store().saved
+  local future=Decode(goodBank);future[1]=99;Store().saved=Encode(future)
+  Check(not profiles:ApplyCDM() and writes==0,"unknown native save versions must not be rewritten");Store().saved=goodBank
+  Store().saved="broken"
+  Check(not profiles:ApplyCDM() and writes==0,"invalid native storage must be rejected before writing");Store().saved=goodBank
+  failEncode=true;Check(not profiles:ApplyCDM() and writes==0,"failed encoding must not change the native store");failEncode=false
+  failSet=true;Check(not profiles:ApplyCDM() and reloads==0 and profiles.issues.cdmApply,"failed native persistence must not reload or report success");failSet=false
+  buttons["Apply CDM"]()
+  Check(shownPopup and shownPopup.message:find("reload",1,true) and writes==0,"the button must explain and confirm its reload before writing")
+  ChoosePopup("cancel");Check(writes==0 and reloads==0,"Cancel must leave CDM unchanged")
+  Check(profiles:PromptCDM(),"a CDM confirmation must be available")
+  local stale=shownPopup;saved.layout.orderedCooldownIDs={101,102};ChoosePopup("keep")
+  Check(writes==0 and profiles.issues.cdmApply,"a changed backup must invalidate its pending confirmation")
+  saved.layout.orderedCooldownIDs={102,101}
+  local beforeBars,beforeBindings,beforeMacros=mutations,bindingWrites,creationCount
+  local live=Store().layouts[10];local liveOtherSpec=Store().layouts[20]
+  buttons["Apply CDM"]();ChoosePopup("keep")
+  local bank=Decode(Store().saved)
+  Check(writes==1 and reloads==1 and not profiles.issues.cdmApply and bank[2][61]==10 and bank[4][10]=="Personal 10"
+    and bank[3][61][10][1][1]==102 and bank[3][61][10][3][101][1].soundID==99,
+    "Apply must save the current layout ID/name with the main's order, categories and alerts")
+  Check(bank[3][61][10][4][42] and bank[3][61][10][5][42][1].event==2,"group-buff settings must survive native serialization")
+  Check(Store().layouts[10]==live and live.orderedCooldownIDs[1]==301 and Store().layouts[20]==liveOtherSpec and nativeCalls==0,
+    "application must not touch the live native layout graph or refresh protected viewers")
+  Check(bank[3][62][20][1][1]==401 and bank[2][62]==20 and bank[4][20]=="Personal 20" and saved.layout.orderedCooldownIDs[1]==102
+    and NoAltRestoreState() and mutations==beforeBars and bindingWrites==beforeBindings and creationCount==beforeMacros,
+    "application must preserve other specs, source data and unrelated components without an alt backup")
+  Check(not profiles:CanApplyCDM() and not profiles:ApplyCDM() and writes==1,"a pending reload must prevent repeated writes")
+  FinishReload()
+  Check(profiles:ApplyCDM() and writes==1 and reloads==1,"an identical applied layout must not duplicate, rewrite or reload")
+  local version4=Decode(Store().saved);version4[1]=4
+  version4[3][61][10][4]=nil;version4[3][61][10][5]=nil;Store().saved=Encode(version4)
+  Check(profiles:ApplyCDM() and writes==2 and Decode(Store().saved)[1]==5 and Decode(Store().saved)[3][61][10][4][42],
+    "version 4 banks must upgrade safely and identical live state must not hide unsaved storage differences")
+  FinishReload()
+  local stalePopupWrites=writes
+  Check(profiles:PromptCDM(),"CDM confirmation must open before a spec change")
+  local staleSpec=shownPopup
+  specID=251;Emit("PLAYER_SPECIALIZATION_CHANGED","player")
+  StaticPopupDialogs[staleSpec.which].OnAccept(staleSpec,staleSpec.data)
+  Check(writes==stalePopupWrites,"a spec change must invalidate the old CDM confirmation")
+  specID=250;ReadyNative(player);Emit("PLAYER_SPECIALIZATION_CHANGED","player");Flush()
+  template.cdm=defaultBackup;Check(profiles:ApplyCDM() and Decode(Store().saved)[2][61]==0,"default backups must activate defaults without deleting any layout")
+  FinishReload();template.cdm=saved
+  local full=Decode(Store().saved)
+  for id=21,23 do full[3][62][id]={[1]={401}};full[4][id]="Extra "..id end
+  Store().saved=Encode(full)
+  local beforeWrites=writes
+  Check(not profiles:ApplyCDM() and writes==beforeWrites,"a full native layout bank must not sacrifice another spec")
+  full[3][62][23]=nil;full[4][23]=nil;Store().saved=Encode(full)
+  Check(profiles:ApplyCDM() and Decode(Store().saved)[2][61]==23,"defaults must receive one new character layout when there is room")
+  FinishReload()
+  Store().layouts[Store().manager.activeLayoutID].orderedCooldownIDs={301}
+  badReadback=true;beforeWrites=writes;local beforeReloads=reloads
+  Check(not profiles:ApplyCDM() and writes==beforeWrites+1 and reloads==beforeReloads and profiles.issues.cdmApply:find("did not retain",1,true),
+    "failed native readback must not trigger reload or claim success")
+  badReadback=false;Store().saved=Encode(full)
+  local sourceRevision=record.current.revision;registry:Fire();Flush()
+  Check(record.current.revision==sourceRevision and Store().layouts[Store().manager.activeLayoutID].orderedCooldownIDs[1]==301,"alt CDM edits must never publish or automatically apply")
+  specID=251;NativeSwitch("main")
+  Check(profiles:AssignMain() and WhatevrOCDDB.actionBarProfiles.classes[6][251].current.cdm.specTag==62
+    and WhatevrOCDDB.actionBarProfiles.classes[6][251].current.cdm.layout.orderedCooldownIDs[1]==201 and record.current.cdm==saved,
+    "each designated main spec must retain its own CDM configuration")
+  module:OnDisable()
+  Check(not next(registry.callbacks["CooldownViewerSettings.OnDataChanged"]) and nativeCalls==0 and loads==0,"native UI methods and loading must stay unused for the entire lifecycle")
+  CooldownViewerSettings,C_CooldownViewer,C_EncodingUtil,EventRegistry,ReloadUI=oldSettings,oldAPI,oldEncoding,oldRegistry,oldReload
+  C_AddOns.LoadAddOn,Enum.CompressionMethod=oldLoader,oldCompression;specID=250
   Switch("main",{[1]={kind="spell",id=100}})
 end
 

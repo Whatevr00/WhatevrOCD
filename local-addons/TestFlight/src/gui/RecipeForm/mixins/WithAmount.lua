@@ -1,3 +1,4 @@
+-- Manage tracked crafting quantities through a form spinner.
 ---@class Addon
 local Addon = select(2, ...)
 local GUI, Orders, Recipes, Util = Addon.GUI, Addon.Orders, Addon.Recipes, Addon.Util
@@ -6,8 +7,6 @@ local GUI, Orders, Recipes, Util = Addon.GUI, Addon.Orders, Addon.Recipes, Addon
 ---@field amountSpinner NumericInputSpinner
 ---@field craftingRecipe? CraftingRecipeSchematic
 local Self = GUI.RecipeForm.WithAmount
-
--- Amount spinner
 
 ---@param frame NumericInputSpinner
 function Self:AmountSpinnerOnEnter(frame)
@@ -45,9 +44,7 @@ function Self:UpdateAmountSpinner()
     self.amountSpinner:SetValue(model and not model.isRecraft and Service:GetTrackedAmount(model) or 1)
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 function Self:OnTrackedUpdated()
     if not self.form:IsVisible() then return end

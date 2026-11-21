@@ -1,3 +1,4 @@
+-- Display crafting costs, profit, concentration, and stat details.
 ---@class Addon
 local Addon = select(2, ...)
 local C, GUI, Optimization, Prices, Recipes, Util = Addon.Constants, Addon.GUI, Addon.Optimization, Addon.Prices, Addon.Recipes, Addon.Util
@@ -102,7 +103,6 @@ function Self:ProfitStatLineOnEnter(line)
     GameTooltip_AddBlankLineToTooltip(GameTooltip)
     GameTooltip_AddNormalLine(GameTooltip, "Breakdown:")
 
-    -- Revenue
     GameTooltip_AddColoredDoubleLine(GameTooltip, order and "Commission" or "Sell price", Util:NumCurrencyString(revenue), HIGHLIGHT_FONT_COLOR, HIGHLIGHT_FONT_COLOR)
     if order and order.npcOrderRewards then
         GameTooltip_AddColoredDoubleLine(GameTooltip, "Rewards", Util:NumCurrencyString(rewards), HIGHLIGHT_FONT_COLOR, HIGHLIGHT_FONT_COLOR)
@@ -114,7 +114,6 @@ function Self:ProfitStatLineOnEnter(line)
         end
     end
 
-    -- Costs
     GameTooltip_AddColoredDoubleLine(GameTooltip, "Reagents", Util:NumCurrencyString(-reagentPrice), HIGHLIGHT_FONT_COLOR, HIGHLIGHT_FONT_COLOR)
     GameTooltip_AddColoredDoubleLine(GameTooltip, order and "Consortium cut" or "Auction fee", Util:NumCurrencyString(-traderCut), HIGHLIGHT_FONT_COLOR, HIGHLIGHT_FONT_COLOR)
 
@@ -245,7 +244,6 @@ function Self:DetailsSetStats(frame, operationInfo, supportsQualities, isGatheri
     local function applyExtra()
         if frame.recipeInfo == nil or ProfessionsUtil.IsCraftingMinimized() then return end
 
-        -- Cost
         local statLine = frame.statLinePool:Acquire() --[[@as RecipeStatLine]]
         statLine.layoutIndex = 1000
         statLine:SetLabel(COSTS_LABEL:gsub(":", ""))
@@ -253,17 +251,16 @@ function Self:DetailsSetStats(frame, operationInfo, supportsQualities, isGatheri
         statLine:SetScript("OnEnter", Util:FnBind(self.CostStatLineOnEnter, self))
         statLine:Show()
 
-        -- Profit
         local statLine = frame.statLinePool:Acquire() --[[@as RecipeStatLine]]
         statLine.layoutIndex = 1001
-        statLine:SetLabel("Profit") -- TODO
+        statLine:SetLabel("Profit")
         statLine.RightLabel:SetText(profit and Util:NumCurrencyString(profit) or "-")
         statLine:SetScript("OnEnter", Util:FnBind(self.ProfitStatLineOnEnter, self))
         statLine:Show()
 
         local op = self.operation
         if op then
-            -- Concentration cost and tooltip
+
             if frame.StatLines.ConcentrationStatLine:IsShown() then
                 if op:GetOperationInfo().concentrationCost == -1 then
                     frame.StatLines.ConcentrationStatLine.RightLabel:SetText("?")
@@ -272,7 +269,6 @@ function Self:DetailsSetStats(frame, operationInfo, supportsQualities, isGatheri
                 frame.StatLines.ConcentrationStatLine:SetScript("OnEnter", Util:FnBind(self.ConcentrationStatLineOnEnter, self))
             end
 
-            -- Stats tooltips
             for line in frame.statLinePool:EnumerateActive() do
                 local stat = line.LeftLabel:GetText()
                 if Util:OneOf(stat,  C.STATS.RC.NAME, C.STATS.MC.NAME, C.STATS.IG.NAME) then
@@ -280,7 +276,6 @@ function Self:DetailsSetStats(frame, operationInfo, supportsQualities, isGatheri
                 end
             end
         end
-
 
         frame.StatLines:Layout()
         frame:Layout()

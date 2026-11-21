@@ -1,9 +1,9 @@
--- Feature bundle. Sections keep independent local scopes and original load order.
+-- Bundled Masque skins and optional Blizzard action-button integration.
 
 do
   local function InitializeFeature(...)
 -- BEGIN FEATURE: WhatevrMasqueSkins.lua
--- WhatevrMasqueSkins.lua
+-- Register the bundled Masque skins when Masque is available.
 
 local addonName = ...
 local libraryRead, masque = pcall(function() return LibStub and LibStub("Masque", true) or nil end)
@@ -131,7 +131,7 @@ do
 -- BEGIN FEATURE: WhatevrMasqueBlizzardBars.lua
 -- Blizzard button support adapted from MasqueBlizzBars 12.1.5.0 by SimGuy.
 -- Copyright (c) 2022 - 2026 SimGuy. MIT: licenses/MasqueBlizzBars.txt.
--- Preserve the original Masque group namespace and static IDs for saved skins.
+-- Keep its Masque group namespace and IDs so existing saved skins still resolve.
 local _, core = ...
 local bridge = {}
 core.MasqueBlizzardBars = bridge
@@ -197,7 +197,7 @@ local function RefreshViewer(definition)
       local count = button.Count or (frame.ChargeCount and frame.ChargeCount.Current)
         or (definition.bar and button.Applications)
         or (frame.Applications and frame.Applications.Applications)
-      -- Masque discovers the existing Blizzard mask through this field.
+      -- Expose Blizzard's existing mask through the field Masque uses for discovery.
       if not button.IconMask and button.Icon.GetMaskTexture then
         button.IconMask = button.Icon:GetMaskTexture(1)
       end
@@ -213,7 +213,7 @@ local function RefreshViewer(definition)
       Hook(button, "SetSize", function()
         if not Blocked() then groups[id]:ReSkin(button) end
       end)
-      -- Match the skinned icon's mask when Blizzard refreshes range tinting.
+      -- Give the range overlay the same mask as its skinned icon.
       if frame.OutOfRange and button == frame then
         Hook(frame, "RefreshIconColor", function()
           if Blocked() then return end
@@ -232,8 +232,8 @@ local function RefreshViewer(definition)
 end
 local function RefreshFlyout()
   if Blocked() then return end
-  -- Buttons are allocated on demand. Scan allocated buttons instead of counting
-  -- known spells: a previously allocated button can be reused for another flyout.
+  -- Visit allocated flyout buttons because Blizzard reuses them across
+  -- flyouts; the known-spell count does not bound the allocated button pool.
   local index = 1
   while _G["SpellFlyoutPopupButton"..index] do
     Add("SpellFlyout", _G["SpellFlyoutPopupButton"..index])
@@ -285,7 +285,7 @@ end
 events:SetScript("OnEvent", function(_, event, _, state)
   if event == "ADDON_RESTRICTION_STATE_CHANGED" then restricted = state ~= 0 end
   if event == "PLAYER_LOGIN" then
-    -- Wait until every normal addon has loaded before choosing one owner.
+    -- Choose the Masque bridge owner after normal addon loading completes.
     if C_AddOns.IsAddOnLoaded("MasqueBlizzBars") then
       bridge.standaloneActive = true
       events:UnregisterAllEvents()

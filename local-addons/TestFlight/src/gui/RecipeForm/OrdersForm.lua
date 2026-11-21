@@ -1,6 +1,7 @@
+-- Integrate the crafter order form with allocation and order tracking.
 ---@class Addon
 local Addon = select(2, ...)
-local GUI, Optimization, Util = Addon.GUI, Addon.Optimization, Addon.Util
+local GUI, Util = Addon.GUI, Addon.Util
 local NS = GUI.RecipeForm
 
 ---@type GUI.RecipeForm.RecipeForm | GUI.RecipeForm.WithCrafting | GUI.RecipeForm.WithOrder
@@ -17,9 +18,7 @@ function Self:UpdateAuraSlots()
     self.auraSlotContainer:SetPoint("TOPLEFT", self.form.Reagents, "BOTTOMLEFT", 215, -20)
 end
 
----------------------------------------
---              Hooks
----------------------------------------
+-- Hooks
 
 ---@param _ RecipeCraftingForm
 ---@param recipeInfo TradeSkillRecipeInfo
@@ -29,14 +28,12 @@ function Self:Init(_, recipeInfo)
     self:UpdateTrackOrderBox()
 end
 
----------------------------------------
---              Util
----------------------------------------
+-- Util
 
 function Self:GetOrder()
     local order = self.container.frame and self.container.frame.order
 
-    -- Fulfillable state is sometimes not updated correctly
+    -- Read current order state because the native fulfillable flag may lag behind it.
     if order and order.orderState == Enum.CraftingOrderState.Claimed and not order.isFulfillable then
         local claimed = C_CraftingOrders.GetClaimedOrder()
         if claimed and claimed.isFulfillable then order = claimed end
@@ -52,9 +49,7 @@ function Self:GetQuality()
     return Parent.GetQuality(self) or quality
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 ---@param addonName string
 function Self:OnAddonLoaded(addonName)
@@ -67,14 +62,10 @@ function Self:OnAddonLoaded(addonName)
 
     Parent.OnAddonLoaded(self)
 
-    -- Elements
-
-    -- Insert track order spinner
     self:InsertTrackOrderBox(
         "TOPLEFT", self.form.TrackRecipeCheckbox, "BOTTOMLEFT", 0, 0
     )
 
-    -- Insert optimization buttons
     self:InsertOptimizationButtons(
         ordersView,
         "TOPLEFT", ordersView.OrderDetails, "BOTTOMLEFT", 0, -4

@@ -1,3 +1,4 @@
+-- Integrate tracked reagent searches with Auctionator shopping controls.
 ---@type string
 local Name = ...
 ---@class Addon
@@ -7,9 +8,7 @@ local GUI, Reagents, Util = Addon.GUI, Addon.Reagents, Addon.Util
 ---@class GUI.Auctionator
 local Self = GUI.Auctionator
 
----------------------------------------
---             Buy button
----------------------------------------
+-- Buy button
 
 function Self:BuyButtonOnClick()
     ---@type AuctionatorShoppingFrame, AuctionatorBuyCommodityFrame, AuctionatorBuyItemFrame
@@ -58,7 +57,7 @@ function Self:InsertBuyButton()
     if padding < 40 then
         local buttons = { parent.SearchButton, parent.MoreButton, parent.AddToListButton }
 
-        -- Divide available padding equally between buttons, between 10 and 40
+        -- Share spare width evenly between buttons, clamped to 10-40 units of padding.
         padding = max(10, min((padding + 40 * #buttons) / (#buttons + 1), 40))
 
         for _,button in pairs(buttons) do
@@ -97,9 +96,7 @@ function Self:UpdateBuyButton()
     self.buyButton:SetText(text)
 end
 
----------------------------------------
---              Util
----------------------------------------
+-- Util
 
 ---@param itemKey? ItemKey
 ---@param quantity? number
@@ -207,9 +204,7 @@ function Self:SubBuyAmountFromSearch(itemKey, amount)
     return quantity <= 0
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 function Self:OnAuctionHousePurchaseCompleted()
     local itemKey, quantity = self:GetUnsetBuyInfo()

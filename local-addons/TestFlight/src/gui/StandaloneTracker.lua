@@ -1,5 +1,5 @@
--- Legacy command bridge only. The reagent window and its preferences now live
--- in WhatevrProfs; TestFlight continues to provide tracked allocation data.
+-- Forward legacy tracker commands to WhatevrOCD's reagent panel;
+-- TestFlight supplies tracked allocations without creating another window.
 local _,Addon=...
 local GUI=Addon.GUI
 if GUI.objectiveTrackerIntegrationEnabled~=false then return end

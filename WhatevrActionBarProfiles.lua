@@ -1,4 +1,4 @@
--- Main-to-alt action contents and bindings. Presentation remains feature-owned.
+-- Back up designated main setups, load spec keybinds, and apply selected setup parts manually.
 local _, core = ...
 local Profiles = { issues = {}, generation = 0 }
 core.ActionBarProfiles = Profiles
@@ -11,13 +11,17 @@ local ACCOUNT_MACROS = MAX_ACCOUNT_MACROS or constants.MAX_ACCOUNT_MACROS or 120
 local CHARACTER_MACROS = MAX_CHARACTER_MACROS or constants.MAX_CHARACTER_MACROS or 30
 local db, character, frame, runtime, applying, ready, pending
 local settled, initialized, settingsRegistered
-local mainBindingsContext
+local mainBindingsContext, altBindingsContext
 local controllerSpecs
 local POPUP, LEGACY_POPUP = "WHATEVROCD_APPLY_MACROS", "WHATEVROCD_APPLY_MACROS_LEGACY"
 local CLEAR_POPUP = "WHATEVROCD_CLEAR_ACTION_SETUP"
+local CDM_POPUP = "WHATEVROCD_APPLY_CDM"
 local confirmation
 local talentImport, StopTalentImport
 local TALENT_OWNER = OWNER .. ".talents"
+local loginTalentNotice, talentNoticeQueued, StopTalentNotice
+local TALENT_NOTICE_OWNER = OWNER .. ".talentNotice"
+local cdmCallbackRegistry, cdmReloadPending
 local StartEvents
 local macroActions, resolvingMacro = {}, false
 
@@ -25,7 +29,7 @@ local function Integer(value, maximum)
   return type(value) == "number" and value == math.floor(value) and value > 0 and value <= maximum
 end
 
--- Preserve all binding keys and reject secret return values before inspecting them.
+-- Retain every key returned by binding APIs, rejecting secret values before inspection.
 local function Pack(...) return { n = select("#", ...), ... } end
 local function Call(callback, ...)
   if type(callback) ~= "function" then return false end
@@ -74,8 +78,8 @@ local function BindingOwner() return Loaded("KeyBindProfiles") or Loaded("Keybin
 local actionKinds = { empty = true, ignored = true, spell = true, item = true, macro = true, flyout = true,
   summonpet = true, summonmount = true, equipmentset = true, outfit = true, petaction = true }
 local function ActionIdentity(kind, id)
-  -- Pet command IDs are scoped by the pet spellbook and legitimately start
-  -- at zero. They are not player spell IDs or empty-slot placeholders.
+  -- Accept zero as a pet command ID: pet spellbook IDs have their own
+  -- namespace and zero is distinct from an empty action slot.
   if kind == "petaction" then return id == 0 or Integer(id, 2147483647) end
   return Integer(id, 2147483647) or Text(id, 256)
 end
@@ -133,9 +137,9 @@ local function Database()
   Profiles.issues.database = nil
   db.version = VERSION
   db.classes = type(db.classes) == "table" and db.classes or {}
-  -- Only designated mains retain setups. Remove the old alt restore state.
+  -- Keep setup snapshots only for designated mains and prune obsolete alt restore data.
   character.backups, character.lastApplied, character.replacementPending, character.lastOperation = nil, nil, nil, nil
-  character.restoreCharacterMacros = nil -- The manual apply prompt now owns this choice.
+  character.restoreCharacterMacros = nil -- Resolve this choice through the manual apply prompt.
   for classID, specs in pairs(db.classes) do
     if not Integer(classID, 100) or type(specs) ~= "table" then db.classes[classID] = nil
     else
@@ -224,7 +228,7 @@ local function SafeState()
   end
   if Read(UnitInVehicle, "player") or Read(UnitOnTaxi, "player") or Read(C_PetBattles and C_PetBattles.IsInBattle) then return false, "Waiting for normal player action bars." end
   if Read(GetCursorInfo) then return false, "Waiting for the cursor to be empty." end
-  -- The importer UI is local in MySlot; do not guess its private progress state.
+  -- MySlot owns its private importer state; offer migration without inferring its progress.
   return true
 end
 local function MacroIndex()
@@ -270,9 +274,8 @@ local function ResolveMacro(macro, index)
     return nil, "Generated macro needs its owner: " .. macro.name
   end
   if #exact > 0 then return exact[1] end
-  -- Character macro names are not unique (for example several "Mouse"
-  -- macros with different spell bodies). Preserve those existing entries
-  -- and restore each genuinely missing body as a separate character macro.
+  -- Identify character macros by their saved contents as well as their names.
+  -- Duplicate names may represent different bodies, each requiring its own entry.
   if #named > 0 and macro.scope == "account" then return nil, "Macro name conflict: " .. macro.name end
   if #identical > 0 then return identical[1] end
   return nil, "Missing macro: " .. macro.name, true
@@ -302,10 +305,9 @@ local function ActionDescription(kind, id, subtype)
   return "type=" .. Describe(kind) .. ", id=" .. Describe(id) .. ", subtype=" .. Describe(subtype)
 end
 local function ProbeActionMacro(slot, macros, emptyCandidate)
-  -- Retail can report a macro's current spell/item ID instead of its index.
-  -- Blizzard's icon selector uses ignoreActionRemoval=true to COPY a button
-  -- to the cursor. Inspect that copy, then discard only the known macro copy;
-  -- capture must never remove or replace the original action-bar button.
+  -- Resolve macro identity from a copy of the action because GetActionInfo
+  -- may report its displayed spell or item ID. Pass ignoreActionRemoval=true,
+  -- then clear only the verified copy so capture retains the original button.
   if type(PickupAction) ~= "function" or type(ClearCursor) ~= "function" then return nil end
   local cursorOK, cursorType = Call(GetCursorInfo)
   if not cursorOK or cursorType or Read(InCombatLockdown) then return nil end
@@ -313,9 +315,8 @@ local function ProbeActionMacro(slot, macros, emptyCandidate)
   local picked = Call(PickupAction, slot, true)
   local readable, kind, id = Call(GetCursorInfo)
   local slotOK, slotKind, slotID, slotSubtype = Call(GetActionInfo, slot)
-  -- Stale empty entries can be reported as {"macro", 0, ""}. Only
-  -- accept that sentinel when a successful copy also confirms no object;
-  -- an unavailable spell on a real macro still produces its macro copy.
+  -- Treat {"macro", 0, ""} as stale empty data only after a successful
+  -- copy confirms an empty cursor; a real macro still produces a cursor copy.
   if emptyCandidate and picked and readable and kind == nil and slotOK and slotKind == "macro" and ZeroMacro(slotID, slotSubtype) then
     resolvingMacro = false
     return nil, nil, slotID, slotSubtype, true
@@ -328,14 +329,14 @@ local function ProbeActionMacro(slot, macros, emptyCandidate)
       local afterOK, afterKind = Call(GetCursorInfo)
       local finalOK, finalKind, finalID, finalSubtype = Call(GetActionInfo, slot)
       resolvingMacro = false
-      -- A #showtooltip macro may change its displayed spell/item metadata
-      -- during inspection. Its copied macro ID is the stable identity.
+      -- Use the copied macro index as identity even if #showtooltip changes
+      -- displayed spell or item metadata during inspection.
       if afterOK and not afterKind and finalOK and finalKind == "macro" then return id, nil, finalID, finalSubtype end
       return nil, "Could not finish inspecting the macro in action slot " .. slot .. ". Cancel the cursor and retry."
     end
   end
-  -- Defensive recovery for a client/hook that ignored copy-only mode. Never
-  -- discard the only remaining original or overwrite an occupied slot.
+  -- Recover an original moved by a hook that ignored copy-only mode;
+  -- retain the cursor object unless its source slot can safely receive it.
   if ownCopy and slotOK and not slotKind then Call(PlaceAction, slot) end
   resolvingMacro = false
   local cursorDescription = not readable and "unreadable" or kind == nil and "empty" or (type(kind) == "string" and kind or "unexpected")
@@ -353,8 +354,8 @@ local function ActionMacro(slot, reportedID, subtype, macros, allowProbe)
     if cached.empty then return nil, nil, true end
     if Equal(cached.macro, macros[cached.id]) then return cached.id end
   end
-  -- Logout must remain read-only. An invalidated mapping retains the last
-  -- complete snapshot until the next normal out-of-combat capture.
+  -- At logout, reuse the last complete snapshot if mappings are invalidated.
+  -- Only a later normal out-of-combat capture may rebuild those mappings.
   if allowProbe == false then return nil end
   local emptyCandidate = ZeroMacro(reportedID, subtype) and (name == nil or name == "")
   local id, reason, finalID, finalSubtype, empty = ProbeActionMacro(slot, macros, emptyCandidate)
@@ -389,8 +390,8 @@ local function Bindings(macros, allowMissingMacros)
   end
   return result
 end
--- Use the same profession book ranges as Blizzard's ProfessionsBook. These
--- include secondary professions and utility abilities such as Disenchant.
+-- Read the native ProfessionsBook ranges, including secondary professions
+-- and utility abilities such as Disenchant.
 local function ProfessionActions()
   local actions = { spell = {}, flyout = {} }
   local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player
@@ -435,7 +436,7 @@ local function IgnoredAction(kind, id, professions)
   if kind == "spell" or kind == "flyout" then
     if professions[kind][id] then return true end
     if kind == "spell" and Integer(id, 2147483647) then
-      -- Recipes dragged directly to a bar may not be in the profession book.
+      -- Also recognize recipe actions that do not appear in the profession spellbook.
       local info = Read(C_TradeSkillUI and C_TradeSkillUI.GetProfessionInfoByRecipeID, id)
       local professionID = type(info) == "table" and Read(function() return info.professionID end)
       return Integer(professionID, 2147483647)
@@ -510,6 +511,149 @@ local function CurrentTalents()
   end
   return talents
 end
+local CDM_FIELDS = { "orderedCooldownIDs", "cooldownInfo", "hiddenGroupBuffs", "groupBuffVisualAlerts" }
+local function ValidCDM(value)
+  if type(value) ~= "table" or value.version ~= 1 or not Integer(value.specTag, 10000)
+    or type(value.isDefault) ~= "boolean" or type(value.layout) ~= "table" then return false end
+  local allowed = {}; for _, key in ipairs(CDM_FIELDS) do allowed[key] = true end
+  for key, data in pairs(value.layout) do if not allowed[key] or type(data) ~= "table" then return false end end
+  local seen, count = {}, 0
+  local function Check(item, depth)
+    if issecretvalue and issecretvalue(item) then return false end
+    local kind = type(item)
+    if kind == "number" then return item == item and item ~= math.huge and item ~= -math.huge end
+    if kind == "string" then return #item <= 16384 end
+    if kind == "boolean" then return true end
+    if kind ~= "table" or depth > 12 or seen[item] then return false end
+    seen[item] = true
+    for key, child in pairs(item) do
+      count = count + 1
+      if count > 20000 or (type(key) ~= "number" and type(key) ~= "string") or not Check(key, depth + 1) or not Check(child, depth + 1) then return false end
+    end
+    seen[item] = nil
+    return true
+  end
+  if not Check(value.layout, 0) then return false end
+  for index, id in pairs(value.layout.orderedCooldownIDs or {}) do
+    if not Integer(index, 4000) or not Integer(id, 2147483647) then return false end
+  end
+  for id, info in pairs(value.layout.cooldownInfo or {}) do
+    if not Integer(id, 2147483647) or type(info) ~= "table" then return false end
+    if info.category ~= nil and (type(info.category) ~= "number" or info.category ~= math.floor(info.category) or math.abs(info.category) > 1000) then return false end
+    if info.alerts ~= nil and type(info.alerts) ~= "table" then return false end
+  end
+  return not value.isDefault or next(value.layout) == nil
+end
+local function CDMState()
+  local settings = CooldownViewerSettings
+  if not settings then return nil, nil, nil, "Cooldown Manager is not loaded; the previous CDM backup was kept." end
+  local context, specIndex = Context(), Read(GetSpecialization)
+  -- Read settled native fields without invoking getters that may populate
+  -- caches or initialize cooldown viewers during a specialization change.
+  local ok, manager, provider, tag = Call(function()
+    local manager, provider = settings.layoutManager, settings.dataProvider
+    local tag = context and Integer(specIndex, 8) and context.classID * 10 + specIndex
+    if type(manager) ~= "table" or type(provider) ~= "table" or not tag
+      or type(manager.layouts) ~= "table" or type(manager.lastActiveLayoutIDsPerSpec) ~= "table"
+      or manager.currentSpecTag ~= tag or provider.layoutChangeUpdateQueued then return end
+    return manager, provider, tag
+  end)
+  if not ok or not manager then
+    return nil, nil, nil, "Cooldown Manager is still loading this spec; the previous CDM backup was kept."
+  end
+  return settings, manager, provider, tag
+end
+local function CurrentCDM()
+  if cdmReloadPending then return nil, "CDM was saved; reload to finish applying it." end
+  if not C_CooldownViewer and not CooldownViewerSettings then return nil end
+  local settings, manager, _, tag = CDMState()
+  if not settings then return nil, tag end
+  local ok, result = Call(function()
+    local id = manager.activeLayoutID
+    local layout = id and manager.layouts[id]
+    if id and (type(layout) ~= "table" or layout.classAndSpecTag ~= tag) then return end
+    local result = { version = 1, specTag = tag, isDefault = layout == nil, layout = {} }
+    if layout then
+      for _, key in ipairs(CDM_FIELDS) do result.layout[key] = layout[key] end
+    end
+    if ValidCDM(result) then return Copy(result) end
+  end)
+  if not ok or not result then return nil, "The CDM layout is incomplete or switching specs; the previous backup was kept." end
+  return result
+end
+
+-- Follow Blizzard_CooldownViewer/CooldownViewerSettingsDataStoreSerialization.lua:
+-- encoding 1 is base64(deflate(CBOR)); formats 4/5 identify layouts numerically.
+-- Decode into addon-owned tables and reload after writing so native startup
+-- recreates the viewer graph without calls into its live managers.
+local function SavedCDM(tag, layout)
+  if type(layout) ~= "table" then return end
+  for key, value in pairs(layout) do if not Integer(key, 5) or type(value) ~= "table" then return end end
+  local result = { version = 1, specTag = tag, isDefault = false, layout = {
+    orderedCooldownIDs = layout[1], hiddenGroupBuffs = layout[4], groupBuffVisualAlerts = layout[5] } }
+  local info = {}
+  for category, ids in pairs(layout[2] or {}) do
+    if type(category) ~= "number" or category ~= math.floor(category) or math.abs(category) > 1000 or type(ids) ~= "table" then return end
+    for index, id in pairs(ids) do
+      if not Integer(index, 4000) or not Integer(id, 2147483647) or info[id] then return end
+      info[id] = { category = category }
+    end
+  end
+  for id, alerts in pairs(layout[3] or {}) do
+    if not Integer(id, 2147483647) or type(alerts) ~= "table" then return end
+    info[id] = info[id] or {}; info[id].alerts = alerts
+  end
+  if next(info) then result.layout.cooldownInfo = info end
+  if ValidCDM(result) then return result end
+end
+local function CDMBank()
+  local serialized = Read(C_CooldownViewer and C_CooldownViewer.GetLayoutData)
+  assert(type(serialized) == "string", "Cooldown Manager's saved layouts are not loaded.")
+  if serialized == "" then return { [1] = 5, [2] = {}, [3] = {}, [4] = {} } end
+  local version, payload = serialized:match("^(%d+)|(.+)$")
+  assert(version == "1" and #payload <= 4194304 and C_EncodingUtil, "This client uses an unsupported CDM encoding.")
+  local decoded = Read(C_EncodingUtil.DecodeBase64, payload)
+  local inflated = decoded and Read(C_EncodingUtil.DecompressString, decoded, Enum.CompressionMethod.Deflate)
+  local bank = inflated and Read(C_EncodingUtil.DeserializeCBOR, inflated)
+  assert(type(bank) == "table" and (bank[1] == 4 or bank[1] == 5) and type(bank[2]) == "table",
+    "This client uses an unsupported CDM save format. Open and save CDM in Blizzard's settings first.")
+  for key in pairs(bank) do assert(Integer(key, 4), "Unsupported CDM save fields.") end
+  bank[3], bank[4] = bank[3] or {}, bank[4] or {}
+  assert(type(bank[3]) == "table" and type(bank[4]) == "table", "CDM saved layouts are incomplete.")
+  local ids = {}
+  for tag, layouts in pairs(bank[3]) do
+    assert(Integer(tag, 10000) and type(layouts) == "table", "Invalid CDM spec data.")
+    for id, layout in pairs(layouts) do
+      assert(Integer(id, 2147483647) and not ids[id] and Text(bank[4][id], 128) and SavedCDM(tag, layout), "Invalid CDM saved layout.")
+      ids[id] = tag
+    end
+  end
+  for tag, id in pairs(bank[2]) do
+    assert(Integer(tag, 10000) and (id == 0 or ids[id] == tag), "Invalid CDM active layout.")
+  end
+  return bank
+end
+local function EncodeCDMBank(bank)
+  local serialized = Read(C_EncodingUtil and C_EncodingUtil.SerializeCBOR, bank)
+  local compressed = serialized and Read(C_EncodingUtil.CompressString, serialized, Enum.CompressionMethod.Deflate)
+  local encoded = compressed and Read(C_EncodingUtil.EncodeBase64, compressed)
+  assert(type(encoded) == "string" and #encoded > 0, "Unable to encode the CDM layout.")
+  return "1|" .. encoded
+end
+local function SaveCDMLayout(value)
+  local source = value.layout
+  local result = { [1] = Copy(source.orderedCooldownIDs), [4] = Copy(source.hiddenGroupBuffs), [5] = Copy(source.groupBuffVisualAlerts) }
+  for id, info in pairs(source.cooldownInfo or {}) do
+    if info.category ~= nil then
+      result[2] = result[2] or {}
+      local ids = result[2][info.category] or {}; result[2][info.category] = ids
+      ids[#ids + 1] = id
+    end
+    if info.alerts then result[3] = result[3] or {}; result[3][id] = Copy(info.alerts) end
+  end
+  for _, ids in pairs(result[2] or {}) do table.sort(ids) end
+  return result
+end
 local function Snapshot(context, ignoreOwner, noProbe)
   if BindingOwner() and not ignoreOwner then return nil, "Key Bind Profiles is loaded. Backup This Spec can copy its current setup; disable it and reload before applying bindings." end
   local safe, reason = SafeState()
@@ -533,6 +677,9 @@ local function Snapshot(context, ignoreOwner, noProbe)
   previous = previous and previous.current
   snapshot.talents = talents or (previous and previous.guid == context.guid and ValidTalentString(previous.talents) and previous.talents) or nil
   Profiles.issues.talentsBackup = talentReason
+  local cdm, cdmReason = CurrentCDM()
+  snapshot.cdm = cdm or (previous and previous.guid == context.guid and ValidCDM(previous.cdm) and Copy(previous.cdm)) or nil
+  Profiles.issues.cdmBackup = cdmReason
   if not SameContext(context, Context()) then return nil, "The character or spec changed during backup. Try again when loading finishes." end
   for _ in pairs(slots) do snapshot.coveredSlots = snapshot.coveredSlots + 1 end
   if not ValidSnapshot(snapshot, context.classID, context.specID) then return nil, "Captured setup is incomplete." end
@@ -540,7 +687,7 @@ local function Snapshot(context, ignoreOwner, noProbe)
 end
 local function ContentsEqual(a, b)
   return a and b and Equal(a.slots, b.slots) and Equal(a.macros, b.macros) and Equal(a.bindings, b.bindings)
-    and a.characterMacrosComplete == b.characterMacrosComplete and a.talents == b.talents
+    and a.characterMacrosComplete == b.characterMacrosComplete and a.talents == b.talents and Equal(a.cdm, b.cdm)
 end
 local function Publish(record, candidate)
   if record.current and ContentsEqual(record.current, candidate) and record.current.guid == candidate.guid then
@@ -589,6 +736,7 @@ function Profiles:AssignMain()
   end
   Publish(record, candidate)
   mainBindingsContext = not BindingOwner() and context or nil
+  altBindingsContext = nil
   self.issues = {}
   return true
 end
@@ -616,15 +764,15 @@ local function PickupPetCommand(actionID)
   if bank == nil or not C_SpellBook then return false end
   local count = Read(C_SpellBook.HasPetSpells or HasPetSpells)
   if not Integer(count, 1000) then return false end
-  -- SpellBookItemInfo.actionID is the native petActionID for pet entries.
-  -- Resolve its current position: pets and spellbook ordering can differ.
+  -- Match SpellBookItemInfo.actionID to the saved petActionID and resolve
+  -- its current spellbook position for the active pet.
   for index = 1, count do
     local info = Read(C_SpellBook.GetSpellBookItemInfo, index, bank)
     if type(info) == "table" then
       local id, spellID = info.actionID, info.spellID
       if not (issecretvalue and (issecretvalue(id) or issecretvalue(spellID)))
         and (id == actionID or (actionID ~= 0 and spellID == actionID)) then
-        -- Picking from the spellbook leaves the pet's own bar untouched.
+        -- Pick up the spellbook entry so the pet's action bar stays in place.
         return Call(C_SpellBook.PickupSpellBookItem, index, bank)
       end
     end
@@ -766,7 +914,7 @@ local function ReplaceCharacterMacros(snapshot, context)
     local _, after = CharacterMacros(index)
     assert(after == before + 1, "A character macro was not copied. Apply the main's backup again to retry.")
   end
-  -- Allocate one current index per saved entry, including identical duplicates.
+  -- Reserve a distinct current macro index for each saved entry, including identical copies.
   local mapping, used = {}, {}
   for _, id in ipairs(ids) do
     local macro = incoming[id]
@@ -808,44 +956,62 @@ local function WriteBindings(wanted, macros, keep, allowMissingMacros)
   return true
 end
 
-local function RestoreMainBindings(context)
-  local snapshot = Record(context).current
-  if not snapshot then Profiles.issues.mainBindings = nil; return true end
+local function RestoreSpecBindings(context, isMain)
+  local record = Record(context)
+  local snapshot = record and record.current
+  local issueKey = isMain and "mainBindings" or "altBindings"
+  if not snapshot or (not isMain and (record.source.selected == false or record.source.enabled == false)) then
+    Profiles.issues[issueKey] = nil; return true
+  end
   if BindingOwner() then
-    Profiles.issues.mainBindings = "Key Bind Profiles is loaded. Backup This Spec can copy its current setup; disable it and reload before loading bindings."
+    Profiles.issues[issueKey] = "Key Bind Profiles is loaded. Backup This Spec can copy its current setup; disable it and reload before loading bindings."
     return false
   end
-  if snapshot.guid ~= context.guid or not ValidSnapshot(snapshot, context.classID, context.specID) then
-    Profiles.issues.mainBindings = "The saved main keybind profile is incomplete."
+  if snapshot.guid ~= record.source.guid or not ValidSnapshot(snapshot, context.classID, context.specID) then
+    Profiles.issues[issueKey] = "The saved main keybind profile is incomplete."
     return false
   end
   local index, reason = MacroIndex()
-  if not index then Profiles.issues.mainBindings = reason; return false end
+  if not index then Profiles.issues[issueKey] = reason; return false end
+  local warnings = {}
   applying = true
   local ok, failure = pcall(function()
-    -- Only restore bindings on the main. Its native spec bars remain the
-    -- live source, and unrelated bar macros must not block the keybind load.
+    -- Automatically load keybinds only from the designated main. An alt does
+    -- not publish a setup or apply bars and macros through this path.
     local issues = {}
     local plan = BuildPlan({ slots = {}, bindings = snapshot.bindings, macros = snapshot.macros }, index, issues, false)
-    CreateMissing(plan, index, issues, false)
+    if isMain then CreateMissing(plan, index, issues, false) end
     index = assert(MacroIndex(), "Macro data became unreadable.")
-    for _, binding in pairs(plan.bindings) do
+    for token, binding in pairs(plan.bindings) do
       if binding.macro then
         local resolved, errorMessage = ResolveMacro(snapshot.macros[binding.macro], index)
-        assert(resolved, errorMessage)
-        binding.command, binding.macro = "MACRO " .. resolved, resolved
+        if resolved then binding.command, binding.macro = "MACRO " .. resolved, resolved
+        elseif isMain then error(errorMessage, 0)
+        else plan.bindings[token] = nil; plan.keepBindings[token] = true; issues["macro:" .. binding.macro] = errorMessage end
       end
     end
-    for _, errorMessage in pairs(issues) do error(errorMessage, 0) end
-    if not SameContext(context, Context()) or Read(InCombatLockdown) then error("Setup changed or combat began while loading main keybinds.", 0) end
+    for _, errorMessage in pairs(issues) do
+      if isMain then error(errorMessage, 0) else warnings[#warnings + 1] = errorMessage end
+    end
+    if not isMain and next(plan.keepBindings) then
+      local current = assert(Bindings(index, true), "Unable to preserve unavailable macro bindings.")
+      for token in pairs(plan.keepBindings) do
+        if current[token] then plan.bindings[token] = current[token] end
+        plan.keepBindings[token] = nil -- Retain an explicitly unbound active key.
+      end
+    end
+    if not SameContext(context, Context()) or Read(InCombatLockdown) then error("Setup changed or combat began while loading spec keybinds.", 0) end
     if Read(GetCurrentBindingSet) ~= 2 then
       assert(BindingWrite(LoadBindings, 2), "Unable to select character keybinds.")
     end
-    local restored, restoreReason = WriteBindings(plan.bindings, index, {})
+    local restored, restoreReason = WriteBindings(plan.bindings, index, plan.keepBindings, not isMain)
     assert(restored, restoreReason)
   end)
   applying = false
-  Profiles.issues.mainBindings = not ok and ("Main keybind profile was not loaded; automatic saving is paused. " .. tostring(failure)) or nil
+  table.sort(warnings)
+  Profiles.issues[issueKey] = not ok and ((isMain and "Main keybind profile was not loaded; automatic saving is paused. "
+    or "Main keybind profile was not loaded on this alt. ") .. tostring(failure))
+    or (#warnings > 0 and ("Main keybinds loaded; unavailable macro bindings were kept. " .. table.concat(warnings, " "))) or nil
   return ok
 end
 
@@ -880,7 +1046,7 @@ function Profiles:Apply(snapshot, replaceCharacters, mode)
   self.issues.apply = nil
   local index; index, reason = MacroIndex()
   if not index then self.issues.apply = reason; return false end
-  -- Read only what is needed for comparison; never capture an alt snapshot.
+  -- Read destination values needed for comparison without retaining an alt setup.
   local currentSlots, currentBindings = {}, {}
   if mode ~= "macros" then
     currentSlots, reason = Slots(index, true)
@@ -897,6 +1063,7 @@ function Profiles:Apply(snapshot, replaceCharacters, mode)
   for _ in pairs(plan.missing) do changed = true end
   if not changed then
     self.issues = issues; pending = false
+    if mode == "all" and not Main(context) and not next(issues) then altBindingsContext = context end
     return not next(issues)
   end
   applying = true
@@ -911,7 +1078,7 @@ function Profiles:Apply(snapshot, replaceCharacters, mode)
     else comparisonSlots = currentSlots end
     CreateMissing(plan, index, issues, false)
     index = assert(MacroIndex(), "Macro data became unreadable.")
-    -- Creating a character macro can reorder every index in that scope.
+    -- Resolve character macro indices again after creation can reorder that list.
     for id, macro in pairs(snapshot.macros) do
       plan.macros[id] = replaced and replaced[id] or ResolveMacro(macro, index)
     end
@@ -964,6 +1131,7 @@ function Profiles:Apply(snapshot, replaceCharacters, mode)
   applying = false
   if not ok then Call(ClearCursor); issues.apply = tostring(failure) end
   self.issues, pending = issues, false
+  if mode == "all" and not Main(context) and not next(issues) then altBindingsContext = context end
   return not next(issues)
 end
 function Profiles:RecoverMacros(previous)
@@ -1000,6 +1168,20 @@ local function RefreshSettings()
   local panel = core.SettingsPanel
   if panel and type(panel.RefreshValues) == "function" then panel:RefreshValues() end
 end
+local function UpdateCDMCallbacks(enabled)
+  if cdmCallbackRegistry and (not enabled or cdmCallbackRegistry ~= EventRegistry) then
+    Call(cdmCallbackRegistry.UnregisterCallback, cdmCallbackRegistry, "CooldownViewerSettings.OnDataChanged", Profiles)
+    cdmCallbackRegistry = nil
+  end
+  if enabled and not cdmCallbackRegistry and EventRegistry and type(EventRegistry.RegisterCallback) == "function"
+    and type(EventRegistry.UnregisterCallback) == "function" then
+    local ok = Call(EventRegistry.RegisterCallback, EventRegistry, "CooldownViewerSettings.OnDataChanged", function()
+      if not Active() or applying or resolvingMacro then return end
+      if Main(Context()) then Profiles:Request(not ready) else RefreshSettings() end
+    end, Profiles)
+    if ok then cdmCallbackRegistry = EventRegistry end
+  end
+end
 local function Cancel()
   Profiles.generation = Profiles.generation + 1
   core:CancelDeferredOwner(OWNER)
@@ -1007,6 +1189,7 @@ local function Cancel()
   confirmation = nil
   Call(StaticPopup_Hide, POPUP); Call(StaticPopup_Hide, LEGACY_POPUP)
   Call(StaticPopup_Hide, CLEAR_POPUP)
+  Call(StaticPopup_Hide, CDM_POPUP)
 end
 function Profiles:Request(settle, attempt)
   if not Active() or applying or resolvingMacro then return end
@@ -1026,29 +1209,42 @@ function Profiles:Request(settle, attempt)
       return
     end
     if BindingOwner() then
-      -- The old addon owns live bindings during migration. Allow explicit
-      -- capture after settling, without loading or automatically saving them.
-      settled, ready, mainBindingsContext, pending = context, true, nil, false
-      self.issues.waiting, self.issues.mainBindings = nil, nil
+      -- During migration, leave live bindings with the old addon until an
+      -- explicit capture; suppress automatic binding load and publication.
+      settled, ready, mainBindingsContext, altBindingsContext, pending = context, true, nil, nil, false
+      self.issues.waiting, self.issues.mainBindings, self.issues.altBindings = nil, nil, nil
       RefreshSettings()
       return
     end
     if Main(context) and not SameContext(context, mainBindingsContext) then
-      if not RestoreMainBindings(context) then
+      if not RestoreSpecBindings(context, true) then
         ready = false
         if (attempt or 0) < 4 then self:Request(false, (attempt or 0) + 1)
         else RefreshSettings() end
         return
       end
       mainBindingsContext = context
+      altBindingsContext = nil
+      self.issues.altBindings = nil
     elseif not Main(context) then
       mainBindingsContext = nil
       self.issues.mainBindings = nil
+      if not SameContext(context, altBindingsContext) then
+        if RestoreSpecBindings(context, false) then altBindingsContext = context
+        else
+          -- Retry temporary alt binding-write failures while leaving the manual
+          -- macro and bar actions usable; retrying must not publish the alt.
+          settled, ready = context, true
+          if (attempt or 0) < 4 then self:Request(false, (attempt or 0) + 1)
+          else RefreshSettings() end
+          return
+        end
+      end
     end
     settled, ready = context, true
     self.issues.waiting = nil
-    -- Events only establish readiness on alts. Restoring their bars and
-    -- bindings always requires an explicit apply action.
+    -- Publish automatic changes only from mains. Alts load spec keybinds once
+    -- per context and require a manual choice to apply bars or macros.
     if Main(context) then self:Capture() end
     pending = false
     RefreshSettings()
@@ -1058,14 +1254,16 @@ end
 local function SetEnabled(value)
   if not Database() then return end
   db.enabled = value == true
+  UpdateCDMCallbacks(db.enabled and runtime)
   if not db.enabled and StopTalentImport then StopTalentImport() end
-  Cancel(); ready = false; mainBindingsContext = nil
+  if not db.enabled and StopTalentNotice then StopTalentNotice(true) end
+  Cancel(); ready = false; mainBindingsContext, altBindingsContext = nil, nil
   if frame then frame:UnregisterAllEvents() end
   if db.enabled and runtime then StartEvents(); Profiles:Request(true) end
 end
 local function SpecStatus(context)
   local record = Record(context)
-  local role = Main(context) and "main" or "manual apply"
+  local role = Main(context) and "main" or "alt"
   local timestamp = record and record.current and (Read(date, "%b %d %H:%M", record.current.capturedAt) or "time unavailable")
   return ("%s: %s; source: %s; last backup: %s."):format(context.specName, role,
     record and record.source.name or "not assigned", timestamp or "not saved")
@@ -1158,7 +1356,7 @@ function Profiles:SetMainForSpecs(value)
   for _, record in pairs(db.classes[context.classID] or {}) do
     if record.source.guid == context.guid then record.source.enabled = value == true and record.source.selected ~= false end
   end
-  Cancel(); mainBindingsContext = nil; self.issues = {}
+  Cancel(); mainBindingsContext, altBindingsContext = nil, nil; self.issues = {}
   if Active() then self:Request(true) else ready = false end
   return true
 end
@@ -1184,7 +1382,7 @@ function Profiles:SetMainSpec(specID, value)
   elseif own then record.source.selected, record.source.enabled = false, false
   else return true end
   Cancel(); self.issues = {}
-  if specID == context.specID then mainBindingsContext = nil end
+  if specID == context.specID then mainBindingsContext, altBindingsContext = nil, nil end
   if Active() then self:Request(true) else ready = false end
   return true
 end
@@ -1211,6 +1409,42 @@ local function TalentSource(context)
   if snapshot and snapshot.guid == record.source.guid and snapshot.classID == context.classID
     and snapshot.specID == context.specID and ValidTalentString(snapshot.talents) then return snapshot end
 end
+StopTalentNotice = function(reset)
+  core:CancelDeferredOwner(TALENT_NOTICE_OWNER)
+  loginTalentNotice = nil
+  if reset then talentNoticeQueued = nil end
+end
+local function CheckLoginTalents(operation, attempt)
+  if loginTalentNotice ~= operation then return end
+  if not Active() then StopTalentNotice(); return end
+  local context = Context()
+  if operation.context and context and not SameContext(operation.context, context) then StopTalentNotice(); return end
+  operation.context = operation.context or context
+  local level, maximum = Read(UnitLevel, "player"), Read(GetMaxLevelForLatestExpansion)
+  if Integer(level, 1000) and Integer(maximum, 1000) and level < maximum then StopTalentNotice(); return end
+  if context and Integer(level, 1000) and Integer(maximum, 1000) and level >= maximum then
+    local snapshot = TalentSource(context)
+    if not snapshot then StopTalentNotice(); return end
+    local current = CurrentTalents()
+    if current and not applying and not talentImport and SameContext(context, Context()) then
+      StopTalentNotice()
+      if current ~= snapshot.talents then
+        core:PrintWarning("Your talents do not match the spec backup.", "Action Bar Profiles")
+      end
+      return
+    end
+  end
+  -- Retry startup talent reads a bounded number of times without opening or importing talents.
+  if attempt >= 10 then StopTalentNotice(); return end
+  core:Defer(TALENT_NOTICE_OWNER .. ".check", 1, function() CheckLoginTalents(operation, attempt + 1) end, TALENT_NOTICE_OWNER)
+end
+local function QueueLoginTalentNotice()
+  if talentNoticeQueued then return end
+  talentNoticeQueued = true
+  local operation = { context = Context() }
+  loginTalentNotice = operation
+  core:Defer(TALENT_NOTICE_OWNER .. ".check", 1, function() CheckLoginTalents(operation, 0) end, TALENT_NOTICE_OWNER)
+end
 StopTalentImport = function(message)
   core:CancelDeferredOwner(TALENT_OWNER)
   talentImport = nil
@@ -1226,7 +1460,7 @@ local function CheckTalentImport(operation, attempt)
   if attempt >= 20 then
     StopTalentImport("Talent import has not finished. Review or apply the loadout in the Talents window, then try again."); return
   end
-  -- Verification only: a timer must never start a talent import or commit.
+  -- Timers verify the explicit talent operation; they never start an import or commit.
   core:Defer(TALENT_OWNER .. ".verify", 0.5, function() CheckTalentImport(operation, attempt + 1) end, TALENT_OWNER)
 end
 function Profiles:CanApplyTalents()
@@ -1258,8 +1492,8 @@ function Profiles:ApplyTalentsLoadout()
   if not SameContext(context, Context()) or CurrentTalents() ~= current then return Fail("The character, spec or talents changed. Apply talents again to review.") end
   safe, reason = SafeState()
   if not safe then return Fail(reason) end
-  -- Reuse matching shared-bar loadouts. Never activate a user's separate
-  -- native action-bar layout through this talents-only button.
+  -- Use a matching shared-bar talent loadout so applying talents cannot
+  -- activate an unrelated native action-bar layout.
   local matching
   local configs = Read(C_ClassTalents.GetConfigIDsBySpecID, context.specID)
   if type(configs) == "table" then
@@ -1283,6 +1517,108 @@ function Profiles:ApplyTalentsLoadout()
     StopTalentImport(loadReason or "Unable to import the talent loadout. Check the Talents window for the reason."); return false
   end
   CheckTalentImport(operation, 0)
+  return true
+end
+local function CDMSource(context)
+  local record = Record(context)
+  local snapshot = record and record.current
+  if snapshot and snapshot.guid == record.source.guid and snapshot.classID == context.classID
+    and snapshot.specID == context.specID and ValidCDM(snapshot.cdm) then return snapshot.cdm end
+end
+function Profiles:CanApplyCDM()
+  local context = Context()
+  return Active() and not applying and not resolvingMacro and not talentImport and not cdmReloadPending and ready == true
+    and SameContext(context, settled) == true and CDMSource(context) ~= nil
+end
+function Profiles:ApplyCDM()
+  local function Fail(message) self.issues.cdmApply = message; return false end
+  if not Active() or applying or resolvingMacro or talentImport or not ready then return Fail("Enable Action Bar Profiles and wait for loading to finish.") end
+  if cdmReloadPending then return Fail("CDM was saved; reload to finish applying it.") end
+  local context = Context()
+  if not SameContext(context, settled) then return Fail("Wait for loading to finish, then apply CDM again.") end
+  local desired = CDMSource(context)
+  if not desired then return Fail("Backup This Spec on the main again to include its Cooldown Manager setup.") end
+  local safe, reason = SafeState()
+  if not safe then return Fail(reason) end
+  local settings, manager, _, tag = CDMState()
+  if not settings then return Fail(tag) end
+  if desired.specTag ~= tag or not SameContext(context, Context()) then return Fail("The saved CDM setup does not match this class and spec.") end
+  if Read(settings.IsShown, settings) ~= false or Read(function() return manager.hasPendingChanges end) then
+    return Fail("Close Blizzard's CDM settings and wait for its changes to save, then apply again.")
+  end
+  if type(ReloadUI) ~= "function" or type(C_CooldownViewer and C_CooldownViewer.SetLayoutData) ~= "function" then
+    return Fail("This client cannot safely apply CDM through a UI reload.")
+  end
+  local current, readReason = CurrentCDM()
+  if not current then return Fail(readReason or "Unable to read the current CDM layout.") end
+  desired = Copy(desired)
+  Cancel(); self.issues.cdmApply = nil
+  applying = true
+  local ok, failure = pcall(function()
+    local bank = CDMBank()
+    local id = manager.activeLayoutID
+    assert((not id and (bank[2][tag] == nil or bank[2][tag] == 0))
+      or (id and bank[2][tag] == id and bank[3][tag] and bank[3][tag][id]), "CDM is still saving this spec. Try again when ready.")
+    local persisted = id and SavedCDM(tag, bank[3][tag][id]) or { isDefault = true, layout = {} }
+    if current.isDefault == desired.isDefault and persisted.isDefault == desired.isDefault
+      and Equal(SaveCDMLayout(current), SaveCDMLayout(desired))
+      and Equal(SaveCDMLayout(persisted), SaveCDMLayout(desired)) then return end
+    bank[1] = 5
+    if desired.isDefault then bank[2][tag] = 0
+    else
+      if not id then
+        local count, largest = 0, 0
+        for _, layouts in pairs(bank[3]) do
+          for existingID in pairs(layouts) do count = count + 1; largest = math.max(largest, existingID) end
+        end
+        assert(count < 5, "Unable to create a CDM layout. Free a character layout slot, then try again.")
+        id = largest + 1
+        assert(Integer(id, 2147483647), "No available CDM layout identity.")
+        bank[4][id] = "WhatevrOCD"
+      end
+      bank[3][tag] = bank[3][tag] or {}
+      bank[3][tag][id] = SaveCDMLayout(desired)
+      bank[2][tag] = id
+    end
+    local serialized = EncodeCDMBank(bank)
+    assert(SameContext(context, Context()) and SafeState(), "The character, spec or safe state changed during CDM application.")
+    local saved, result = Call(C_CooldownViewer.SetLayoutData, serialized)
+    assert(saved and result ~= false, "Unable to save the CDM layout.")
+    assert(Read(C_CooldownViewer.GetLayoutData) == serialized, "Cooldown Manager did not retain the requested layout.")
+    cdmReloadPending = true
+    local reloading, reloadResult = Call(ReloadUI)
+    assert(reloading and reloadResult ~= false, "CDM was saved. Run /reload to finish applying it.")
+  end)
+  applying = false
+  if not ok then return Fail(tostring(failure)) end
+  return true
+end
+function Profiles:PromptCDM()
+  if not self:CanApplyCDM() then self.issues.cdmApply = "Wait for loading to finish and back up this spec on its main first."; return false end
+  local safe, reason = SafeState()
+  if not safe then self.issues.cdmApply = reason; return false end
+  if type(StaticPopupDialogs) ~= "table" or type(StaticPopup_Show) ~= "function" then self.issues.cdmApply = "The confirmation dialog is unavailable."; return false end
+  Cancel()
+  local data = { context = Context(), generation = self.generation, cdm = Copy(CDMSource(Context())) }
+  confirmation = data
+  StaticPopupDialogs[CDM_POPUP] = {
+    text = "%s", button1 = "Apply & Reload", button2 = CANCEL or "Cancel",
+    OnAccept = function(_, accepted)
+      if confirmation ~= accepted then return end
+      confirmation = nil
+      if accepted.generation ~= Profiles.generation or not SameContext(accepted.context, Context())
+        or not Equal(accepted.cdm, CDMSource(Context())) then
+        Profiles.issues.cdmApply = "The character, spec or backup changed. Apply CDM again to review."
+      else Profiles:ApplyCDM() end
+      Report()
+    end,
+    OnCancel = function(_, canceled) if confirmation == canceled then confirmation = nil end end,
+    OnHide = function(_, hidden) if confirmation == hidden then confirmation = nil end end,
+    timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+  }
+  local shown, popup = Call(StaticPopup_Show, CDM_POPUP, "Apply this spec's CDM backup?\n\nYour UI will reload to finish applying it.", nil, data)
+  if not shown or not popup then confirmation = nil; self.issues.cdmApply = "The confirmation dialog could not be opened."; return false end
+  self.issues.cdmApply = nil
   return true
 end
 local function ClearContext(kind)
@@ -1333,7 +1669,7 @@ function Profiles:Clear(kind)
     end
     if kind == "bars" then
       local occupied, excluded = {}, ExcludedActionSlots()
-      -- Read all normal pages before the first mutation; ignore transfer filters.
+      -- Read every normal action page before clearing; transfer exclusions do not limit Clear.
       for slot = 1, SLOT_COUNT do if not excluded[slot] and SlotOccupied(slot) then occupied[#occupied + 1] = slot end end
       for _, slot in ipairs(occupied) do
         CheckContext()
@@ -1349,8 +1685,8 @@ function Profiles:Clear(kind)
       local wanted = {}
       for token, binding in pairs(bindings) do if not IsActionBarBinding(binding.command) then wanted[token] = binding end end
       CheckContext()
-      -- Copy active controls into character scope so clearing never edits
-      -- account-wide bindings or inherits unrelated dormant character controls.
+      -- Seed character bindings from the active controls before clearing bar
+      -- keys, preserving account bindings and avoiding dormant character settings.
       if Read(GetCurrentBindingSet) ~= 2 then assert(BindingWrite(LoadBindings, 2), "Unable to select character keybinds.") end
       local saved, saveReason = WriteBindings(wanted, {}, {}, true)
       assert(saved, saveReason)
@@ -1524,12 +1860,14 @@ local function SettingsPage()
     leftCallback = function() Do(function() Profiles:Capture(true) end) end,
     rightText = "Apply This Spec's Backup", rightEnabled = function() return Profiles:CanApply() end,
     rightCallback = function() Do(function() Profiles:PromptApply() end) end })
-  helpers:AddButtonRow(category, { leftText = "Apply This Spec's Macros", leftEnabled = function() return Profiles:CanApply() end,
+  helpers:AddButtonRow(category, { leftText = "Apply Class Macros", leftEnabled = function() return Profiles:CanApply() end,
     leftCallback = function() Do(function() Profiles:PromptApply(nil, "macros") end) end,
-    rightText = "Apply This Spec's Main Action Bars", rightEnabled = function() return Profiles:CanApply() end,
+    rightText = "Apply Spec's Main Bars", rightEnabled = function() return Profiles:CanApply() end,
     rightCallback = function() Do(function() Profiles:PromptApply(nil, "bars") end) end })
-  helpers:AddButtonRow(category, { leftText = "Apply Talents Loadout", leftEnabled = function() return Profiles:CanApplyTalents() end,
-    leftCallback = function() Do(function() Profiles:ApplyTalentsLoadout() end) end })
+  helpers:AddButtonRow(category, { leftText = "Apply Talents", leftEnabled = function() return Profiles:CanApplyTalents() end,
+    leftCallback = function() Do(function() Profiles:ApplyTalentsLoadout() end) end,
+    rightText = "Apply CDM", rightEnabled = function() return Profiles:CanApplyCDM() end,
+    rightCallback = function() Do(function() Profiles:PromptCDM() end) end })
   helpers:AddButtonRow(category, { leftText = "Clear All Action Bars", leftEnabled = function() return Profiles:CanClear("bars") end,
     leftCallback = function() Do(function() Profiles:PromptClear("bars") end) end,
     rightText = "Clear All Keybinds", rightEnabled = function() return Profiles:CanClear("bindings") end,
@@ -1542,8 +1880,10 @@ local function SettingsPage()
 end
 local module = { name = "Action Bar Profiles", defaultEnabled = true, showInModules = false, lifecyclePriority = 30 }
 StartEvents = function()
+  UpdateCDMCallbacks(true)
   frame = frame or CreateFrame("Frame")
-  frame:SetScript("OnEvent", function(_, event, unit)
+  frame:SetScript("OnEvent", function(_, event, unit, isReloadingUI)
+    if event == "PLAYER_ENTERING_WORLD" then cdmReloadPending = nil end
     if resolvingMacro then return end
     if event == "ACTIONBAR_SLOT_CHANGED" then
       if Integer(unit, SLOT_COUNT) then macroActions[unit] = nil else macroActions = {} end
@@ -1551,6 +1891,9 @@ StartEvents = function()
       macroActions = {}
     end
     if not Active() then return end
+    if event == "PLAYER_LOGIN" or (event == "PLAYER_ENTERING_WORLD" and (unit == true or isReloadingUI == true)) then
+      QueueLoginTalentNotice()
+    end
     if event == "CONFIG_COMMIT_FAILED" and talentImport then StopTalentImport("Talent import failed. Review the Talents window, then try again."); return end
     if event == "PLAYER_LOGOUT" then if ready then Profiles:Capture(false, true) end; return end
     if applying then return end
@@ -1562,11 +1905,11 @@ StartEvents = function()
     elseif event == "ACTIONBAR_SLOT_CHANGED" then
       if not ready then Profiles:Request(true) elseif Main(Context()) then Profiles:Request() end
     elseif event == "UPDATE_BINDINGS" then
-      -- Save edits before a subsequent spec change can replace live bindings.
-      -- Never capture an incoming spec until its own bindings have loaded.
-      if ready and SameContext(Context(), mainBindingsContext) then Profiles:Capture() end
+      -- Save the outgoing spec's edits before its bindings are replaced, and
+      -- wait for incoming bindings before allowing that spec to publish.
+      if ready and Main(Context()) and SameContext(Context(), mainBindingsContext) then Profiles:Capture() end
       Profiles:Request(not ready)
-    elseif event == "UPDATE_MACROS" or event == "SPELLS_CHANGED" or event == "ADDON_LOADED"
+    elseif event == "UPDATE_MACROS" or event == "SPELLS_CHANGED" or event == "ADDON_LOADED" or event == "COOLDOWN_VIEWER_DATA_LOADED"
       or event == "UNIT_PET" or event == "PET_BAR_UPDATE" or event == "PET_UI_UPDATE" then
       Profiles:Request(not ready)
     elseif pending then Profiles:Request(not ready)
@@ -1575,7 +1918,7 @@ StartEvents = function()
   for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_SPECIALIZATION_CHANGED", "ACTIVE_TALENT_GROUP_CHANGED",
     "TRAIT_CONFIG_UPDATED", "PLAYER_TALENT_UPDATE", "PLAYER_LOGOUT", "ACTIONBAR_SLOT_CHANGED", "UPDATE_MACROS", "UPDATE_BINDINGS",
     "SPELLS_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "UPDATE_VEHICLE_ACTIONBAR", "UPDATE_OVERRIDE_ACTIONBAR", "CURSOR_CHANGED", "ADDON_LOADED",
-    "UNIT_PET", "PET_BAR_UPDATE", "PET_UI_UPDATE", "CONFIG_COMMIT_FAILED" }) do Call(frame.RegisterEvent, frame, event) end
+    "UNIT_PET", "PET_BAR_UPDATE", "PET_UI_UPDATE", "CONFIG_COMMIT_FAILED", "COOLDOWN_VIEWER_DATA_LOADED" }) do Call(frame.RegisterEvent, frame, event) end
 end
 function module:OnEnable()
   Database(); runtime = true; ready = false
@@ -1584,10 +1927,12 @@ function module:OnEnable()
   if Read(IsLoggedIn) then Profiles:Request(true) end
 end
 function module:OnDisable()
+  UpdateCDMCallbacks(false)
   runtime, ready, settled = false, false, nil
-  mainBindingsContext = nil
+  mainBindingsContext, altBindingsContext = nil, nil
   macroActions = {}
   StopTalentImport()
+  StopTalentNotice(true)
   Cancel()
   if frame then frame:UnregisterAllEvents() end
 end

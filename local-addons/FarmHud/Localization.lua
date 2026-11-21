@@ -1,3 +1,4 @@
+-- Provide FarmHud localization strings and locale fallbacks.
 
 local L, addon, ns = {}, ...;
 
@@ -7,8 +8,8 @@ ns.L = setmetatable(L,{__index=function(t,k)
 	return v;
 end});
 
--- Do you want to help localize this addon?
--- https://www.curseforge.com/wow/addons/@cf-project-name@/localization
+-- Contribute FarmHud translations at:
+-- https://www.curseforge.com/wow/addons/farmhud/localization
 
 L["AddOnLoaded"] = "AddOn loaded..."
 L["AddOnLoadedDesc"] = "Show 'AddOn Loaded...' message on logins and UI reloads."

@@ -33,8 +33,6 @@ C_Map = {
 }
 
 local controller
-local coreCommands = {}
-local failClearway = true
 local domains = {
   active=false,
   RegisterDomain=function() end,
@@ -43,14 +41,8 @@ local domains = {
 }
 local core = {
   FeatureDomains=domains,
-  RegisterSlashSubcommand=function(_, command, handler)
-    if command == "clearway" and failClearway then return false end
-    coreCommands[command] = handler
-    return true
-  end,
-  UnregisterSlashSubcommand=function(_, command, handler)
-    if coreCommands[command] == handler then coreCommands[command] = nil; return true end
-    return false
+  RegisterSlashSubcommand=function()
+    error("Map must not register the removed /what waypoint commands")
   end,
   CancelDeferredOwner=function() end,
 }
@@ -82,12 +74,8 @@ Check(mapID == nil and table.concat(matches, ",") == "125,627", "ambiguous names
 Check(resolver:ResolveMapID(nil) == 84, "an omitted map must use the current map")
 
 controller.Initialize()
-Check(not next(coreCommands), "a partial map command registration must roll back its first command")
-failClearway = false
-controller.Initialize()
-Check(coreCommands.way and coreCommands.clearway, "map commands must retry as one complete registration")
+Check(not next(SlashCmdList), "inactive Map must not register waypoint commands")
 controller.Disable()
-Check(not next(coreCommands), "disabling Map must unregister both core commands")
 
 domains.active = true
 domains.IsEnabled = function(_, domain, key) return domain == "map" and key == "waypointCommands" end
@@ -105,5 +93,9 @@ controller.Apply()
 Check(SLASH_WHATEVROCDWAY2 == "/way" and SLASH_WHATEVROCDCLEARWAY2 == "/clearway",
   "released waypoint aliases must be recoverable")
 controller.Disable()
+Check(not SlashCmdList.WHATEVROCDWAY and not SlashCmdList.WHATEVROCDCLEARWAY
+  and not SLASH_WHATEVROCDWAY1 and not SLASH_WHATEVROCDWAY2
+  and not SLASH_WHATEVROCDCLEARWAY1 and not SLASH_WHATEVROCDCLEARWAY2,
+  "disabling Map must release the direct waypoint commands")
 
 print("WhatevrMap tests passed")

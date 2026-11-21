@@ -1,6 +1,4 @@
----@class Addon
-local Addon = select(2, ...)
-
+-- Display and cancel recipe-scan progress.
 ---@class GUI.RecipeListProgressBarMixin
 ---@field ProgressBar StatusBar
 ---@field CancelButton Button

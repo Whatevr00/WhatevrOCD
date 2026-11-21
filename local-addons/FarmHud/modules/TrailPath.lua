@@ -1,7 +1,7 @@
+-- Record world-space trail pins, reuse their frames, and update configured icon presentation.
 
-local addon, ns = ...;
+local _, ns = ...;
 local L = ns.L;
---LibStub("HizurosSharedTools").RegisterPrint(ns,addon,"FH/TP");
 
 local HBD = LibStub("HereBeDragons-2.0")
 local HBDPins = LibStub("HereBeDragons-Pins-2.0")
@@ -9,9 +9,9 @@ local HBDPins = LibStub("HereBeDragons-Pins-2.0")
 local EnableMouse, SetShown
 local media = "Interface\\AddOns\\FarmHud\\media\\";
 local minDistanceBetween = 12;
-local trailPathActive,trailPathPool,lastX,lastY,lastM,lastFacing,IsOpened = {},{},nil,nil,nil,nil,nil;
-local trailPathTicker,trailPathIcons = nil,{ -- coords_pos = { <left>, <right>, <top>, <bottom>, <sizeW>, <sizeH> }
-	-- arrows1.tga
+local trailPathActive,trailPathPool = {},{};
+local trailPathTicker,trailPathIcons = nil,{ -- Sprite regions use left, right, top, bottom, texture width, and texture height.
+
 	arrow01 = {file=media.."arrows1.tga",coords_pos={58,122, 64,128,  128,128},desaturated=true},
 	arrow02 = {file=media.."arrows1.tga",coords_pos={69,98,  0,29,    128,128},desaturated=true},
 	arrow03 = {file=media.."arrows1.tga",coords_pos={39,54,  30,45,   128,128},desaturated=true},
@@ -19,41 +19,12 @@ local trailPathTicker,trailPathIcons = nil,{ -- coords_pos = { <left>, <right>, 
 	arrow05 = {file=media.."arrows1.tga",coords_pos={74,105, 29,59,   128,128},desaturated=false},
 	arrow06 = {file=media.."arrows1.tga",coords_pos={34,57,  68,91,   128,128},desaturated=false},
 
-	--
 	dot01 = {file=media.."playerDot-white.tga",coords={0.2,0.8,0.2,0.8}},
 	dot02 = {file="interface/Challenges/challenges-metalglow",coords={0.2,0.8,0.2,0.8},desaturated=true},
 
-	--
 	ring1 = {file="interface/COMMON/portrait-ring-withbg-highlight",coords={0.2,0.8,0.2,0.8},desaturated=true},
 	ring2 = {file="interface/Calendar/EventNotificationGlow",desaturated=true,mode="ADD"},
 
-	--== ideas for other icons to use as trail pin icon? ==--
-	-- hexagon = {"interface/ARCHEOLOGY/Arch-Keystone-Mask",coords},
-	-- /Animations/PowerSwirlAnimation ( atlas entries )
-	-- /Azerite/Azerite ( atlas entry + adjustments )
-	-- /Artifacts/Artifacts ( atlas entry + adjustments )
-	-- /ARCHEOLOGY/Arch-Keystone-Mask
-	-- /BUTTONS/Arrow-Up-Down ( desaturated )
-	-- /COMMON/ReputationStar
-	-- /COMMON/common-mask-diamond
-	-- /Challenges/challenges-metalglow
-	-- /ENCOUNTERJOURNAL/UI-EJ-Icons
-	-- /FriendsFrame/UI-Toast-ToastIcons
-	-- /GLUES/LOGIN/UI-BackArrow
-	-- /GLUES/Models/UI_BloodElf/BloodElfFemaleEyeGlowGreenGuard
-	-- /GLUES/Models/UI_DarkIronDwarf/T_VFX_Glow01_64
-	-- /GUILDFRAME/Communities
-	-- /Garrison/GarrisonBuildingUI
-	-- /Garrison/GarrisonMissionUI1
-	-- /Garrison/OrderHallTalents
-	-- /LootFrame/LootToastAtlas
-	-- /MINIMAP/ObjectIconsAtlas
-	-- /PETBATTLES/PetBattle-StatIcons
-	-- /PLAYERFRAME/PALADINPOWERTEXTURES
-	-- /SPELLBOOK/GlyphIconSpellbook
-	-- /Store/Services
-
-	--== trailPath pin icons by LibSharedMedia? maybe later...
 }
 local TrailPathIconValues = {
 	arrow01 = L["Arrow 1"],
@@ -83,8 +54,8 @@ FarmHudTrailPathPinMixin.SetShown = UpdateVisibility;
 FarmHudTrailPathPinMixin.EnableMouse = function() end;
 
 function FarmHudTrailPathPinMixin:UpdatePin(facing,onCluster,rotateMiniMap)
-	-- facing
-	-- Not everyone has rotateMinimap turned on. Handle both situations accordingly so icon rotates properly on HUD and on trailPathOnMinimap.
+
+	-- Rotate trail icons for both HUD display and the configured minimap rotation mode.
 	if rotateMiniMap==nil then
 		rotateMiniMap = C_CVar.GetCVarBool("rotateMinimap");
 	end
@@ -95,8 +66,8 @@ function FarmHudTrailPathPinMixin:UpdatePin(facing,onCluster,rotateMiniMap)
 			self.pin.Facing.Rotate:SetRadians(self.info.f);
 		end
     end
-	-- texture
-	local pinIcon = (onCluster and FarmHudDB.rotation and FarmHudDB.trailPathIcon) or "dot02"; -- There is no "dot2"
+
+	local pinIcon = (onCluster and FarmHudDB.rotation and FarmHudDB.trailPathIcon) or "dot02"; -- Resolve the saved dot2 option to its available texture fallback.
 	if self.info.currentPinIcon ~= pinIcon then
 		local icon = trailPathIcons[pinIcon];
 		if icon then
@@ -110,25 +81,24 @@ function FarmHudTrailPathPinMixin:UpdatePin(facing,onCluster,rotateMiniMap)
 			self.info.currentPinIcon = pinIcon
 		end
 	end
-	-- scaling
+
 	local scale = onCluster and FarmHudDB.trailPathScale or 0.7;
 	if self.info.currentPinScale~=scale then
 		self.pin :SetScale(scale);
 		self.info.currentPinScale = scale;
 	end
-	-- color
+
 	if self.info.currentPinColor1~=FarmHudDB.trailPathColor1 then
 		self.pin.icon :SetVertexColor(unpack(FarmHudDB.trailPathColor1))
 		self.info.currentPinColor1 = FarmHudDB.trailPathColor1;
 	end
 
-	-- Force EnableMouse off once per pooled-pin lifecycle.
+	-- Disable mouse input once when a pooled pin becomes active.
 	if not self.info.mouseDisabled then
 		EnableMouse(self,false);
 		self.info.mouseDisabled = true;
 	end
 
-	-- visibility
 	UpdateVisibility(self);
 end
 
@@ -137,25 +107,25 @@ local function GetMicrotime()
 end
 
 local function TrailPath_TickerFunc()
-	-- get position from HereBeDragon
+
 	local x,y,instance = HBD:GetPlayerWorldPosition();
 
-	-- skip function on invalid result; in dungeons/raids
+	-- Skip pin updates when HereBeDragons has no usable world position.
 	if not (x and y and instance) then
 		return
 	end
 
 	local registerNew = true;
 	local currentTime = GetMicrotime();
-	local currentFacing = GetPlayerFacing() or 0; -- 0 - 6.5
+	local currentFacing = GetPlayerFacing() or 0;
 	local rotateMiniMap = C_CVar.GetCVarBool("rotateMinimap");
-	-- Make HUD icon settings apply to trailPathOnMinimap
+	-- Apply the selected HUD icon style to minimap trail pins too.
 	local HUD = FarmHud:IsShown();
 	local IsOnCluster = HUD or (not HUD and FarmHudDB.trailPathOnMinimap);
 
-	-- check distance between current and prev. position; skip function
+	-- Keep the newest pin at its position until the player moves beyond the minimum distance.
 	if trailPathActive[1] then
-		local a, distance =  HBD:GetWorldVector(instance,trailPathActive[1].info.x,trailPathActive[1].info.y,x,y);
+		local _, distance = HBD:GetWorldVector(instance,trailPathActive[1].info.x,trailPathActive[1].info.y,x,y);
 		if distance <= minDistanceBetween then
 			trailPathActive[1].info.f = currentFacing;
 			registerNew = false;
@@ -163,7 +133,7 @@ local function TrailPath_TickerFunc()
 	end
 
 	if registerNew then
-		-- reuse pin frame from pool or create new
+		-- Reuse the next pooled pin or allocate one when the pool is empty.
 		local entry = trailPathPool[1];
 		if entry then
 			tremove(trailPathPool,1);
@@ -174,18 +144,17 @@ local function TrailPath_TickerFunc()
 			entry:EnableMouse(false);
 		end
 
-		-- update info table entries
 		entry.info.map = instance;
 		entry.info.x = x;
 		entry.info.y = y;
 		entry.info.f = currentFacing;
 		entry.info.t = currentTime;
-		-- register pin frame at HereBeDragon
+		-- Register this world-space pin with HereBeDragons.
 		HBDPins:AddMinimapIconWorld(FarmHud, entry, instance, x, y );
 		tinsert(trailPathActive,1,entry);
 	end
 
-	-- check pin frame too old; remove or update
+	-- Return expired pins to the pool and refresh the remaining active pins.
 	if #trailPathActive>0 then
 		for i=#trailPathActive, 1, -1 do
 			local v = trailPathActive[i];
@@ -233,7 +202,7 @@ module.dbDefaults = {
 function module.AddOptions()
 	return {
 		trial = {
-			type = "group", --order = 9,
+			type = "group",
 			name = L["TrailPath"],
 			childGroups = "tab",
 			args = {
@@ -243,7 +212,7 @@ function module.AddOptions()
 					args = {
 						trailPathShow = {
 							type = "toggle", order = 1,
-							name = L["TrailPathShow"], -- desc = L["TrailPathShowDesc"],
+							name = L["TrailPathShow"],
 						},
 						trailPathIcon = {
 							type = "select", order = 5,
@@ -288,47 +257,18 @@ function module.AddOptions()
 					name = L["TrailPathTimeout"], desc = L["TrailPathTimeoutDesc"],
 					min = 10, step = 10, max = 600,
 				},
-				-- TODO: header ?
-				-- TODO: Little description for LibSharedMedia support... maybe later?
-				--[[
-				trailPathColorMode = {
-					type = "select", order = 5,
-					name = L["TrailPathColorMode"],
-					values = {
-						-- single
-						-- 2 colors
-						-- 3 colors
-					}
-				},
-				]]
+
 				trailPathColor1 = {
 					type = "color", order = 7,
 					name = COLOR, desc = L["TrailPathColorsDesc"],
 					hasAlpha = true,
-					hidden = false -- function to check color mode
+					hidden = false
 				},
-				--[[
-				trailPathColor2 = {
-					type = "color", order = 8,
-					name = COLOR.." 2", desc = L["TrailPathColorsDesc"],
-					hidden = false -- function to check color mode
-				},
-				trailPathColor3 = {
-					type = "color", order = 9,
-					name = COLOR.." 2", desc = L["TrailPathColorsDesc"],
-					hidden = false -- function to check color mode
-				},
-				]]
+
 			}
 		}
 	};
 end
-
--- function module.OnShow() end
-
--- function module.OnHide() end
-
--- function module.<eventName>(...) end
 
 function module.UpdateOptions(key,value)
 	if key=="trailPathShow" then
@@ -337,7 +277,7 @@ function module.UpdateOptions(key,value)
 end
 
 function module.events.PLAYER_ENTERING_WORLD()
-	local x,y,instance = HBD:GetPlayerWorldPosition()
+	local x = HBD:GetPlayerWorldPosition()
 	if x==nil then
 		UpdateTrailPath(false)
 	else
@@ -349,7 +289,7 @@ function module.events.PLAYER_LOGIN()
 	local mt = getmetatable(FarmHud).__index;
 	EnableMouse,SetShown = mt.EnableMouse, mt.SetShown;
 
-	-- prepare trailPathIcons texture coords from coords_pos entries
+	-- Convert pixel sprite rectangles into normalized texture coordinates.
 	FarmHud.UpdateTrailPath = UpdateTrailPath;
 
 	for key, value in pairs(trailPathIcons)do
@@ -368,10 +308,4 @@ function module.events.PLAYER_LOGIN()
 	UpdateTrailPath();
 end
 
---ns.RegisterModule("TrailPath",module)
 ns.modules["TrailPath"] = module;
-
---[[
-	known problems:
-		- sometimes icons disappear on turn off famrhud. invisible not removed.
-]]

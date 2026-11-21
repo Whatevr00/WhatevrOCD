@@ -1,3 +1,4 @@
+-- Calculate per-quality reagent allocations for cost, profit, and concentration methods.
 ---@class Addon
 local Addon = select(2, ...)
 local Buffs, Cache, Operation, Prices, Promise, Reagents, Util = Addon.Buffs, Addon.Cache, Addon.Operation, Addon.Prices, Addon.Promise, Addon.Reagents, Addon.Util
@@ -13,9 +14,7 @@ Self.Method = {
     ProfitPerConcentration = "PROFIT_PER_CONCENTRATION"
 }
 
----------------------------------------
---              Crafts
----------------------------------------
+-- Crafts
 
 ---@param operation Operation
 ---@param method Optimization.Method
@@ -29,7 +28,7 @@ function Self:GetOperationValue(operation, method)
     end
 end
 
--- Get best recipe allocation for given optimization method
+-- Choose the best available operation for the requested optimization method.
 ---@param recipe CraftingRecipeSchematic
 ---@param method Optimization.Method
 ---@param includeNonTradable? boolean
@@ -38,7 +37,7 @@ function Self:GetRecipeAllocation(recipe, method, includeNonTradable)
     if not operations then return end
 
     local d = method == Self.Method.Cost and -1 or 1
-    local bestOperation, bestValue, lastQuality, lastPrice
+    local bestOperation, bestValue
 
     for i=5, 1, -1 do repeat
         local operation = operations[i]
@@ -55,39 +54,29 @@ function Self:GetRecipeAllocation(recipe, method, includeNonTradable)
     return bestOperation
 end
 
--- Get best recipe allocations for given optimization method
+-- Return per-quality operations for supported item and enchant recipes.
 ---@param recipe CraftingRecipeSchematic
 ---@param method Optimization.Method
 ---@param includeNonTradable? boolean
 function Self:GetRecipeAllocations(recipe, method, includeNonTradable)
     local applyConcentration = Util:OneOf(method, self.Method.CostPerConcentration, self.Method.ProfitPerConcentration)
 
-    -- Only items and enchants
+    -- Exclude recrafts, unsupported recipe types, and unavailable concentration data.
     if recipe.isRecraft or applyConcentration and not recipe.hasCraftingOperationInfo then return end
     if not Util:OneOf(recipe.recipeType, Enum.TradeskillRecipeType.Item, Enum.TradeskillRecipeType.Enchant) then return end
 
     local operation = Operation:Create(recipe, nil, nil, applyConcentration)
 
-    -- Only tradable crafts
+    -- Require a priced result for profit methods unless nontradable crafts are requested.
     if not includeNonTradable and Util:OneOf(method, Self.Method.Profit, Self.Method.ProfitPerConcentration) and not operation:HasProfit() then return end
 
     local operations = self:GetAllocationsForMethod(operation, method)
     if not operations then return end
 
-    -- Ignore lower qualities with higher or equal prices
+    -- Give profit callers an independent allocation table.
     if Util:OneOf(method, Self.Method.Profit, Self.Method.ProfitPerConcentration) then
         operations = Util:TblCopy(operations)
 
-        local lastQuality, lastPrice
-
-        for i=5, 1, -1 do repeat
-            local operation = operations[i]
-            if not operation then break end
-
-            local quality, price = operation:GetResultQuality(), operation:GetResultPrice()
-            if lastQuality and lastPrice and quality < lastQuality and price >= lastPrice then break end
-            lastQuality, lastPrice = quality,  price
-        until true end
     end
 
     return operations
@@ -101,25 +90,24 @@ function Self:GetOrderAllocation(order, tx, extraSkill)
     local applyConcentration = tx and tx:IsApplyingConcentration()
     local quality = order.minQuality
 
-    -- Try without concentration
+    -- Use ordinary profit allocations unless the transaction already applies concentration.
     if not applyConcentration then
         local operations = self:GetTransactionAllocations(recipe, self.Method.Profit, tx, order, extraSkill)
-        -- Some orders have no viable quality allocations, even when a table is cached.
+        -- An existing allocation table may still contain no viable quality.
         if not operations or not next(operations) then return end
 
         local operation = operations[math.max(quality, Util:TblMinKey(operations))]
-        do return operation end ---@todo
-        if operation or not operations[quality - 1] then return operation end
+        return operation
     end
 
-    -- Try with concentration
+    -- Use concentration-profit allocations when concentration is selected.
     local operations = self:GetTransactionAllocations(recipe, self.Method.ProfitPerConcentration, tx, order, extraSkill)
     if not operations or not next(operations) then return end
 
     return operations[math.max(quality - 1, Util:TblMinKey(operations))]
 end
 
--- Get optimized allocations for given optimization method
+-- Build allocations for the requested method from the current transaction inputs.
 ---@param recipe CraftingRecipeSchematic
 ---@param method Optimization.Method
 ---@param tx? ProfessionTransaction
@@ -133,7 +121,7 @@ function Self:GetTransactionAllocations(recipe, method, tx, orderOrRecraftGUID, 
         applyConcentration = applyConcentration or tx:IsApplyingConcentration()
         allocation = Util:TblCopy(tx.allocationTbls, true)
 
-        -- Clear tradable finishing reagents
+        -- Clear tradable finishing slots before selecting optimized reagents.
         for slotIndex,alloc in pairs(allocation) do
             local slot = recipe.reagentSlotSchematics[slotIndex]
             if Reagents:IsFinishing(slot) and alloc:HasAnyAllocations() and Prices:HasReagentPrice(alloc.allocs[1]) then
@@ -147,11 +135,9 @@ function Self:GetTransactionAllocations(recipe, method, tx, orderOrRecraftGUID, 
     return self:GetAllocationsForMethod(operation, method)
 end
 
----------------------------------------
---            Optimization
----------------------------------------
+-- Optimization
 
--- Recipe alloctions for given optimization method
+-- Compute per-quality allocations for the selected optimization method.
 ---@param operation Operation
 ---@param method Optimization.Method
 function Self:GetAllocationsForMethod(operation, method)
@@ -177,10 +163,9 @@ function Self:GetAllocationsForMethod(operation, method)
         local finishingReagents = optimizeFinishingReagents and {} or nil
 
         for quality,operation in pairs(operations) do
-            -- Auras
+
             operation = operation:WithAuras(Buffs:GetCurrentAndEnabledAuras(operation.recipe))
 
-            -- Concentration
             local optimizeConcentration = optimizeConcentration and operation:GetConcentrationCost() > 0
             operation = operation:WithConcentration(optimizeConcentration)
 
@@ -188,17 +173,14 @@ function Self:GetAllocationsForMethod(operation, method)
 
             local lowerWeight, upperWeight = operation:GetWeightThresholds()
 
-            -- Optimize tool
             if optimizeTools then
                 operation = self:GetBestToolAllocation(operation)
             end
 
-            -- Optimize concentration
             if optimizeConcentration then
                 operation, lowerWeight, upperWeight = self:GetBestConcentrationAllocation(operation, method, lowerWeight, upperWeight)
             end
 
-            -- Optimize finishing reagents
             if optimizeFinishingReagents then ---@cast finishingReagents -?
                 local bonusSkill = operation:GetOperationInfo().bonusSkill
 
@@ -216,7 +198,6 @@ function Self:GetAllocationsForMethod(operation, method)
                         local name, quality = C_Item.GetItemInfo(itemID), C_TradeSkillUI.GetItemReagentQualityByItemInfo(itemID)
                         local price = Prices:GetItemPrice(itemID)
 
-                        -- Check quality and price
                         if not quality or price == 0 or quality < prevQuality and price >= prevPrice then break end
 
                         finishingReagents[1] = Reagents:CreateCraftingInfoFromSchematic(slot, i)
@@ -227,16 +208,14 @@ function Self:GetAllocationsForMethod(operation, method)
 
                         if operation:GetOperationInfo().bonusSkill ~= bonusSkill then break end
 
-                        -- Optimize tool
                         if optimizeTools then
                             operation = self:GetBestToolAllocation(operation)
                         end
 
-                        -- Optimize concentration
                         if optimizeConcentration and (not name or name ~= prevName) then
                             operation, lowerWeight, upperWeight = self:GetBestConcentrationAllocation(operation, method, lowerWeight, upperWeight)
 
-                            -- If weight didn't change then it won't for lesser quality variants
+                            -- Stop lower-quality checks when reagent weight no longer changes.
                             if operation:GetWeight(true) == baseWeight then
                                 prevName = name
                             end
@@ -266,7 +245,7 @@ function Self:GetAllocationsForMethod(operation, method)
     return operations
 end
 
--- Recipe allocations that minimize cost
+-- Compute minimum-cost reagent allocations by result quality.
 ---@param operation Operation
 function Self:GetMinCostAllocations(operation)
     local cache = self.Cache.CostAllocations
@@ -332,12 +311,12 @@ function Self:GetWeightsAndPrices(operation)
 
     local weightSlots = operation:GetWeightReagentSlots()
 
-    -- Intialize knapsack matrices
+    -- Initialize dynamic-programming cost and selection matrices.
     ---@type number[][], number[][], number?
     local prices, weights, weightPerSkill = { [0] = {}, { [0] = 0 } }, {}, nil
     for i=1, #weightSlots do weights[i] = {} end
 
-    -- Compute lowest prices and corresponding reagent allocations
+    -- Fill minimum prices and the reagent choices that achieve them.
     for i,slot in ipairs(weightSlots) do repeat
         prices[0], prices[1] = prices[1], wipe(prices[0])
 
@@ -394,9 +373,7 @@ function Self:GetWeightsAndPrices(operation)
     return weights, prices[1]
 end
 
----------------------------------------
---             Reagents
----------------------------------------
+-- Reagents
 
 ---@param qualitySlots CraftingReagentSlotSchematic[]
 ---@return number
@@ -468,7 +445,7 @@ function Self:GetReagentsForWeight(operation, weight)
 end
 
 ---@param operation Operation
----@param weight number 
+---@param weight number
 ---@param weights? number[][]
 ---@param prices? number[]
 function Self:GetReagentPriceForWeight(operation, weight, weights, prices)
@@ -575,9 +552,7 @@ function Self:GetBestConcentrationAllocation(operation, method, lowerWeight, upp
     return operation, lowerWeight, upperWeight
 end
 
----------------------------------------
---               Buffs
----------------------------------------
+-- Buffs
 
 ---@param operation Operation
 function Self:GetBestToolAllocation(operation)
@@ -600,9 +575,7 @@ function Self:GetBestToolAllocation(operation)
     return maxProfitOperation
 end
 
----------------------------------------
---               Caches
----------------------------------------
+-- Caches
 
 Self.Cache = {
     ---@type Cache<table, fun(self: Cache, operation: Operation): string, number?>
@@ -657,9 +630,7 @@ function Self:GetOperationCacheKey(operation, applyConcentration, applyAuras)
     )
 end
 
----------------------------------------
---               Events
----------------------------------------
+-- Events
 
 function Self:OnTraitChanged()
     for _,cache in pairs(self.Cache) do cache:Clear() end

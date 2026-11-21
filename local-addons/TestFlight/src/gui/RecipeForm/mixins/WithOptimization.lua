@@ -1,3 +1,4 @@
+-- Apply selected optimization methods through crafting form controls.
 ---@class Addon
 local Addon = select(2, ...)
 local GUI, Optimization, Prices, Promise, Util = Addon.GUI, Addon.Optimization, Addon.Prices, Addon.Promise, Addon.Util
@@ -18,8 +19,6 @@ function Self:SetOptimizationMethod(method)
 
     self:UpdateConcentrationCostSpinner()
 end
-
--- Optimization buttons
 
 function Self:DecreaseQualityButtonOnClick()
     self:ChangeQualityBy(-1)
@@ -79,8 +78,6 @@ function Self:UpdateOptimizationButtons()
     self.increaseBtn:SetEnabled(canIncrease)
 end
 
--- Concentration cost spinner
-
 ---@param frame NumericInputSpinner
 function Self:ConcentrationCostSpinnerOnEnter(frame)
     GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
@@ -122,9 +119,7 @@ function Self:UpdateConcentrationCostSpinner()
     self.concentrationCostSpinner:SetValue(floor(Addon.DB.Account.concentrationCost / 10000))
 end
 
----------------------------------------
---               Util
----------------------------------------
+-- Util
 
 ---@param quality? number
 ---@param exact? boolean
@@ -170,9 +165,7 @@ function Self:ChangeQualityBy(by)
     self:SetQuality(quality + by, true)
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 function Self:OnConcentrationCostUpdated()
     if not self.form or not self.form:IsVisible() then return end

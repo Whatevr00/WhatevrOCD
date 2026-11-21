@@ -1,3 +1,4 @@
+-- Expose additional skill inputs to crafting-operation calculations.
 ---@class Addon
 local Addon = select(2, ...)
 local GUI, Util = Addon.GUI, Addon.Util

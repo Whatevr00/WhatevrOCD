@@ -1,3 +1,4 @@
+-- Extend the native macro panel with favorites, grouped browsing, and recent icons.
 local _, core = ...
 local OWNER, RECENT_LIMIT = "macros", 12
 core:RegisterDatabaseRootKey("account", OWNER)
@@ -71,9 +72,8 @@ local function Database()
       end
     end
   end
-  -- An empty alt must not block migration of the main's existing favorites.
-  -- Once seeded (or edited), even an empty shared list is authoritative so an
-  -- older character's local choices cannot resurrect a shared unfavorite.
+  -- Seed shared favorites only from a populated legacy list. Once initialized
+  -- or edited, the shared list remains authoritative even when empty.
   local sharedFavorites = NormalizeFavorites(account.favorites, "account")
   local initialized = account.favoritesInitialized == true or #sharedFavorites > 0
     or (type(account.favorites) == "table" and account.favoritesInitialized ~= false)
@@ -128,8 +128,8 @@ local function UniqueMatch(record, candidates, claimed, exact, equivalentDuplica
   end
   if count == 1 then return found end
   if exact and equivalentDuplicates and count > 1 then
-    -- Only equivalent name/body matches may use a slot hint. Prefer the saved icon
-    -- when duplicate macro texts use different icons; identical copies behave alike.
+    -- Accept slot hints only for matching name/body identities; use the saved
+    -- icon to distinguish duplicate text entries when possible.
     if iconCount > 0 then return preferredIcon or sameIcon end
     return preferred or found
   end
@@ -142,8 +142,8 @@ function Macros:Reconcile()
   for _, list in ipairs({ account.favorites, character.favorites }) do
     for _, record in ipairs(list) do favorites[#favorites + 1] = record end
   end
-  -- Match full identities before accepting body edits with an unchanged, unique name.
-  -- Never use a bare slot number or just the body: deleting a macro can shift both.
+  -- Resolve complete identities first, then accept edits to a unique unchanged
+  -- name. Slot numbers and bodies alone cannot identify macros after deletion.
   for _, exact in ipairs({ true, false }) do
     for _, record in ipairs(favorites) do
       if not matched[record] then
@@ -261,8 +261,8 @@ local function StyleMacroLabel(button, text)
   local label = button.Name
   local sourceButton = ActionButton1 and ActionButton1.Name and ActionButton1 or nil
   local source = sourceButton and sourceButton.Name or GameFontNormalSmall
-  -- All menu labels share one style. A bar's wider text box or per-macro fitting
-  -- must not spill outside these smaller buttons or change individual font sizes.
+  -- Give every compact menu label the same font and bounds, independent of
+  -- the wider action-bar label and its per-macro fitting.
   label:ClearAllPoints()
   label:SetPoint("BOTTOM", button, "BOTTOM", 0, 4)
   label:SetWidth(math.max(1, button:GetWidth() - 6))
@@ -298,7 +298,7 @@ local function ChooseMacro(button)
   local old = button.macro
   MacroFrame:SaveMacro()
   Macros:Reconcile()
-  -- Saving the previous editor can move slots. Resolve the clicked identity again.
+  -- Resolve the selected identity again after saving the previous macro may shift indices.
   local current = snapshot[old.id]
   local id = current and current.scope == old.scope and current.name == old.name and current.body == old.body and old.id
     or UniqueMatch(old, snapshot, {}, true)
@@ -354,8 +354,8 @@ end
 local function HideLegacyDivider()
   if not MacroHorizontalBarLeft then return end
   HideDividerRegion(MacroHorizontalBarLeft)
-  -- Blizzard's right-hand divider texture is unnamed and anchored to the left
-  -- piece. Hide both so the inset's bottom border is the only separator.
+  -- Hide both divider textures, including the unnamed right piece anchored
+  -- to the left, so only the inset's bottom border separates the editor.
   for _, region in ipairs({ MacroFrame:GetRegions() }) do
     for index = 1, region:GetNumPoints() do
       local _, relativeTo = region:GetPoint(index)
@@ -405,7 +405,7 @@ local function CreateEditorButton(key, target, text, primary)
   button:SetDisabledFontObject("GameFontDisableSmall")
   button:SetScript("OnClick", function()
     if not enabled or Combat() or PopupShown() then return end
-    -- Keep Blizzard's icon picker, save handler and delete confirmation.
+    -- Delegate icon selection, saving, and delete confirmation to the native panel.
     target:Click()
     if key == "cancel" then MacroFrame:SelectMacro(MacroFrame:GetSelectedIndex()) end
     QueueRefresh()
@@ -415,12 +415,12 @@ local function CreateEditorButton(key, target, text, primary)
 end
 
 local function CreateEditor()
-  -- Share the browser's warm fill, slightly darker, without adding a border.
+  -- Use a slightly darker browser fill for the borderless editor background.
   editor = CreateFrame("Frame", nil, MacroFrame)
   editor:SetFrameStrata("HIGH")
   editor:SetFrameLevel(MacroFrame:GetFrameLevel())
   editor.fill = editor:CreateTexture(nil, "BACKGROUND", nil, -6)
-  -- Continue beneath the list border instead of leaving the old background exposed.
+  -- Extend the fill beneath the list border to cover the native background.
   editor.fill:SetPoint("TOPLEFT", browser, "BOTTOMLEFT", 4, 4)
   editor.fill:SetPoint("BOTTOMRIGHT", MacroFrame.Inset or editor, "BOTTOMRIGHT", -4, 4)
   editor.fill:SetColorTexture(BACKGROUND_R * 0.85, BACKGROUND_G * 0.85, BACKGROUND_B * 0.85, 1)
@@ -441,7 +441,7 @@ local function CreateEditor()
   editor.status:SetPoint("BOTTOM", 7, 32)
   editor.status:SetWordWrap(false)
   editor.status:SetMaxLines(1)
-  -- Reuse the actual stock command backdrop and scrolling edit box.
+  -- Restyle the native command backdrop and scrolling edit box in place.
   editor.field = MacroFrameTextBackground
   CreateEditorButton("edit", MacroEditButton, "Edit name / icon")
   CreateEditorButton("new", MacroNewButton, "New macro")
@@ -465,7 +465,7 @@ local function LayoutEditor(width, height)
   buttons.edit:SetPoint("RIGHT", favoriteButton, "LEFT", -6, 0)
   buttons.new:ClearAllPoints()
   buttons.new:SetSize(80, 24)
-  -- Keep the footer row above the stock inset's bottom border.
+  -- Position the footer within the bottom edge of the native inset.
   buttons.new:SetPoint("BOTTOMLEFT", 12, 24)
   buttons.delete:ClearAllPoints()
   buttons.delete:SetSize(60, 24)
@@ -563,8 +563,8 @@ end
 
 local function CreateBrowser()
   browser = CreateFrame("Frame", nil, MacroFrame, "InsetFrameTemplate")
-  -- The selector is already padded inside the stock inset. Put the border at
-  -- the native inset edges, with its bottom aligned to the editor divider.
+  -- Align the new border to the native inset edges and editor divider,
+  -- accounting for padding already applied to the selector.
   browser:SetPoint("TOPLEFT", MacroFrame.MacroSelector, "TOPLEFT", -8, 6)
   browser:SetPoint("BOTTOMRIGHT", MacroFrame.MacroSelector, "BOTTOMRIGHT", 1, 2)
   browser:SetFrameStrata("HIGH")
@@ -697,7 +697,7 @@ local function DrawRecent()
   local icons = Macros:GetRecentIcons()
   local visible = enabled and #icons > 0 and MacroPopupFrame.IconSelector:IsShown()
   recent:SetShown(visible)
-  -- The stock grid has fixed dimensions, so adding a footer leaves every icon visible.
+  -- Add the footer outside the fixed native icon grid so it retains every icon.
   MacroPopupFrame:SetHeight(recent.originalHeight + (visible and 60 or 0))
   local selected = NormalizeIcon(MacroPopupFrame.BorderBox.SelectedIconArea.SelectedIconButton:GetIconTexture())
   for index, button in ipairs(recent.buttons) do
@@ -728,7 +728,7 @@ local function CreateRecent()
       if not enabled or Combat() or not self.icon then return end
       local selected = popup.BorderBox.SelectedIconArea.SelectedIconButton
       selected:SetIconTexture(self.icon)
-      -- A recent icon remains usable when the current Spells/Items filter excludes it.
+      -- Resolve recent icons even when the active Spells/Items filter hides them.
       popup.IconSelector:SetSelectedIndex(popup:GetIndexOfIcon(self.icon))
       popup:SetSelectedIconText()
       DrawRecent()
@@ -751,8 +751,8 @@ end
 
 local function EditedMacro(index, name, icon, body)
   if not enabled then return end
-  -- Post-hooks see the old snapshot, even if UPDATE_MACROS already fired inside EditMacro.
-  -- Our UI hooks defer reconciliation until this hook has migrated the identity.
+  -- Migrate macro identity in this post-hook before deferred UI reconciliation
+  -- uses the snapshot, even when EditMacro fires UPDATE_MACROS synchronously.
   if type(index) == "string" then
     local found
     for id, macro in pairs(snapshot) do
@@ -828,7 +828,7 @@ Install = function()
   end)
   hooksecurefunc(popup, "OkayButton_OnClick", function()
     if not enabled then return end
-    -- The stock handler has now successfully created/edited the selected macro.
+    -- Record the selection after the native create/edit handler completes successfully.
     Macros:RememberIcon(popup.BorderBox.SelectedIconArea.SelectedIconButton:GetIconTexture())
     DrawRecent()
     QueueRefresh()

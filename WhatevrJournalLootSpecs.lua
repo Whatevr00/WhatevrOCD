@@ -1,4 +1,5 @@
--- Loot-filter eligibility technique adapted from EnhanceQoL's DungeonJournalLootSpec.
+-- Determine Dungeon Journal loot-spec eligibility using the technique adapted
+-- from EnhanceQoL's DungeonJournalLootSpec.
 local _, core = ...
 local domains = assert(core.FeatureDomains)
 local Read, Field = core.SafeCallValues, core.SafeFieldValue
@@ -53,7 +54,7 @@ local function Scan(journal, signature)
       end
     end
   end)
-  -- Restore the journal selection and filter even if an API fails mid-scan.
+  -- Restore both journal selection and loot filter after every scan, including failures.
   local encounterOK=true
   if encounterID then encounterOK=core.SafeCall(EJ_SelectEncounter,encounterID) end
   local filterOK=core.SafeCall(EJ_SetLootFilter,classID,specID)
@@ -91,7 +92,7 @@ local function Paint(button)
   local itemID=Field(button,"itemID")
   if not itemID or Read(button.IsVisible,button)~=true then return end
   local icons=Icons(itemID)
-  local size=20 -- Fixed 125% of the native 16-pixel icon size.
+  local size=20 -- Draw at 125% of the native 16-pixel size.
   textures[button]=textures[button] or {}
   for index,info in ipairs(icons) do
     local texture=textures[button][index]
@@ -171,8 +172,8 @@ events:SetScript("OnEvent",function(_,event,argument)
   if event=="ADDON_LOADED" then
     if argument=="Blizzard_EncounterJournal" then InstallHooks(); Queue() end
   elseif event=="EJ_LOOT_DATA_RECIEVED" then
-    -- Filter changes can deliver repeated data notifications for the same item.
-    -- Coalesce them and allow one metadata refresh per item and selection.
+    -- Coalesce repeated filter notifications and refresh missing metadata once
+    -- per item and journal selection.
     if scanning then return end
     local itemID=type(argument)=="number" and argument or "unknown"
     if not received[itemID] then received[itemID]=true; context=nil; Queue() end

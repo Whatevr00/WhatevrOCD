@@ -1,3 +1,4 @@
+-- Extend the personal crafting form with tracking, restocking, and optimization controls.
 ---@class Addon
 local Addon = select(2, ...)
 local GUI, Util = Addon.GUI, Addon.Util
@@ -12,8 +13,6 @@ Parent.Init = Util:FnCombine(NS.WithCrafting.Init, NS.WithRestock.Init)
 ---@field recraftRecipeID number?
 ---@field recraftItemLink string?
 local Self = Mixin(NS.CraftingForm, Parent)
-
--- Recraft slots
 
 ---@param frame ReagentSlot
 function Self:RecraftInputSlotOnEnter(frame)
@@ -83,9 +82,7 @@ function Self:Refresh()
     self:UpdateRestockElements()
 end
 
----------------------------------------
---              Util
----------------------------------------
+-- Util
 
 function Self:SetRecraftRecipe(recipeId, link, transition)
     if recipeId and not link then
@@ -119,9 +116,7 @@ function Self:SetSelectedOperation(data)
     return data
 end
 
----------------------------------------
---              Events
----------------------------------------
+-- Events
 
 ---@param addonName string
 function Self:OnAddonLoaded(addonName)
@@ -134,19 +129,14 @@ function Self:OnAddonLoaded(addonName)
 
     Parent.OnAddonLoaded(self)
 
-    -- Elements
-
-    -- Insert tracked amount spinner
     self:InsertAmountSpinner(
         "RIGHT", self.form.TrackRecipeCheckbox, "LEFT", -30, 0
     )
 
-    -- Insert restock elements
     self:InsertRestockElements(
         "TOPLEFT", self.form.TrackRecipeCheckbox, "BOTTOMLEFT", 0, 0
     )
 
-    -- Insert optimization buttons
     self:InsertOptimizationButtons(
         crafingPage,
         "TOPLEFT", self.form, "BOTTOMLEFT", 0, -4
