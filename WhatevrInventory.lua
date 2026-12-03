@@ -146,6 +146,7 @@ function Gold:GetPlan()
     if Read(C_Bank.CanWithdrawMoney,bankType)~=true then plan.reason="Withdrawals unavailable"; return plan end
     local available=Read(C_Bank.FetchDepositedMoney,bankType)
     if type(available)~="number" then plan.reason="Warband balance is unavailable"; return plan end
+    plan.bankMoney=available
     plan.direction="withdraw"; plan.amount=math.max(0,math.min(-difference,available))
     if plan.amount==0 then plan.reason="No Warband gold available" end
   else plan.reason=difference==0 and "At target" or "Withdrawals are off" end
@@ -153,12 +154,15 @@ function Gold:GetPlan()
 end
 
 local function ConfirmTransfer()
-  if not pendingTransfer then return end
+  local request = pendingTransfer
+  if not request or request.issuing then return end
   local money=Read(GetMoney)
-  if type(money)~="number" then return end
-  local expected=pendingTransfer.expected
-  if pendingTransfer.direction=="deposit" and money<=expected
-    or pendingTransfer.direction=="withdraw" and money>=expected then pendingTransfer=nil end
+  local bankMoney=Read(C_Bank and C_Bank.FetchDepositedMoney,request.bankType)
+  if type(money)~="number" or type(bankMoney)~="number" or pendingTransfer~=request then return end
+  if request.direction=="deposit" and money<=request.expectedMoney and bankMoney>=request.expectedBankMoney
+    or request.direction=="withdraw" and money>=request.expectedMoney and bankMoney<=request.expectedBankMoney then
+    pendingTransfer=nil
+  end
 end
 moneyEvents:SetScript("OnEvent",ConfirmTransfer)
 
@@ -168,15 +172,25 @@ function Gold:Balance()
   if pendingTransfer then return false,"Waiting for confirmation of the previous gold transfer." end
   local plan=self:GetPlan()
   if plan.amount<=0 then return false,plan.reason end
-  local callback=plan.direction=="deposit" and C_Bank.DepositMoney or C_Bank.WithdrawMoney
-  local request={direction=plan.direction,expected=plan.money+(plan.direction=="deposit" and -plan.amount or plan.amount)}
-  -- Arm acknowledgment before the money API call to catch synchronous updates.
+  local bankMoney=plan.bankMoney or Read(C_Bank.FetchDepositedMoney,plan.bankType)
+  if type(bankMoney)~="number" then return false,"Warband balance is unavailable" end
+  local deposit=plan.direction=="deposit"
+  local bankDelta=deposit and plan.amount or -plan.amount
+  local callback=C_Bank.WithdrawMoney
+  if deposit then callback=C_Bank.DepositMoney end
+  local request={
+    direction=plan.direction, bankType=plan.bankType, issuing=true,
+    expectedMoney=plan.money-bankDelta, expectedBankMoney=bankMoney+bankDelta,
+  }
+  -- A request blocks further transfers until rejected or acknowledged. Its
+  -- lifetime is independent of the bank window and integration subscriptions.
   pendingTransfer=request
   local succeeded,result=core.SafeCall(callback,plan.bankType,plan.amount)
   if not succeeded or result==false then
     if pendingTransfer==request then pendingTransfer=nil end
     return false,"Gold transfer unavailable"
   end
+  request.issuing=false
   ConfirmTransfer()
   local formatMoney=C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString or GetMoneyString
   local text=Read(formatMoney,plan.amount) or (plan.amount.." copper")
@@ -190,7 +204,9 @@ core.BankCoordinator:RegisterPhase("goldBalance",40,function(serial,done)
 end)
 function Gold:EnableIntegration()
   self:GetSettings(); enabled=true
-  moneyEvents:RegisterEvent("PLAYER_MONEY"); ConfirmTransfer()
+  moneyEvents:RegisterEvent("PLAYER_MONEY")
+  moneyEvents:RegisterEvent("ACCOUNT_MONEY")
+  ConfirmTransfer()
   core.BankCoordinator:SetPhaseEnabled("goldBalance",true)
 end
 function Gold:DisableIntegration()
@@ -211,7 +227,7 @@ local Mail = {}
 core.AuctionMail = Mail
 core:RegisterDatabaseRootKey("account", "auctionMail")
 local Read, Safe = core.SafeCallValues, core.SafeCall
-local store, active, queue, prepared, sending, mailButton, mailboxHidden
+local store, active, batch, mailButton, mailboxHidden
 local events = CreateFrame("Frame")
 local countsCache
 local OWNER = "auctionMail"
@@ -288,7 +304,7 @@ end
 local UpdateButton
 local function Reset()
   core:CancelDeferredOwner(OWNER)
-  queue, prepared, sending = nil, nil, nil
+  batch = nil
   if UpdateButton then UpdateButton() end
 end
 function Mail:SetEnabled(value)
@@ -362,7 +378,8 @@ local function Stop(text)
 end
 local Pump
 local function HandleAttachments()
-  if not queue or not queue.waiting then return end
+  local queue = batch
+  if not queue or queue.phase ~= "waitingForAttachment" then return end
   local signature, count, records = Attachments()
   if count == queue.attached + 1 then
     for slot, item in pairs(queue.attachments) do
@@ -378,12 +395,14 @@ local function HandleAttachments()
     end
     core:CancelDeferred("auctionMail.attachTimeout")
     Mail:InvalidateCounts()
-    queue.attached = count; queue.signature = signature; queue.attachments = records; queue.waiting = false
+    queue.attached = count; queue.signature = signature; queue.attachments = records
+    queue.phase = "preparing"
     core:Defer("auctionMail.attach", 0, Pump, OWNER)
   elseif count ~= queue.attached then Stop("Mail attachments changed. Review them before preparing another batch.") end
 end
 Pump = function()
-  if not queue or queue.waiting then return end
+  local queue = batch
+  if not queue or queue.phase ~= "preparing" then return end
   if not MailOpen() or not SendMailFrame:IsShown() or Read(InCombatLockdown) == true or Read(GetCursorInfo) ~= nil or not NoMoney() then
     Stop("Auction-mail preparation stopped. Review the mail before continuing."); return
   end
@@ -394,7 +413,8 @@ Pump = function()
     local info = Read(C_Container.GetContainerItemInfo, slot.bag, slot.slot)
     if info and info.itemID == slot.id and (info.stackCount or 1) == slot.count
       and not info.isLocked and not info.isBound and store.items[slot.id] and not Mail:GetIgnored()[slot.id] then
-      queue.waiting = true; queue.pendingID = slot.id; queue.pendingCount = slot.count
+      queue.phase = "waitingForAttachment"
+      queue.pendingID = slot.id; queue.pendingCount = slot.count
       core:Defer("auctionMail.attachTimeout", 2, function()
         Stop("An item could not be attached. Review the current mail before continuing.")
       end, OWNER)
@@ -405,14 +425,17 @@ Pump = function()
     end
   end
   if queue.attached > 0 then
-    prepared = { signature=queue.signature, recipient=store.recipient }
+    batch = { phase="prepared", signature=queue.signature, recipient=store.recipient }
     Print("Auction mail prepared for " .. store.recipient .. ". Review it, then click Send Auction Mail.")
-  else Print("No eligible configured items found. Locked, bound, and Keep here items are skipped.") end
-  queue = nil; UpdateButton()
+  else
+    batch = nil
+    Print("No eligible configured items found. Locked, bound, and Keep here items are skipped.")
+  end
+  UpdateButton()
 end
 function Mail:Prepare()
   self:InitializeStore()
-  if not MailOpen() or queue or sending then return false end
+  if not MailOpen() or (batch and batch.phase ~= "prepared") then return false end
   if Read(InCombatLockdown) == true or Read(GetCursorInfo) ~= nil then Print("Leave combat and clear your cursor before preparing mail."); return false end
   if store.recipient == "" then Print("Set an auction-mail recipient in Inventory Manager first."); return false end
   local signature, count = Attachments()
@@ -435,28 +458,33 @@ function Mail:Prepare()
   if #slots == 0 then Print("No eligible configured items found. Locked, bound, and Keep here items are skipped."); return false end
   SendMailNameEditBox:SetText(store.recipient); SendMailNameEditBox:ClearFocus()
   SendMailSubjectEditBox:SetText("Profession materials")
-  prepared = nil
-  queue = {slots=slots, index=1, attached=0, signature=signature, attachments={}}
+  batch = {phase="preparing", slots=slots, index=1, attached=0, signature=signature, attachments={}}
   UpdateButton(); Pump(); return true
 end
 function Mail:SendPrepared()
-  if not prepared or sending or queue or not MailOpen() or not SendMailFrame:IsShown() or Read(InCombatLockdown) == true then return false end
+  local prepared = batch
+  if not prepared or prepared.phase ~= "prepared" or not MailOpen() or not SendMailFrame:IsShown() or Read(InCombatLockdown) == true then return false end
   local recipient = Trim(Read(SendMailNameEditBox and SendMailNameEditBox.GetText, SendMailNameEditBox))
   if recipient ~= prepared.recipient or Attachments() ~= prepared.signature or not NoMoney() then
     Stop("The prepared mail changed. Review it before sending with the mailbox controls."); return false
   end
-  sending = true; UpdateButton()
+  prepared.phase = "sending"; UpdateButton()
   local ok, result = Safe(SendMail, recipient,
     Read(SendMailSubjectEditBox.GetText, SendMailSubjectEditBox) or "",
     Read(SendMailBodyEditBox and SendMailBodyEditBox.GetText, SendMailBodyEditBox) or "")
-  if not ok or result == false then sending = false; UpdateButton(); return false end
+  if not ok or result == false then
+    if batch == prepared then prepared.phase = "prepared"; UpdateButton() end
+    return false
+  end
   return true
 end
 UpdateButton = function()
   if not mailButton then return end
   mailButton:SetShown(MailOpen() and true or false)
-  mailButton:SetText(sending and "Sending..." or queue and "Preparing..." or prepared and "Send Auction Mail" or "Prepare Auction Mail")
-  mailButton:SetEnabled(not sending and not queue)
+  local phase = batch and batch.phase
+  local preparing = phase == "preparing" or phase == "waitingForAttachment"
+  mailButton:SetText(phase == "sending" and "Sending..." or preparing and "Preparing..." or phase == "prepared" and "Send Auction Mail" or "Prepare Auction Mail")
+  mailButton:SetEnabled(phase ~= "sending" and not preparing)
 end
 local function CreateMailButton()
   if not mailButton and MailFrame and SendMailFrame then
@@ -471,7 +499,7 @@ local function CreateMailButton()
     SendMailFrame:HookScript("OnHide", Reset)
     mailButton:SetScript("OnClick", function()
       core:RunProtected("auctionMail.mailbox", "Auction Mail mailbox action", function()
-        if prepared then Mail:SendPrepared() else Mail:Prepare() end
+        if batch and batch.phase == "prepared" then Mail:SendPrepared() else Mail:Prepare() end
       end)
     end)
   end
@@ -498,8 +526,12 @@ events:SetScript("OnEvent", function(_, event, addon)
         if active then CreateMailButton() end
       end, OWNER)
     elseif event == "MAIL_SEND_INFO_UPDATE" then HandleAttachments()
-    elseif event == "MAIL_FAILED" then sending = false; UpdateButton()
-    else Reset() end
+    elseif event == "MAIL_SEND_SUCCESS" then
+      -- Global mail results are independent of a batch still attaching items.
+      if not batch or batch.phase == "sending" or batch.phase == "prepared" then Reset() end
+    elseif event == "MAIL_FAILED" then
+      if batch and batch.phase == "sending" then batch.phase = "prepared"; UpdateButton() end
+    elseif event == "MAIL_CLOSED" then Reset() end
   end)
 end)
 -- END FEATURE: WhatevrAuctionMail.lua

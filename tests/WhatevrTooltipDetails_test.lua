@@ -55,7 +55,9 @@ function core.SafeFieldValue(obj,key)
 end
 function core:RunProtected(_,_,fn) fn() end
 local now=100
-function core:Defer(key,delay,fn) tasks[key]={at=now+delay,fn=fn} end
+function core:Defer(key,delay,fn)
+  if tasks[key] then tasks[key].fn=fn else tasks[key]={at=now+delay,fn=fn} end
+end
 function core:CancelDeferred(key) tasks[key]=nil end
 function core:CancelDeferredOwner() tasks={} end
 GetTime=function() return now end
@@ -88,7 +90,11 @@ local combat=false
 InCombatLockdown=function() return combat end
 CanInspect=function() return true end
 local notified,clears=0,0
-NotifyInspect=function() notified=notified+1 end
+local immediateInspect
+NotifyInspect=function(token)
+  notified=notified+1
+  if immediateInspect then eventFrame.callback(eventFrame,"INSPECT_READY",guids[token]) end
+end
 ClearInspectPlayer=function() clears=clears+1 end
 C_PaperDollInfo={GetInspectItemLevel=function() return 130.5 end}
 C_PlayerInfo={GetPlayerMythicPlusRatingSummary=function() return {currentSeasonScore=2000,runs={{challengeModeID=1,mapScore=250,bestRunLevel=10,bestRunDurationMS=500000}}} end}
@@ -258,5 +264,26 @@ options.enabled=true;controller.Apply();now=now+2;guids.mouseover="Player-11-aft
 local afterCleanup=notified;unitCallback(GameTooltip)
 assert(notified==afterCleanup+1,"cache size must reset with cleanup")
 eventFrame.callback(eventFrame,"INSPECT_READY",guids.mouseover)
+options.enabled=false;controller.Apply()
+
+unit="player";now=400;options.enabled=true;controller.Apply()
+unit="mouseover";guids.mouseover="Player-11-immediate";immediateInspect=true
+local beforeImmediate=clears
+unitCallback(GameTooltip)
+local inspectKey="tooltipDetails.inspectTimeout"
+assert(Find("Item level")=="130.5" and clears==beforeImmediate+1 and not tasks[inspectKey],
+  "an inspection completed during NotifyInspect must show its result and leave no timeout")
+
+immediateInspect=false;now=401.5;guids.mouseover="Player-11-next"
+unitCallback(GameTooltip)
+local previousTimeout=assert(tasks[inspectKey],"the next request must have a timeout")
+assert(previousTimeout.at==403.5,"the next inspection must get its own full timeout")
+eventFrame.callback(eventFrame,"INSPECT_READY",guids.mouseover)
+now=403;guids.mouseover="Player-11-later";unitCallback(GameTooltip)
+local currentTimeout=assert(tasks[inspectKey],"a later request must have its own timeout")
+local clearedBeforeOldTimeout=clears
+previousTimeout.fn()
+assert(tasks[inspectKey]==currentTimeout and clears==clearedBeforeOldTimeout,
+  "a stale timeout must never clear a newer inspection")
 options.enabled=false;controller.Apply()
 print("Tooltip details migration tests passed")

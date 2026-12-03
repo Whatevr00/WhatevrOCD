@@ -330,9 +330,25 @@ local function ApplyMinimapCoordinates()
   if value ~= desired then C_CVar.SetCVar("minimapShowPlayerCoords", desired) end
 end
 
+local APPEARANCE_KEYS = {
+  "alwaysShowAltPowerText", "cleanObjectiveTracker", "enhanceErrorText", "hideBagBar", "customizeXPBar", "hideMinimapCoordinates", "hideBossBanner", "hideEventToasts",
+}
+
+local function AppearanceEnabled()
+  for _, key in ipairs(APPEARANCE_KEYS) do if Enabled(key) then return true end end
+  return false
+end
+
 local function ApplyAll()
-  if InCombatLockdown() then pendingApply = true; return end
+  if InCombatLockdown() then
+    pendingApply = true
+    -- Applying the last unchecked option still needs a combat-end event.
+    eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+    return
+  end
+  local wasPending = pendingApply
   pendingApply = false
+  if wasPending and not AppearanceEnabled() then eventFrame:UnregisterEvent("PLAYER_REGEN_ENABLED") end
   RunFeature("errorText", ApplyErrorFrame)
   RunFeature("objectiveTracker", ApplyObjectiveTracker)
   RunFeature("bagBar", ApplyBagBar)
@@ -398,15 +414,6 @@ eventFrame:SetScript("OnEvent",function(frame,event,...)
   end)
 end)
 
-local APPEARANCE_KEYS = {
-  "alwaysShowAltPowerText", "cleanObjectiveTracker", "enhanceErrorText", "hideBagBar", "customizeXPBar", "hideMinimapCoordinates", "hideBossBanner", "hideEventToasts",
-}
-
-local function AnyEnabled(keys)
-  for _, key in ipairs(keys) do if Enabled(key) then return true end end
-  return false
-end
-
 local function RefreshEvents()
   eventFrame:UnregisterAllEvents()
   if not domains.active then return end
@@ -417,12 +424,12 @@ local function RefreshEvents()
   if Enabled("currentExpansionCraftingOrders") then
     eventFrame:RegisterEvent("CRAFTINGORDERS_SHOW_CUSTOMER")
   end
-  local appearanceEnabled = AnyEnabled(APPEARANCE_KEYS)
+  local appearanceEnabled = AppearanceEnabled()
   if appearanceEnabled then
     eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-    eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
     eventFrame:RegisterEvent("ADDON_LOADED")
   end
+  if appearanceEnabled or pendingApply then eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED") end
 end
 
 domains:RegisterController("blizzardUI", {

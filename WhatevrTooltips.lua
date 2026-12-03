@@ -1058,8 +1058,8 @@ local flagTextures=setmetatable({}, {__mode="k"})
 local anchors=setmetatable({}, {__mode="k"})
 local hooks,cache={},{}
 local cacheSize=0
-local pending,lastRequest,ownNotify=nil,-100,false
-local externalInspectUntil=0
+local inspection
+local lastRequest,ownNotify=-100,false
 local function Get(key) return domains:Get("tooltipDetails",key) end
 local function Enabled(key) return domains:IsEnabled("tooltipDetails","enabled") and Get(key)~=false end
 local function Color(text,r,g,b)
@@ -1225,8 +1225,9 @@ local function InspectBusy()
   return shown==true or inspecting==true
 end
 local function FinishInspect(clear)
-  local owned=pending~=nil
-  pending=nil;core:CancelDeferred("tooltipDetails.inspectTimeout")
+  local owned=inspection and inspection.owner=="tooltip"
+  if owned then inspection=nil end
+  core:CancelDeferred("tooltipDetails.inspectTimeout")
   if clear and owned and not InspectBusy() then core.SafeCall(ClearInspectPlayer) end
 end
 local function Cache(guid,value)
@@ -1250,12 +1251,21 @@ local function Inspect(tooltip,state,unit)
     local _,ilvl=Read(GetAverageItemLevel)
     entry=entry or {};entry.ilvl=ilvl;Cache(guid,entry)
   elseif not entry or now-entry.time>=30 then
-    if not pending and now>=externalInspectUntil and now-lastRequest>=1.25 and not InCombatLockdown() and not InspectBusy() and Read(CanInspect,unit)==true then
-      pending={guid=guid,unit=unit};lastRequest=now
+    local available=not inspection or (inspection.owner=="external" and now>=inspection.expires)
+    if available and now-lastRequest>=1.25 and not InCombatLockdown() and not InspectBusy() and Read(CanInspect,unit)==true then
+      local request={owner="tooltip",guid=guid,unit=unit}
+      inspection=request;lastRequest=now
       ownNotify=true
       local ok=core.SafeCall(NotifyInspect,unit)
       ownNotify=false
-      if ok then core:Defer("tooltipDetails.inspectTimeout",2,function() FinishInspect(true) end,"tooltipDetails") else FinishInspect(false) end
+      -- INSPECT_READY can complete this request before NotifyInspect returns.
+      if inspection==request then
+        if ok then
+          core:Defer("tooltipDetails.inspectTimeout",2,function()
+            if inspection==request then FinishInspect(true) end
+          end,"tooltipDetails")
+        else FinishInspect(false) end
+      end
     end
   end
   if not entry then return end
@@ -1340,7 +1350,11 @@ local function InstallHooks()
     end)
   end
   local callbacks={
-    NotifyInspect=function() if not ownNotify then externalInspectUntil=(Read(GetTime) or 0)+2;FinishInspect(false) end end,
+    NotifyInspect=function()
+      if ownNotify then return end
+      FinishInspect(false)
+      inspection={owner="external",expires=(Read(GetTime) or 0)+2}
+    end,
     GameTooltip_SetDefaultAnchor=function(tooltip,parent)
       if not Enabled("enabled") then return end
       local _,anchor,x,y=Method(tooltip,"GetAnchorType")
@@ -1401,9 +1415,9 @@ events:SetScript("OnEvent",function(_,event,arg)
     if event=="ADDON_LOADED" then InstallHooks()
     elseif event=="INSPECT_READY" then
       local guid=Read(function() return arg end)
-      if not pending then externalInspectUntil=0;return end
-      if not pending or guid~=pending.guid then return end
-      local unit=pending.unit
+      if not inspection or inspection.owner=="external" then inspection=nil;return end
+      if guid~=inspection.guid then return end
+      local unit=inspection.unit
       if Read(UnitGUID,unit)==guid then
         local ilvl=Read(C_PaperDollInfo and C_PaperDollInfo.GetInspectItemLevel,unit)
         if type(ilvl)=="number" and ilvl>0 then Cache(guid,{ilvl=ilvl}) end

@@ -107,4 +107,16 @@ WhatevrOCDDB.tempUIScale.preset = "bad-saved-value"
 module:OnDisable(); module:OnEnable()
 Near(0.7)
 Check(WhatevrOCDDB.tempUIScale.preset == nil, "Invalid saved selections must not enforce a scale")
+
+controller:Select("1440")
+combat = true
+controller:Select(nil)
+controller:Select("2160")
+Near(768 / 1440)
+combat = false
+events.scripts.OnEvent(events, "PLAYER_REGEN_ENABLED"); Flush()
+Near(768 / 2160)
+controller:Select(nil)
+Near(0.7)
+Check(not WhatevrOCDDB.tempUIScale.preset, "Off after a deferred preset switch must restore native scale")
 print("Whatevr temporary UI scale tests passed")

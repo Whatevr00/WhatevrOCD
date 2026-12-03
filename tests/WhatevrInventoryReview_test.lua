@@ -21,13 +21,24 @@ Check(requests==1,"disable/enable must preserve an unconfirmed transfer guard")
 H.money=200000001; Event("PLAYER_MONEY"); core.BankCoordinator:StartCycle()
 Check(requests==1,"an unrelated small balance change must not acknowledge a large transfer")
 H.money=150000000; Event("PLAYER_MONEY")
+local _, reason = gold:Balance()
+Check(reason and reason:find("Waiting for confirmation",1,true) and requests==1,
+  "a character balance alone must not acknowledge the deposit")
+H.warbandMoney=H.warbandMoney+50000000; Event("ACCOUNT_MONEY")
 Check(requests==1,"confirmation must not automatically request another transfer")
 H.money=160000000; core.BankCoordinator:StartCycle()
 Check(requests==2,"confirmed deposits must allow a later legitimate bank cycle")
-H.money=150000000; Event("PLAYER_MONEY"); H.money=170000000
+H.money=150000000; H.warbandMoney=H.warbandMoney+10000000; Event("PLAYER_MONEY"); H.money=170000000
+C_Bank.DepositMoney=nil
+local beforeUnavailable = H.mutations
+Check(not gold:Balance() and H.mutations==beforeUnavailable,"an unavailable deposit API must never call withdrawal")
 C_Bank.DepositMoney=function() requests=requests+1; return false end
 Check(not gold:Balance(),"an explicitly failed request must return failure")
-C_Bank.DepositMoney=function() requests=requests+1; H.money=150000000; Event("PLAYER_MONEY") end
+C_Bank.DepositMoney=function(_,amount)
+  requests=requests+1
+  H.warbandMoney=H.warbandMoney+amount; Event("ACCOUNT_MONEY")
+  H.money=H.money-amount; Event("PLAYER_MONEY")
+end
 Check(gold:Balance() and requests==4,"an explicit failure must release the guard; synchronous confirmation must work")
 H.money=0
 local withdrawals=0
@@ -36,7 +47,16 @@ Check(gold:Balance(),"withdrawal test must issue its first request")
 H:Flush(H.now+2); Check(not gold:Balance() and withdrawals==1,"unconfirmed withdrawals must also remain blocked")
 H.money=1; Event("PLAYER_MONEY")
 Check(not gold:Balance(),"small unrelated income must not acknowledge the withdrawal")
+H.warbandMoney=H.warbandMoney-150000000; Event("ACCOUNT_MONEY")
+Check(not gold:Balance() and withdrawals==1,"a Warband balance alone must not acknowledge the withdrawal")
+local readBankMoney = C_Bank.FetchDepositedMoney
+C_Bank.FetchDepositedMoney = function() error("balance unavailable") end
 H.money=150000000; Event("PLAYER_MONEY")
+local _, unreadableReason = gold:Balance()
+Check(unreadableReason and unreadableReason:find("Waiting for confirmation",1,true) and withdrawals==1,
+  "an unavailable Warband balance must keep the guard armed")
+C_Bank.FetchDepositedMoney = readBankMoney
+Event("ACCOUNT_MONEY")
 H.money=140000000; Check(gold:Balance() and withdrawals==2,"confirmed withdrawals must permit later balancing")
 -- Focused edits survive refreshes without replacing their live widget.
 core.Restocking:AddRule(100,5,"warband"); manager:Show("restocking")

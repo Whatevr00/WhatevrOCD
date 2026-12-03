@@ -108,10 +108,9 @@ local Controller = {
     idleFadeTimer = nil,
     mouseLeaveTimer = nil,
     fadeTarget = 0,
-    stylePending = false,
-    visibilityPending = false,
 }
 DamageMeterModule.Controller = Controller
+local pendingRefresh
 local originalWindowLayouts = setmetatable({}, { __mode = "k" })
 local wasInInstance = false
 local eventFrame
@@ -507,20 +506,18 @@ end
 
 function Controller:Request(style, visibility)
     if not self.active then return end
-    self.stylePending = self.stylePending or style == true
-    self.visibilityPending = self.visibilityPending or visibility == true
+    local request = pendingRefresh or {}
+    request.style = request.style or style == true
+    request.visibility = request.visibility or visibility == true
+    pendingRefresh = request
     core:Defer("damageMeter.refresh", 0, function()
-        if not self.active then return end
+        if not self.active or pendingRefresh ~= request then return end
+        pendingRefresh = nil
 
-        local applyStyle = self.stylePending
-        local applyVisibility = self.visibilityPending
-        self.stylePending = false
-        self.visibilityPending = false
-
-        if applyStyle then
+        if request.style then
             core:RunProtected("damageMeter.style", "Damage Meter styling", function() self:ApplyStyles() end)
         end
-        if applyVisibility then
+        if request.visibility then
             core:RunProtected("damageMeter.visibility", "Damage Meter visibility", function() self:RefreshVisibility() end)
         end
     end, "damageMeter")
@@ -657,8 +654,7 @@ function module:OnDisable()
     Controller:RestoreRaidWindowVisibility()
     Controller:FadeMeters(1, 0)
     Controller:RestoreFadeInteractions()
-    Controller.stylePending = false
-    Controller.visibilityPending = false
+    pendingRefresh = nil
     eventFrame:UnregisterAllEvents()
     Controller.eventsRegistered = false
     Controller:CancelRefreshTimers()

@@ -49,7 +49,7 @@ Check(Count(potionCore.deferred) == 1, "Auto Potion updates must coalesce")
 potionCore.AutoPotion:StopMacroUpdates()
 Check(Count(potionCore.deferred) == 0 and reconciles == 0, "stopping Auto Potion must cancel its queued macro update")
 
--- World Quests: same-quest clicks coalesce, different quests remain independent, and stop cancels all.
+-- World Quest tracking requests retain click intent across deferred work and combat.
 local worldCore = SchedulerCore()
 function worldCore:RunDeferred(key)
   local entry = self.deferred[key]
@@ -82,7 +82,11 @@ function worldCore:RegisterModule(_, module) self.module = module end
 local inCombat = false
 local trackedQuests = {}
 local superTrackedQuestID = 0
+local waypoints, sounds = {}, {}
+local onAddWatch
 InCombatLockdown = function() return inCombat end
+SOUNDKIT = { IG_MAINMENU_OPTION_CHECKBOX_ON=1, IG_MAINMENU_OPTION_CHECKBOX_OFF=2 }
+PlaySound = function(sound) sounds[#sounds + 1] = sound end
 local watchTypes = {}
 C_QuestLog = {
   GetQuestWatchType=function(questID) return watchTypes[questID] end,
@@ -90,6 +94,7 @@ C_QuestLog = {
     Check(not inCombat, "Quest-watch APIs must not run during combat")
     trackedQuests[#trackedQuests + 1] = questID
     watchTypes[questID] = watchType
+    if onAddWatch then onAddWatch(questID) end
   end,
   RemoveWorldQuestWatch=function(questID)
     Check(not inCombat, "Quest-watch APIs must not run during combat")
@@ -99,7 +104,11 @@ C_QuestLog = {
 }
 C_SuperTrack = {
   GetSuperTrackedQuestID=function() return superTrackedQuestID end,
-  SetSuperTrackedQuestID=function(questID) superTrackedQuestID = questID end,
+  SetSuperTrackedQuestID=function(questID)
+    Check(not inCombat, "Waypoint APIs must not run during combat")
+    waypoints[#waypoints + 1] = questID
+    superTrackedQuestID = questID
+  end,
 }
 Enum = { QuestWatchType={ Manual=1, Automatic=2 } }
 QuestUtil = {
@@ -107,28 +116,93 @@ QuestUtil = {
   UntrackWorldQuest=function() error("Must not rebuild native objective trackers from addon code") end,
 }
 assert(loadfile("WhatevrWorldQuests.lua"))("WhatevrOCD", worldCore)
-worldCore.worldQuests.Controller:ToggleTracking(101)
-worldCore.worldQuests.Controller:ToggleTracking(101)
-worldCore.worldQuests.Controller:ToggleTracking(102)
-Check(Count(worldCore.deferred) == 2, "World Quest actions must coalesce per quest without merging different quests")
+local world = worldCore.worldQuests.Controller
+local trackingKey = "worldQuests.trackingActions"
+local function RunTracking() worldCore:RunDeferred(trackingKey) end
+local function LeaveCombat()
+  inCombat = false
+  Check(frames[1].events.PLAYER_REGEN_ENABLED, "the active controller must subscribe to combat end")
+  frames[1].callback(frames[1], "PLAYER_REGEN_ENABLED")
+end
+worldCore.module:OnEnable()
+worldCore:RunDeferred("worldQuests.refresh")
+
+world:ToggleTracking(101)
+world:ToggleTracking(101)
+RunTracking()
+Check(#trackedQuests == 0 and sounds[1] == 1 and sounds[2] == 2,
+  "two same-frame watch toggles must cancel and play the intended sounds")
 inCombat = true
-worldCore:RunDeferred("worldQuests.tracking.101")
+world:ToggleTracking(101)
+RunTracking()
 Check(#trackedQuests == 0, "World Quest tracking must not invoke Blizzard tracking APIs during combat")
-inCombat = false
-frames[1].callback(frames[1], "PLAYER_REGEN_ENABLED")
-Check(trackedQuests[1] == 101, "queued World Quest tracking must resume after combat")
-worldCore.worldQuests.Controller:ToggleTracking(101)
-worldCore:RunDeferred("worldQuests.tracking.101")
-Check(trackedQuests[2] == -101 and watchTypes[101] == nil,
+world:ToggleTracking(101)
+world:ToggleTracking(102)
+world:ToggleTracking(101)
+Check(Count(worldCore.deferred) == 1, "queued tracking actions must share a deferred flush")
+LeaveCombat()
+Check(trackedQuests[1] == 102 and trackedQuests[2] == 101,
+  "queued changes after a cancelled watch must resume in click order")
+world:ToggleTracking(101)
+RunTracking()
+Check(trackedQuests[3] == -101 and watchTypes[101] == nil,
   "Untracking must remove the watch through the engine API without native Lua helpers")
-worldCore.worldQuests.Controller:ToggleSuperTracking(103)
-worldCore:RunDeferred("worldQuests.superTracking.103")
+world:ToggleSuperTracking(103)
+RunTracking()
 Check(superTrackedQuestID == 103 and watchTypes[103] == Enum.QuestWatchType.Automatic,
   "Supertracking must add an automatic watch and set the engine's supertracked quest")
-worldCore.worldQuests.Controller:ToggleSuperTracking(103)
-worldCore:RunDeferred("worldQuests.superTracking.103")
+world:ToggleSuperTracking(104)
+world:ToggleSuperTracking(104)
+RunTracking()
+Check(superTrackedQuestID == 103 and #waypoints == 1 and watchTypes[104] == nil,
+  "two waypoint toggles must preserve the previous waypoint and avoid adding a watch")
+inCombat = true
+world:ToggleSuperTracking(103)
+RunTracking()
+superTrackedQuestID = 202
+LeaveCombat()
+Check(superTrackedQuestID == 202 and #waypoints == 1, "a stale waypoint clear must leave a replacement waypoint alone")
+world:ToggleSuperTracking(202)
+RunTracking()
 Check(superTrackedQuestID == 0, "Clicking the supertracked quest again must clear navigation")
-worldCore.worldQuests.Controller:Stop()
+
+world:ToggleSuperTracking(106)
+world:ToggleTracking(106)
+RunTracking()
+Check(trackedQuests[#trackedQuests - 1] == 106 and trackedQuests[#trackedQuests] == -106,
+  "a queued waypoint must be visible to a subsequent watch toggle for that quest")
+
+inCombat = true
+world:ToggleTracking(107)
+world:ToggleTracking(108)
+RunTracking()
+onAddWatch = function() inCombat = true; onAddWatch = nil end
+LeaveCombat()
+Check(watchTypes[107] and not watchTypes[108], "combat resuming during a flush must leave subsequent actions pending")
+LeaveCombat()
+Check(watchTypes[108] == Enum.QuestWatchType.Manual, "remaining actions must run at the next combat end")
+
+local watchCount = #trackedQuests
+onAddWatch = function() inCombat = true; onAddWatch = nil end
+world:ToggleSuperTracking(109)
+RunTracking()
+Check(watchTypes[109] == Enum.QuestWatchType.Automatic and superTrackedQuestID ~= 109,
+  "combat after setting an automatic watch must defer the waypoint itself")
+LeaveCombat()
+Check(superTrackedQuestID == 109 and #trackedQuests == watchCount + 1,
+  "resuming an interrupted waypoint request must not repeat the automatic watch")
+
+world:ToggleTracking(110)
+world:ToggleTracking(111)
+onAddWatch = function() world:SetEnabled(false); onAddWatch = nil end
+RunTracking()
+Check(watchTypes[110] and not watchTypes[111], "disabling during a flush must discard remaining tracking actions")
+world:SetEnabled(true)
+LeaveCombat()
+world:ToggleTracking(112)
+world:Stop()
+RunTracking()
+Check(not watchTypes[111] and not watchTypes[112], "re-enabling must not bring back cancelled tracking actions")
 Check(Count(worldCore.deferred) == 0, "stopping World Quests must cancel owned actions")
 
 -- Combat Indicators: repeated dispel checks for a spell share one verification chain.

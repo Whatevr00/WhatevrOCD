@@ -67,7 +67,8 @@ end
 function Scale:Select(id)
   if not self.enabled or (id ~= nil and not FindPreset(id)) then return false end
   local db = Database()
-  if id and not db.preset then previousScale = UIParent:GetScale() end
+  -- Off can be selected while the old preset is still on screen during combat.
+  if id and not db.preset and not previousScale then previousScale = UIParent:GetScale() end
   db.preset = id
   self:Apply()
   return true

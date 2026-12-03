@@ -127,6 +127,13 @@ end
 local before=Begin();B.progress.cancel:Click();owned=owned+1;B.events:Fire("OnEvent","BAG_UPDATE_DELAYED");H:Flush(H.now+6)
 assert(#buys==before and not B.order,"Cancel must stop further requests without retrying the pending purchase")
 before=Begin();H:Flush(H.now+5);assert(not B.order and #buys==before,"missing delivery must time out without retrying")
+before=Begin();owned=owned+1;H:Flush(H.now+5)
+assert(B.order and B.order.remaining==2 and #buys==before,"the timeout must acknowledge visible delivery without a bag event")
+H:Flush(H.now+0.15)
+assert(B.order and #buys==before+1,"confirmed delivery must advance to the next remaining chunk exactly once")
+B.progress.cancel:Click()
+before=Begin();owned=owned+1;offer.price=11;H:Flush(H.now+5)
+assert(not B.order and #buys==before,"the timeout must not continue buying from a changed offer");offer.price=10
 before=Begin();offer.price=11;B.events:Fire("OnEvent","MERCHANT_UPDATE");H:Flush(H.now+6)
 assert(not B.order and #buys==before,"price changes must stop the order");offer.price=10
 before=Begin();npc="merchant-two";B.events:Fire("OnEvent","MERCHANT_UPDATE");H:Flush(H.now+6)

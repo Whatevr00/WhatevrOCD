@@ -98,4 +98,25 @@ local beforeCancel = #requests
 seller:Cancel()
 RunUntil(20)
 Check(#requests == beforeCancel and not seller:IsActive(), "cancelling must discard queued next-sale work")
+
+wipe(items); wipe(summaries)
+items[1] = Item(700)
+seller:ScheduleStart()
+RunUntil(now + 0.35)
+items[1].stackCount = 2
+seller:CheckPending()
+Check(seller:IsActive() and #summaries == 0, "a growing stack cannot acknowledge a sale")
+RunUntil(now + 1.25)
+Check(summaries[1] and summaries[1]:find("1 failed or unresolved", 1, true)
+  and not summaries[1]:find("sold", 1, true), "a growing stack must use the existing unresolved summary")
+
+wipe(summaries)
+items[1].stackCount = 4
+seller:ScheduleStart()
+RunUntil(now + 0.35)
+items[1].stackCount = 3
+seller:CheckPending()
+RunUntil(now)
+Check(summaries[1] and summaries[1]:find("sold 1 junk stack for 10 copper", 1, true),
+  "a partial decrease must credit only the observed quantity")
 print("WhatevrJunkSellerLifecycle tests passed")

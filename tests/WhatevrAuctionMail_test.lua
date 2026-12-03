@@ -60,6 +60,8 @@ Check(not mail:Prepare(),"COD must block preparation")
 cod=0; H.combat=true
 Check(not mail:Prepare(),"combat must block preparation"); H.combat=false
 Check(mail:Prepare(),"explicit preparation must start a batch")
+Event("MAIL_SEND_SUCCESS")
+Check(WhatevrOCD_AuctionMailButton:GetText()=="Preparing...","a mail result must not cancel a batch between attachments")
 H:Flush(H.now+0.1)
 Check(#attachments==12 and H.mutations==12 and sendCalls==0,"preparation must cap at twelve confirmed stacks and never send automatically")
 Check(WhatevrOCD_AuctionMailButton:GetText()=="Send Auction Mail","finished preparation must require a separate Send click")
@@ -76,6 +78,8 @@ H.bags[0][1]={itemID=100,stackCount=5}
 local attempts=0
 C_Container.UseContainerItem=function() attempts=attempts+1 end
 Check(mail:Prepare(),"unconfirmed attach test must start")
+Event("MAIL_SEND_SUCCESS")
+Check(WhatevrOCD_AuctionMailButton:GetText()=="Preparing...","a mail result must not cancel the current attachment wait")
 H:Flush(H.now+2.1)
 Check(attempts==1 and WhatevrOCD_AuctionMailButton:GetText()=="Prepare Auction Mail","unconfirmed attachment must time out without retries or additional moves")
 C_Container.UseContainerItem=function() error("must not attach after mailbox closes") end

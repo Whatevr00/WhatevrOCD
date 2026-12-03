@@ -626,6 +626,7 @@ local finishRun
 local processNext
 
 local function queueProcess(run)
+  run.phase = "processing"
   core:Defer("autoJunkSeller.process", 0, function() processNext(run) end, DEFER_OWNER)
 end
 
@@ -677,6 +678,7 @@ local function scanBags(run)
 end
 
 local function beginQueue(run)
+  run.phase = "processing"
   run.waitingForData = nil
   if run.scanPass >= 2 then run.stats.failed = run.stats.failed + run.unresolvedSlots end
   run.queueIndex = 1
@@ -685,28 +687,30 @@ end
 
 local function rescan(run)
   if activeRun ~= run or run.serial ~= sessionSerial or not isMerchantOpen() then return end
+  run.phase = "scanning"
   run.scanPass = run.scanPass + 1
   scanBags(run)
   if run.unresolvedSlots > 0 and run.scanPass == 1 then
+    run.phase = "waitingForData"
     run.waitingForData = {}
     for itemID in pairs(run.unresolvedIDs) do
       run.waitingForData[itemID] = true
       junk.Rules:RequestItemData(itemID)
     end
     core:Defer("autoJunkSeller.dataWait", 0.75, function()
-      if activeRun == run and run.waitingForData then rescan(run) end
+      if activeRun == run and run.phase == "waitingForData" then rescan(run) end
     end, DEFER_OWNER)
   else
     beginQueue(run)
   end
 end
 
-local function advance(run, sold)
+local function advance(run, soldCount)
   core:CancelDeferred("autoJunkSeller.pending")
   local pending = run.pending
-  if sold and pending then
+  if soldCount and pending then
     run.stats.sold = run.stats.sold + 1
-    run.stats.value = run.stats.value + pending.vendorPrice * pending.stackCount
+    run.stats.value = run.stats.value + pending.vendorPrice * soldCount
   end
   run.pending = nil
   run.queueIndex = run.queueIndex + 1
@@ -714,11 +718,17 @@ local function advance(run, sold)
   queueProcess(run)
 end
 
-local function pendingChanged(pending)
+local function confirmedSaleCount(pending)
   local readable, info = readContainerInfo(pending.bagID, pending.slotID)
-  if not readable then return false end
-  if not info or safeField(info, "itemID") ~= pending.itemID then return true end
-  return safeField(info, "stackCount") ~= pending.stackCount
+  if not readable then return end
+  if not info then return pending.stackCount end
+  local readID, itemID = core.SafeField(info, "itemID")
+  if not readID or type(itemID) ~= "number" then return end
+  if itemID ~= pending.itemID then return pending.stackCount end
+  local remaining = safeNumber(safeField(info, "stackCount"))
+  if remaining and remaining >= 0 and remaining < pending.stackCount then
+    return pending.stackCount - remaining
+  end
 end
 
 function seller:CheckPending()
@@ -729,11 +739,11 @@ function seller:CheckPending()
     return
   end
 
-  if pending.kind == "lock" then
+  if run.phase == "waitingForUnlock" then
     local readable, info = readContainerInfo(pending.bagID, pending.slotID)
     if not readable then return end
     if not entryStillMatches(pending, info) then
-      advance(run, false)
+      advance(run)
     elseif safeField(info, "isLocked") ~= true then
       core:CancelDeferred("autoJunkSeller.pending")
       run.pending = nil
@@ -741,7 +751,8 @@ function seller:CheckPending()
     end
     return
   end
-  if pendingChanged(pending) then advance(run, true) end
+  local soldCount = confirmedSaleCount(pending)
+  if soldCount then advance(run, soldCount) end
 end
 
 local function scheduleTimeout(run, pending, delay)
@@ -749,7 +760,7 @@ local function scheduleTimeout(run, pending, delay)
     if activeRun ~= run or run.pending ~= pending or run.serial ~= sessionSerial then return end
     seller:CheckPending()
     if run.pending ~= pending then return end
-    if pending.kind == "lock" then
+    if run.phase == "waitingForUnlock" then
       local entry = run.queue[run.queueIndex]
       entry.lockTimeouts = entry.lockTimeouts + 1
       run.pending = nil
@@ -757,17 +768,17 @@ local function scheduleTimeout(run, pending, delay)
         run.stats.failed = run.stats.failed + 1
         run.queueIndex = run.queueIndex + 1
       end
+      run.phase = "processing"
       processNext(run)
     else
       run.stats.failed = run.stats.failed + 1
-      advance(run, false)
+      advance(run)
     end
   end, DEFER_OWNER)
 end
 
 local function beginSale(run, entry, itemInfo)
   local pending = {
-    kind = "sale",
     bagID = entry.bagID,
     slotID = entry.slotID,
     itemID = entry.itemID,
@@ -775,11 +786,12 @@ local function beginSale(run, entry, itemInfo)
     stackCount = safeNumber(safeField(itemInfo, "stackCount")) or entry.stackCount,
     vendorPrice = entry.vendorPrice,
   }
+  run.phase = "waitingForSale"
   run.pending = pending
   local succeeded = pcall(C_Container.UseContainerItem, entry.bagID, entry.slotID)
   if not succeeded then
     run.stats.failed = run.stats.failed + 1
-    advance(run, false)
+    advance(run)
     return
   end
   seller:CheckPending()
@@ -787,7 +799,7 @@ local function beginSale(run, entry, itemInfo)
 end
 
 processNext = function(run)
-  if activeRun ~= run or run.serial ~= sessionSerial then return end
+  if activeRun ~= run or run.serial ~= sessionSerial or run.phase ~= "processing" then return end
   if not isMerchantOpen() then
     seller:Cancel()
     return
@@ -805,9 +817,10 @@ processNext = function(run)
     elseif entryStillMatches(entry, itemInfo) then
       if safeField(itemInfo, "isLocked") == true then
         local pending = {
-          kind = "lock", bagID = entry.bagID, slotID = entry.slotID,
+          bagID = entry.bagID, slotID = entry.slotID,
           itemID = entry.itemID, guid = entry.guid,
         }
+        run.phase = "waitingForUnlock"
         run.pending = pending
         scheduleTimeout(run, pending, 0.75)
         return
@@ -846,7 +859,7 @@ function seller:ScheduleStart()
   local serial = sessionSerial
   core:Defer("autoJunkSeller.start", 0.35, function()
     if serial ~= sessionSerial or not isMerchantOpen() or not junk.enabled then return end
-    local run = { serial = serial, scanPass = 0 }
+    local run = { serial = serial, phase = "scanning", scanPass = 0 }
     activeRun = run
     if core.BeginInventoryBatch then core:BeginInventoryBatch("autoJunkSeller") end
     rescan(run)
@@ -855,10 +868,11 @@ end
 
 function seller:OnItemData(itemID)
   local run = activeRun
-  if not run or not run.waitingForData or not run.waitingForData[itemID] then return false end
+  if not run or run.phase ~= "waitingForData" or not run.waitingForData[itemID] then return false end
   junk.Rules:InvalidateItemData(itemID)
   run.waitingForData[itemID] = nil
   if not next(run.waitingForData) then
+    run.phase = "rescanScheduled"
     run.waitingForData = nil
     core:Defer("autoJunkSeller.rescan", 0, function() rescan(run) end, DEFER_OWNER)
   end

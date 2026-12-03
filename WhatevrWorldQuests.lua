@@ -1001,8 +1001,9 @@ local eventFrame = CreateFrame("Frame")
 local loader = CreateFrame("Frame")
 local ticker
 local adapterCallbacks
-local pendingTrackingActions = {}
-local nextTrackingActionSequence = 0
+local TRACKING_KEY = "worldQuests.trackingActions"
+local trackingRequests = {}
+local trackingPhase = "idle"
 
 local DATA_EVENTS = {
   "PLAYER_ENTERING_WORLD",
@@ -1042,38 +1043,103 @@ local function IsInCombat()
   return InCombatLockdown and InCombatLockdown()
 end
 
-function Controller:RunTrackingAction(key, callback)
-  core:Defer(key, 0, function()
-    if IsInCombat() then
-      nextTrackingActionSequence = nextTrackingActionSequence + 1
-      pendingTrackingActions[key] = {
-        callback = callback,
-        key = key,
-        sequence = nextTrackingActionSequence,
-      }
-      return
+local function IsEffectivelyWatched(watchType, hasWaypoint)
+  return watchType == Enum.QuestWatchType.Manual
+    or (watchType == Enum.QuestWatchType.Automatic and hasWaypoint)
+end
+
+local function ProjectTracking(questID)
+  local watchType = C_QuestLog.GetQuestWatchType(questID)
+  local waypoint = C_SuperTrack.GetSuperTrackedQuestID()
+  for _, request in ipairs(trackingRequests) do
+    if request.kind == "watch" then
+      if request.questID == questID then
+        watchType = request.enabled and Enum.QuestWatchType.Manual or nil
+      end
+    elseif request.enabled then
+      waypoint = request.questID
+      if waypoint == questID and watchType ~= Enum.QuestWatchType.Manual then
+        watchType = Enum.QuestWatchType.Automatic
+      end
+    elseif waypoint == request.questID then
+      waypoint = 0
     end
-    pendingTrackingActions[key] = nil
-    core:RunProtected("worldQuests.action." .. key, "World Quest tracking action '" .. key .. "'", callback)
-  end, "worldQuests")
+  end
+  return IsEffectivelyWatched(watchType, waypoint == questID), waypoint == questID
+end
+
+local function QueueTrackingToggle(controller, kind, questID)
+  if not controller.enabled then return end
+  local last = trackingRequests[#trackingRequests]
+  if last and last.kind == kind and last.questID == questID then
+    -- Two adjacent toggles restore the original state without rewriting it.
+    trackingRequests[#trackingRequests] = nil
+    if #trackingRequests == 0 and trackingPhase ~= "flushing" then
+      core:CancelDeferred(TRACKING_KEY)
+      trackingPhase = "idle"
+    end
+    PlayToggleSound(not last.enabled)
+    return
+  end
+
+  local watched, hasWaypoint = ProjectTracking(questID)
+  local enabled = not hasWaypoint
+  if kind == "watch" then enabled = not watched end
+  trackingRequests[#trackingRequests + 1] = { kind=kind, questID=questID, enabled=enabled }
+  if trackingPhase == "idle" or (trackingPhase == "waitingForCombat" and not IsInCombat()) then
+    trackingPhase = "scheduled"
+    core:Defer(TRACKING_KEY, 0, function() controller:FlushPendingTrackingActions() end, "worldQuests")
+  end
+  PlayToggleSound(enabled)
+end
+
+local function ApplyTrackingRequest(controller, queue, request)
+  local questID = request.questID
+  if request.kind == "watch" then
+    -- Use native watch APIs without rebuilding the shared objective tracker in addon code.
+    if request.enabled then
+      C_QuestLog.AddWorldQuestWatch(questID, Enum.QuestWatchType.Manual)
+    else
+      C_QuestLog.RemoveWorldQuestWatch(questID)
+    end
+  elseif request.enabled then
+    local watchType = C_QuestLog.GetQuestWatchType(questID)
+    if watchType ~= Enum.QuestWatchType.Manual and watchType ~= Enum.QuestWatchType.Automatic then
+      C_QuestLog.AddWorldQuestWatch(questID, Enum.QuestWatchType.Automatic)
+    end
+    -- Adding the watch can dispatch events before the waypoint is set.
+    if queue ~= trackingRequests or not controller.enabled or IsInCombat() then return false end
+    C_SuperTrack.SetSuperTrackedQuestID(questID)
+  elseif C_SuperTrack.GetSuperTrackedQuestID() == questID then
+    C_SuperTrack.SetSuperTrackedQuestID(0)
+  end
+  controller:MarkDirty("tracking")
+  return true
 end
 
 function Controller:FlushPendingTrackingActions()
-  if IsInCombat() or not next(pendingTrackingActions) then return end
-  local actions = {}
-  for key, action in pairs(pendingTrackingActions) do
-    pendingTrackingActions[key] = nil
-    actions[#actions + 1] = action
+  if not self.enabled or trackingPhase == "flushing" or #trackingRequests == 0 then return end
+  core:CancelDeferred(TRACKING_KEY)
+  trackingPhase = "flushing"
+  local queue = trackingRequests
+  while self.enabled and queue == trackingRequests and #queue > 0 and not IsInCombat() do
+    local request = table.remove(queue, 1)
+    local succeeded, complete = core:RunProtected("worldQuests.action." .. request.kind .. "." .. request.questID,
+      "World Quest tracking action", function() return ApplyTrackingRequest(self, queue, request) end)
+    if succeeded and complete == false then
+      if queue == trackingRequests then table.insert(queue, 1, request) end
+      break
+    end
   end
-  table.sort(actions, function(left, right) return left.sequence < right.sequence end)
-  for _, action in ipairs(actions) do
-    core:RunProtected("worldQuests.action." .. action.key,
-      "World Quest tracking action '" .. action.key .. "'", action.callback)
+  if queue == trackingRequests then
+    trackingPhase = #queue == 0 and "idle" or "waitingForCombat"
   end
 end
 
 function Controller:ClearPendingTrackingActions()
-  wipe(pendingTrackingActions)
+  core:CancelDeferred(TRACKING_KEY)
+  trackingRequests = {}
+  trackingPhase = "idle"
 end
 
 function Controller:StopTicker()
@@ -1148,39 +1214,11 @@ function Controller:Flush()
 end
 
 function Controller:ToggleTracking(questID)
-  local watchType = C_QuestLog.GetQuestWatchType(questID)
-  local superTracked = C_SuperTrack.GetSuperTrackedQuestID() == questID
-  local tracked = watchType == Enum.QuestWatchType.Manual
-    or (watchType == Enum.QuestWatchType.Automatic and superTracked)
-  PlayToggleSound(not tracked)
-  self:RunTrackingAction("worldQuests.tracking." .. tostring(questID), function()
-    if tracked then
-      -- Use native watch events for refresh; QuestUtil.UntrackWorldQuest would
-      -- also update the shared objective tracker in addon execution.
-      C_QuestLog.RemoveWorldQuestWatch(questID)
-    else
-      C_QuestLog.AddWorldQuestWatch(questID, Enum.QuestWatchType.Manual)
-    end
-    self:MarkDirty("tracking")
-  end)
+  QueueTrackingToggle(self, "watch", questID)
 end
 
 function Controller:ToggleSuperTracking(questID)
-  local tracked = C_SuperTrack.GetSuperTrackedQuestID() == questID
-  PlayToggleSound(not tracked)
-  self:RunTrackingAction("worldQuests.superTracking." .. tostring(questID), function()
-    if tracked then
-      C_SuperTrack.SetSuperTrackedQuestID(0)
-    else
-      if C_QuestLog.GetQuestWatchType(questID) ~= Enum.QuestWatchType.Manual then
-        -- Use engine tracking APIs so native events update supertracking without
-        -- writing QuestUtil's shared caches from addon code.
-        C_QuestLog.AddWorldQuestWatch(questID, Enum.QuestWatchType.Automatic)
-      end
-      C_SuperTrack.SetSuperTrackedQuestID(questID)
-    end
-    self:MarkDirty("tracking")
-  end)
+  QueueTrackingToggle(self, "waypoint", questID)
 end
 
 function Controller:ToggleCollapsed()
@@ -1204,25 +1242,27 @@ function Controller:OnHide()
 end
 
 function Controller:TryInitialize()
-  if self.initialized then return Adapter:Attach(adapterCallbacks) end
-  if not Adapter:IsReady() then return false end
+  if not self.initialized then
+    if not Adapter:IsReady() then return false end
 
-  local actions = {
-    toggleTracking = function(questID) self:ToggleTracking(questID) end,
-    toggleSuperTracking = function(questID) self:ToggleSuperTracking(questID) end,
-    toggleCollapsed = function() self:ToggleCollapsed() end,
-  }
-  if not UI:Initialize(actions) then return false end
-  adapterCallbacks = adapterCallbacks or {
-    onQuestLogUpdate = function() self:MarkDirty("structure") end,
-    onShow = function() self:OnShow() end,
-    onHide = function() self:OnHide() end,
-    onSizeChanged = function() self:MarkDirty("layout") end,
-  }
+    local actions = {
+      toggleTracking = function(questID) self:ToggleTracking(questID) end,
+      toggleSuperTracking = function(questID) self:ToggleSuperTracking(questID) end,
+      toggleCollapsed = function() self:ToggleCollapsed() end,
+    }
+    if not UI:Initialize(actions) then return false end
+    adapterCallbacks = adapterCallbacks or {
+      onQuestLogUpdate = function() self:MarkDirty("structure") end,
+      onShow = function() self:OnShow() end,
+      onHide = function() self:OnHide() end,
+      onSizeChanged = function() self:MarkDirty("layout") end,
+    }
+  end
   if not Adapter:Attach(adapterCallbacks) then return false end
 
   self.initialized = true
   if self.enabled then
+    loader:UnregisterAllEvents()
     self:RegisterEvents()
     self:StartTicker()
     self:MarkDirty("structure")
@@ -1237,11 +1277,23 @@ function Controller:StartLoader()
     core:RunProtected("worldQuests.loader." .. tostring(event),"World Quest loader event '" .. tostring(event) .. "'",function()
       if event == "ADDON_LOADED" and loadedAddon ~= "Blizzard_WorldMap"
         and loadedAddon ~= "Blizzard_QuestMap" and loadedAddon ~= "Blizzard_UIPanels_Game" then return end
-      if self.enabled and self:TryInitialize() then
-        loader:UnregisterAllEvents(); self:RegisterEvents(); self:StartTicker(); self:MarkDirty("structure")
-      end
+      if self.enabled then self:TryInitialize() end
     end)
   end)
+end
+
+local function DetachRuntime(controller)
+  core:CancelDeferredOwner("worldQuests")
+  Adapter:Detach()
+  loader:UnregisterAllEvents()
+  eventFrame:UnregisterAllEvents()
+  controller:StopTicker()
+  controller:ClearDirtyFlags()
+  controller:ClearPendingTrackingActions()
+  UI:Clear()
+  wipe(controller.entries)
+  wipe(controller.byQuestID)
+  Model:ClearVolatileCaches()
 end
 
 function Controller:SetEnabled(value)
@@ -1249,25 +1301,9 @@ function Controller:SetEnabled(value)
   GetDatabase().enabled = enabled
   self.enabled = enabled
   if enabled then
-    if not self:TryInitialize() then
-      self:StartLoader()
-      return
-    end
-    self:RegisterEvents()
-    self:StartTicker()
-    self:MarkDirty("structure")
+    if not self:TryInitialize() then self:StartLoader() end
   else
-    core:CancelDeferredOwner("worldQuests")
-    Adapter:Detach()
-    loader:UnregisterAllEvents()
-    eventFrame:UnregisterAllEvents()
-    self:StopTicker()
-    self:ClearDirtyFlags()
-    self:ClearPendingTrackingActions()
-    UI:Clear()
-    wipe(self.entries)
-    wipe(self.byQuestID)
-    Model:ClearVolatileCaches()
+    DetachRuntime(self)
   end
 end
 
@@ -1275,30 +1311,13 @@ function Controller:Start()
   if self.started then return end
   self.started = true
   self.enabled = GetDatabase().enabled == true
-  if not self.enabled then return end
-  if self:TryInitialize() then
-    self:RegisterEvents()
-    self:StartTicker()
-    self:MarkDirty("structure")
-    return
-  end
-  self:StartLoader()
+  if self.enabled and not self:TryInitialize() then self:StartLoader() end
 end
 
 function Controller:Stop()
   self.started = false
   self.enabled = false
-  core:CancelDeferredOwner("worldQuests")
-  Adapter:Detach()
-  eventFrame:UnregisterAllEvents()
-  loader:UnregisterAllEvents()
-  self:StopTicker()
-  self:ClearDirtyFlags()
-  self:ClearPendingTrackingActions()
-  UI:Clear()
-  wipe(self.entries)
-  wipe(self.byQuestID)
-  Model:ClearVolatileCaches()
+  DetachRuntime(self)
 end
 
 local function DispatchEvent(_, event, ...)

@@ -93,7 +93,8 @@ for _, policy in ipairs(policies) do
   byName[policy.name], byLower[policy.name:lower()] = policy, policy
 end
 local db, character, frame
-local enabled, ready, applying, pending, initialized = false, false, false, false, false
+local runtimePhase = "disabled"
+local applying, pending, initialized = false, false, false
 local enteredWorld=false
 local eligible, dirty, observed = {}, {}, {}
 Sync.issues = {}
@@ -160,7 +161,7 @@ end
 
 function Sync:IsActive()
   Database()
-  return enabled and not self.incompatibleVersion and db.enabled~=false and not character.excluded and not SourceLoaded()
+  return runtimePhase~="disabled" and not self.incompatibleVersion and db.enabled~=false and not character.excluded and not SourceLoaded()
 end
 
 local function Busy()
@@ -231,7 +232,7 @@ end
 
 function Sync:CaptureCamera(replace)
   Database()
-  if not self:IsActive() or not ready or not IsWhutevr() or not CameraContext() then return false end
+  if not self:IsActive() or runtimePhase~="ready" or not IsWhutevr() or not CameraContext() then return false end
   local captured=false
   for _,policy in ipairs(policies) do
     if policy.mode=="capture-whutevr" and (replace or db.values[policy.name]==nil) then
@@ -248,7 +249,7 @@ function Sync:CaptureCamera(replace)
 end
 
 function Sync:Capture()
-  if not self:IsActive() or not ready or applying then return end
+  if not self:IsActive() or runtimePhase~="ready" or applying then return end
   for name in pairs(dirty) do
     dirty[name]=nil
     local policy=byName[name]
@@ -268,7 +269,7 @@ function Sync:Capture()
 end
 
 function Sync:Apply()
-  if not self:IsActive() or not ready then return false end
+  if not self:IsActive() or runtimePhase~="ready" then return false end
   if Busy() then pending=true; return false end
   pending=false
   self:Capture()
@@ -315,10 +316,10 @@ end
 function Sync:GetStatus()
   Database()
   if self.incompatibleVersion then return "Interface Sync saved data uses an unsupported version; it has been left untouched." end
-  if not enabled or db.enabled==false then return "Interface Sync is disabled." end
+  if runtimePhase=="disabled" or db.enabled==false then return "Interface Sync is disabled." end
   if character.excluded then return "This character is excluded from Interface Sync." end
   if SourceLoaded() then return "Waiting: disable Account Wide Interface Settings and reload to use Interface Sync." end
-  if not ready then return "Waiting for the character to finish loading." end
+  if runtimePhase~="ready" then return "Waiting for the character to finish loading." end
   local count=0
   for _ in pairs(self.issues) do count=count+1 end
   return ("Interface Sync: %d sharing policies; %d need attention%s."):format(#policies,count,pending and "; application deferred" or "")
@@ -338,7 +339,7 @@ local function SetEnabled(value)
   if value==false then db.enabled=false else db.enabled=nil end
   if db.enabled==false then
     core:CancelDeferredOwner("interfaceSync"); wipe(dirty)
-  elseif enabled then Sync:RequestApply() end
+  elseif runtimePhase~="disabled" then Sync:RequestApply() end
 end
 
 local function SetIncluded(value)
@@ -349,8 +350,16 @@ local function SetIncluded(value)
 end
 
 local module={name="Interface Sync",defaultEnabled=true,showInModules=false,lifecyclePriority=20}
+local function ScheduleReadiness()
+  runtimePhase="settling"
+  core:Defer("interfaceSync.ready",5,function()
+    runtimePhase="ready"
+    Sync:RequestApply()
+  end,"interfaceSync.lifecycle")
+end
+
 function module:OnEnable()
-  Database(); enabled=true
+  Database(); runtimePhase="settling"
   enteredWorld=Read(IsLoggedIn)==true
   frame=frame or CreateFrame("Frame")
   frame:SetScript("OnEvent",function(_,event,name)
@@ -360,17 +369,16 @@ function module:OnEnable()
         return
       end
       if event=="PLAYER_ENTERING_WORLD" then enteredWorld=true end
-      ready=false
       core:CancelDeferredOwner("interfaceSync")
       core:CancelDeferred("interfaceSync.ready")
-      core:Defer("interfaceSync.ready",5,function() ready=true; Sync:RequestApply() end,"interfaceSync.lifecycle")
+      ScheduleReadiness()
     elseif event=="CVAR_UPDATE" then
-      if not applying and ready and type(name)=="string" then
+      if not applying and runtimePhase=="ready" and type(name)=="string" then
         local policy=byLower[name:lower()]
         if policy and Sync:IsActive() then dirty[policy.name]=true; core:Defer("interfaceSync.capture",0.2,function() Sync:Capture() end,"interfaceSync") end
       end
     elseif event=="PLAYER_LOGOUT" then
-      if ready and Sync:IsActive() then
+      if runtimePhase=="ready" and Sync:IsActive() then
         for name in pairs(eligible) do dirty[name]=true end
         Sync:Capture()
       end
@@ -385,12 +393,12 @@ function module:OnEnable()
   end)
   for _,event in ipairs({"PLAYER_LOGIN","PLAYER_ENTERING_WORLD","PLAYER_LOGOUT","CVAR_UPDATE","PLAYER_REGEN_ENABLED","ENCOUNTER_END","ADDON_LOADED","UNIT_EXITED_VEHICLE","PET_BATTLE_CLOSE","PLAYER_CONTROL_GAINED","PLAYER_MOUNT_DISPLAY_CHANGED"}) do frame:RegisterEvent(event) end
   if Read(IsLoggedIn)==true then
-    core:Defer("interfaceSync.ready",5,function() ready=true; Sync:RequestApply() end,"interfaceSync.lifecycle")
+    ScheduleReadiness()
   end
 end
 function module:OnDisable()
   Sync:Capture()
-  enabled=false; ready=false; pending=false; enteredWorld=false
+  runtimePhase="disabled"; pending=false; enteredWorld=false
   core:CancelDeferredOwner("interfaceSync")
   core:CancelDeferredOwner("interfaceSync.lifecycle")
   if frame then frame:UnregisterAllEvents() end

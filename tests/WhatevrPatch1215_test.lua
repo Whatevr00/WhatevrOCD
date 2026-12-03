@@ -24,6 +24,7 @@ CreateFrame = function()
   local frame = {events={}}
   function frame:RegisterEvent(event) self.events[event] = true end
   function frame:RegisterUnitEvent(event) self.events[event] = true end
+  function frame:UnregisterEvent(event) self.events[event] = nil end
   function frame:UnregisterAllEvents() wipe(self.events) end
   function frame:SetScript(event, callback) self[event] = callback end
   frames[#frames + 1] = frame
@@ -79,6 +80,25 @@ blizzardUI.Disable()
 coords = nil
 blizzardUI.Initialize()
 Check(coords == nil, "older clients without the coordinate CVar must be left alone")
+
+local blizzardFrame = frames[1]
+domains.overrides.blizzardUI = {
+  cleanObjectiveTracker=false, hideBossBanner=false, hideEventToasts=false, hideMinimapCoordinates=true,
+}
+coords = "1"
+blizzardUI.Apply()
+Check(coords == "0", "the sole appearance option must still be applied immediately outside combat")
+combat = true
+domains.overrides.blizzardUI.hideMinimapCoordinates = false
+blizzardUI.Apply()
+Check(coords == "0" and blizzardFrame.events.PLAYER_REGEN_ENABLED,
+  "turning off the last appearance option during combat must retain its restore event")
+Check(not blizzardFrame.events.ADDON_LOADED and blizzardFrame.events.AUCTION_HOUSE_SHOW,
+  "pending restoration should keep the combat listener and leave unrelated events alone")
+combat = false
+blizzardFrame.OnEvent(blizzardFrame, "PLAYER_REGEN_ENABLED")
+Check(coords == "1" and not blizzardFrame.events.PLAYER_REGEN_ENABLED,
+  "combat end must restore the last appearance option and release the temporary listener")
 
 -- Old interrupt settings cannot create an interrupt warning or subscribe to
 -- opponent cast events. The remaining friendly-dispel path is still usable.

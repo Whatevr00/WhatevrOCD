@@ -388,8 +388,7 @@ local reminder = core.PetReminder
 if not reminder then return end
 
 local eventFrame = CreateFrame("Frame")
-local moduleEnabled = false
-local runtimeActive = false
+local runtimePhase = "disabled"
 local playerReady = false
 
 local WATCHER_EVENTS = {
@@ -424,9 +423,9 @@ local function cancelEvaluation()
 end
 
 function reminder:ScheduleEvaluation()
-  if not moduleEnabled or not runtimeActive or not playerReady then return end
+  if runtimePhase ~= "active" or not playerReady then return end
   core:Defer("petReminder.evaluation", 0, function()
-    if moduleEnabled and runtimeActive then
+    if runtimePhase == "active" then
       core:RunProtected("petReminder.evaluation", "Pet Reminder evaluation", function()
         reminder:RenderState(reminder:EvaluateState())
       end)
@@ -455,11 +454,11 @@ local function endGraceEarlyIfPetReturned()
 end
 
 local function activateRuntime()
-  if runtimeActive then
+  if runtimePhase == "active" then
     reminder:ScheduleEvaluation()
     return
   end
-  runtimeActive = true
+  runtimePhase = "active"
   for _, event in ipairs(ACTIVE_EVENTS) do
     if event == "UNIT_HEALTH" then
       eventFrame:RegisterUnitEvent(event, "player", "pet")
@@ -472,18 +471,18 @@ local function activateRuntime()
   reminder:ScheduleEvaluation()
 end
 
-local function deactivateRuntime()
-  if runtimeActive then
+local function deactivateRuntime(nextPhase)
+  if runtimePhase == "active" then
     for _, event in ipairs(ACTIVE_EVENTS) do eventFrame:UnregisterEvent(event) end
   end
-  runtimeActive = false
+  runtimePhase = nextPhase
   cancelGrace()
   cancelEvaluation()
   reminder:HideReminder()
 end
 
 local function refreshRuntime()
-  if reminder:IsSupportedSpecialization() then activateRuntime() else deactivateRuntime() end
+  if reminder:IsSupportedSpecialization() then activateRuntime() else deactivateRuntime("watching") end
 end
 
 local function onEventUnsafe(_, event, arg1)
@@ -500,7 +499,7 @@ local function onEventUnsafe(_, event, arg1)
     refreshRuntime()
     return
   end
-  if not runtimeActive then return end
+  if runtimePhase ~= "active" then return end
 
   if event == "UNIT_PET" then
     if arg1 ~= "player" then return end
@@ -552,8 +551,8 @@ local function onEvent(frame, event, arg1)
 end
 
 local function enableModuleRuntime()
-  if moduleEnabled then return end
-  moduleEnabled = true
+  if runtimePhase ~= "disabled" then return end
+  runtimePhase = "watching"
   reminder.enabled = true
   playerReady = IsLoggedIn and IsLoggedIn() == true or false
   eventFrame:SetScript("OnEvent", onEvent)
@@ -562,11 +561,10 @@ local function enableModuleRuntime()
 end
 
 local function disableModuleRuntime()
-  if not moduleEnabled then return end
-  moduleEnabled = false
+  if runtimePhase == "disabled" then return end
   reminder.enabled = false
   playerReady = false
-  deactivateRuntime()
+  deactivateRuntime("disabled")
   eventFrame:UnregisterAllEvents()
   eventFrame:SetScript("OnEvent", nil)
 end

@@ -398,16 +398,18 @@ end
 
 function B:NextPurchase()
 	local order = self.order
-	if not order or order.pending then return end
+	if not order or order.phase ~= "readyToPurchase" then return end
 	if order.remaining == 0 then self:Stop(); return end
 	local fresh = self:Read(order.offer.index)
 	if not self:SameOffer(order.offer, fresh) or fresh.limit < order.offer.bundle then self:Stop(L["vendorBulkBuyStopped"]); return end
 	local amount = math.min(order.remaining, fresh.chunk, fresh.limit)
 	local delivery = { before = self:ItemCount(fresh.link), amount = amount }
-	order.pending = delivery
+	order.phase, order.pending = "waitingForDelivery", delivery
 	-- Start the timeout before the purchase call because delivery may be
 	-- acknowledged synchronously and cancel it before the next request.
 	core:Defer("vendorBulkBuy.timeout",5,Guard(function()
+		if B.order ~= order or order.pending ~= delivery then return end
+		if B:SameOffer(order.offer, B:Read(order.offer.index)) then B:CheckDelivery() end
 		if B.order == order and order.pending == delivery then B:Stop(L["vendorBulkBuyStopped"]) end
 	end),"vendorBulkBuy")
 	local ok,result=core.SafeCall(BuyMerchantItem,fresh.index,amount)
@@ -416,11 +418,12 @@ end
 
 function B:CheckDelivery()
 	local order = self.order
-	if not order or not order.pending then return end
-	if self:ItemCount(order.offer.link) - order.pending.before < order.pending.amount then return end
+	if not order or order.phase ~= "waitingForDelivery" then return end
+	local delivery = order.pending
+	if self:ItemCount(order.offer.link) - delivery.before < delivery.amount then return end
 	core:CancelDeferred("vendorBulkBuy.timeout")
-	order.remaining = order.remaining - order.pending.amount
-	order.pending = nil
+	order.remaining = order.remaining - delivery.amount
+	order.phase, order.pending = "readyToPurchase", nil
 	self:UpdateProgress()
 	core:Defer("vendorBulkBuy.next",0.15,Guard(function() if B.order == order then B:NextPurchase() end end),"vendorBulkBuy")
 end
@@ -433,7 +436,7 @@ function B:Start(data)
 		return
 	end
 	self.offer = nil
-	self.order = { offer = fresh, total = data.quantity, remaining = data.quantity }
+	self.order = { phase = "readyToPurchase", offer = fresh, total = data.quantity, remaining = data.quantity }
 	self:ShowProgress()
 	for _, event in ipairs({ "BAG_UPDATE_DELAYED", "UI_ERROR_MESSAGE", "PLAYER_MONEY", "CURRENCY_DISPLAY_UPDATE" }) do self.events:RegisterEvent(event) end
 	self:NextPurchase()

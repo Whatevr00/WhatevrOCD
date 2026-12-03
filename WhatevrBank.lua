@@ -10,13 +10,13 @@ core.BankCoordinator = coordinator
 
 local eventFrame = CreateFrame("Frame")
 local phases = {}
-local bankOpen = false
+-- An open bank can wait for combat or the cursor before starting its next cycle.
+local bankState = "closed"
 local runtimeEnabled = false
 local cycleSerial = 0
 local activeCycle
 local pending
-local retryAfterCombat = false
-local retryAfterCursor = false
+local placingOperation
 local DEFER_OWNER = "bankCoordinator"
 local TIMEOUT_KEY = "bankCoordinator.transferTimeout"
 local UNLOCK_KEY = "bankCoordinator.unlock"
@@ -28,6 +28,11 @@ local function cursorIsEmpty()
   if not GetCursorInfo then return true end
   local succeeded, cursorType = SafeCall(GetCursorInfo)
   return succeeded and cursorType == nil
+end
+
+local function cursorHasTransferItem(operation)
+  local readable, kind, itemID = SafeCall(GetCursorInfo)
+  return readable and kind == "item" and itemID == operation.itemID
 end
 
 local function isInteger(value)
@@ -86,14 +91,9 @@ local function hasEnabledPhase()
   return false
 end
 
-local function cancelPending()
-  if pending and pending.ownsCursor and ClearCursor then ClearCursor() end
-  pending = nil
-end
-
-local function finalizeCycle(cycle, reason)
-  if not cycle or cycle.finalized then return end
-  cycle.finalized = true
+local function finishCycle(cycle, reason)
+  if not cycle then return end
+  if core.EndInventoryBatch then core:EndInventoryBatch(DEFER_OWNER) end
   for _, phase in ipairs(cycle.phaseList or {}) do
     if type(phase.finalizer) == "function" then
       local succeeded, message = xpcall(function()
@@ -110,16 +110,30 @@ function coordinator:IsCycleActive(serial)
   return activeCycle ~= nil and activeCycle.serial == serial and cycleSerial == serial
 end
 
-function coordinator:IsBankOpen() return bankOpen end
+function coordinator:IsBankOpen() return bankState ~= "closed" end
+
+local function detachCycle(reason)
+  local cycle = activeCycle
+  local operation = pending
+  activeCycle = nil
+  pending = nil
+  if operation then
+    core:CancelDeferred(TIMEOUT_KEY)
+    core:CancelDeferred(UNLOCK_KEY)
+  end
+  if operation and operation == placingOperation then
+    -- The native call can deliver the cancelling event before producing its
+    -- cursor item. Let placement unwind and clean up before notifying listeners.
+    operation.finishedCycle, operation.finishReason = cycle, reason
+  else
+    finishCycle(cycle, reason)
+  end
+end
 
 function coordinator:CancelCycle(reason)
-  local cycle = activeCycle
   cycleSerial = cycleSerial + 1
   core:CancelDeferredOwner(DEFER_OWNER)
-  if cycle and core.EndInventoryBatch then core:EndInventoryBatch("bankCoordinator") end
-  activeCycle = nil
-  cancelPending()
-  finalizeCycle(cycle, reason or "cancelled")
+  detachCycle(reason or "cancelled")
 end
 
 local runNextPhase
@@ -132,16 +146,14 @@ end
 
 runNextPhase = function(cycle)
   if activeCycle ~= cycle or cycle.serial ~= cycleSerial then return end
-  if not bankOpen or InCombatLockdown() then
+  if not coordinator:IsBankOpen() or InCombatLockdown() then
     coordinator:CancelCycle()
     return
   end
 
   local phase = cycle.phaseList[cycle.phaseIndex]
   if not phase then
-    activeCycle = nil
-    if core.EndInventoryBatch then core:EndInventoryBatch("bankCoordinator") end
-    finalizeCycle(cycle, "complete")
+    detachCycle("complete")
     return
   end
 
@@ -163,12 +175,16 @@ runNextPhase = function(cycle)
 end
 
 function coordinator:StartCycle()
+  if placingOperation then return end
+  local serial = cycleSerial + 1
   self:CancelCycle()
-  if not bankOpen or InCombatLockdown() or not hasEnabledPhase() then return end
+  if cycleSerial ~= serial then return end
+  if not self:IsBankOpen() or InCombatLockdown() or not hasEnabledPhase() then return end
   if not cursorIsEmpty() then
-    retryAfterCursor = true
+    bankState = "waitingForCursor"
     return
   end
+  bankState = "open"
   local ownership = core.ItemOwnership
   if ownership and ownership.Reconcile then
     local succeeded, corrected = xpcall(function() return ownership:Reconcile() end, function(message)
@@ -181,6 +197,7 @@ function coordinator:StartCycle()
       ))
     end
   end
+  if cycleSerial ~= serial then return end
 
   local phaseList = {}
   for _, phase in pairs(phases) do
@@ -192,9 +209,9 @@ function coordinator:StartCycle()
   end)
   if #phaseList == 0 then return end
 
-  local cycle = { serial = cycleSerial, phaseList = phaseList, phaseIndex = 1 }
+  local cycle = { serial = serial, phaseList = phaseList, phaseIndex = 1 }
   activeCycle = cycle
-  if core.BeginInventoryBatch then core:BeginInventoryBatch("bankCoordinator") end
+  if core.BeginInventoryBatch then core:BeginInventoryBatch(DEFER_OWNER) end
   runNextPhase(cycle)
 end
 
@@ -226,19 +243,20 @@ function coordinator:CheckPending()
   local operation = pending
   if not operation or not self:IsCycleActive(operation.serial) then return end
 
-  if operation.waitingForUnlock then
+  if operation.phase == "waitingForUnlock" then
     local readable, itemID, _, isLocked = readContainerSlot(operation.sourceBag, operation.sourceSlot)
     if not readable then return end
     if itemID ~= operation.itemID then
       completePending(operation, false, "moved")
     elseif not isLocked then
       pending = nil
+      core:CancelDeferred(UNLOCK_KEY)
       self:ExecuteTransfer(operation.action, operation.callback, operation.serial)
     end
     return
   end
 
-  if operation.waitingForCursorPlacement then return end
+  if operation.phase ~= "waitingForAcknowledgement" then return end
 
   local completed = sourceChanged(operation)
   if operation.action.mode ~= "placed" then
@@ -252,29 +270,32 @@ local function scheduleTimeout(operation, delay)
     if pending ~= operation or not coordinator:IsCycleActive(operation.serial) then return end
     coordinator:CheckPending()
     if pending ~= operation then return end
-    completePending(operation, false, operation.waitingForUnlock and "locked" or "timeout")
+    completePending(operation, false, "timeout")
   end, DEFER_OWNER)
 end
 
 local function placeTransfer(operation)
   local action = operation.action
-  if not action.destinationBag or not action.destinationSlot then return false, "destination" end
-
-  operation.ownsCursor = true
-  local succeeded = pcall(C_Container.SplitContainerItem, action.sourceBag, action.sourceSlot, action.amount)
-  if not succeeded or cursorIsEmpty() then
-    operation.ownsCursor = false
-    return false, "pickup"
+  -- Bag events can arrive during either native call. The source delta is
+  -- evidence of a transfer only after placement succeeds and empties the cursor.
+  operation.phase = "placing"
+  placingOperation = operation
+  local picked, pickupResult = SafeCall(C_Container.SplitContainerItem, action.sourceBag, action.sourceSlot, operation.amount)
+  local reason = "pickup"
+  if picked and pickupResult ~= false and cursorHasTransferItem(operation) and pending == operation then
+    local placed, placementResult = SafeCall(C_Container.PickupContainerItem, action.destinationBag, action.destinationSlot)
+    if placed and placementResult ~= false and cursorIsEmpty() then
+      reason = nil
+    else
+      reason = "placement"
+    end
   end
-
-  succeeded = pcall(C_Container.PickupContainerItem, action.destinationBag, action.destinationSlot)
-  if not succeeded or not cursorIsEmpty() then
-    if ClearCursor then ClearCursor() end
-    operation.ownsCursor = false
-    return false, "placement"
+  if reason and cursorHasTransferItem(operation) then
+    SafeCall(ClearCursor)
   end
-  operation.ownsCursor = false
-  return true
+  placingOperation = nil
+  finishCycle(operation.finishedCycle, operation.finishReason)
+  return reason == nil, reason
 end
 
 function coordinator:ExecuteTransfer(action, callback, serial)
@@ -283,12 +304,12 @@ function coordinator:ExecuteTransfer(action, callback, serial)
     invokeCallback(callback, false, "inactive", serial)
     return
   end
-  if not bankOpen or InCombatLockdown() then
+  if not self:IsBankOpen() or InCombatLockdown() then
     invokeCallback(callback, false, "unavailable", serial)
     return
   end
   if not cursorIsEmpty() then
-    retryAfterCursor = true
+    bankState = "waitingForCursor"
     self:CancelCycle()
     return
   end
@@ -333,7 +354,7 @@ function coordinator:ExecuteTransfer(action, callback, serial)
     operation.destinationCount = destinationItemID == action.itemID and destinationCount or 0
   end
   if sourceLocked then
-    operation.waitingForUnlock = true
+    operation.phase = "waitingForUnlock"
     pending = operation
     operation.unlockAttemptsRemaining = 100
     local function awaitUnlock()
@@ -356,6 +377,7 @@ function coordinator:ExecuteTransfer(action, callback, serial)
   if action.mode == "placed" then
     succeeded, reason = placeTransfer(operation)
   else
+    operation.phase = "waitingForAcknowledgement"
     succeeded = pcall(
       C_Container.UseContainerItem,
       action.sourceBag,
@@ -366,11 +388,13 @@ function coordinator:ExecuteTransfer(action, callback, serial)
     )
     if not succeeded then reason = "transfer" end
   end
+  if pending ~= operation then return end
   if not succeeded then
     completePending(operation, false, reason)
     return
   end
 
+  operation.phase = "waitingForAcknowledgement"
   self:CheckPending()
   if pending == operation then scheduleTimeout(operation, 2) end
 end
@@ -388,9 +412,9 @@ local function updateRuntime()
     eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
     eventFrame:RegisterEvent("CURSOR_CHANGED")
   else
-    coordinator:CancelCycle()
-    bankOpen = false
+    bankState = "closed"
     eventFrame:UnregisterAllEvents()
+    coordinator:CancelCycle()
   end
 end
 
@@ -416,33 +440,27 @@ function coordinator:SetPhaseEnabled(id, enabled)
   return true
 end
 
+local function scheduleStart(delay)
+  bankState = "open"
+  core:Defer(START_KEY, delay, function()
+    if bankState == "open" then coordinator:StartCycle() end
+  end, DEFER_OWNER)
+end
+
 eventFrame:SetScript("OnEvent", function(_, event)
   core:RunProtected("bankCoordinator.event." .. tostring(event), "Bank Coordinator event '" .. tostring(event) .. "'", function()
   if event == "BANKFRAME_OPENED" then
-    bankOpen = true
-    retryAfterCombat = false
-    retryAfterCursor = false
-    core:Defer(START_KEY, 0.15, function()
-      if bankOpen then coordinator:StartCycle() end
-    end, DEFER_OWNER)
+    scheduleStart(0.15)
   elseif event == "BANKFRAME_CLOSED" then
-    bankOpen = false
-    retryAfterCombat = false
-    retryAfterCursor = false
+    bankState = "closed"
     coordinator:CancelCycle()
   elseif event == "PLAYER_REGEN_DISABLED" then
-    retryAfterCombat = bankOpen
+    if coordinator:IsBankOpen() then bankState = "waitingForCombat" end
     coordinator:CancelCycle()
   elseif event == "PLAYER_REGEN_ENABLED" then
-    if retryAfterCombat and bankOpen then
-      retryAfterCombat = false
-      core:Defer(START_KEY, 0.1, function() if bankOpen then coordinator:StartCycle() end end, DEFER_OWNER)
-    end
+    if bankState == "waitingForCombat" then scheduleStart(0.1) end
   elseif event == "CURSOR_CHANGED" then
-    if retryAfterCursor and bankOpen and cursorIsEmpty() then
-      retryAfterCursor = false
-      core:Defer(START_KEY, 0, function() if bankOpen then coordinator:StartCycle() end end, DEFER_OWNER)
-    end
+    if bankState == "waitingForCursor" and cursorIsEmpty() then scheduleStart(0) end
   else
     coordinator:CheckPending()
   end

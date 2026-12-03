@@ -4,17 +4,18 @@ local Profs={}
 core.Professions=Profs
 WhatevrOCDProfessions=Profs
 local WhatevrProfsDB
-local active,initialized=false,false
+local runtimePhase="disabled"
+local initialized=false
 local generation=0
 local lifecycles={}
 local nativeTimers=C_Timer
 local C_Timer=setmetatable({After=function(delay,callback)
     local token=generation
     nativeTimers.After(delay,function()
-        if active and token==generation then callback() end
+        if runtimePhase=="active" and token==generation then callback() end
     end)
 end},{__index=nativeTimers})
-function Profs.IsRuntimeEnabled() return active end
+function Profs.IsRuntimeEnabled() return runtimePhase=="active" end
 function Profs.RegisterProfessionLifecycle(enable,disable)
     lifecycles[#lifecycles+1]={enable=enable,disable=disable}
 end
@@ -3101,13 +3102,13 @@ local module={id="professions",name="Professions",defaultEnabled=true,
     description="Profession snapshots, usable item buttons, Moxie purchases, and the TestFlight reagent window."}
 local startup=CreateFrame("Frame")
 local function Start()
-    if active then return end
+    if runtimePhase=="active" then return end
     -- Require the compatibility bridge when a separate WhatevrProfs installation is present.
     if C_AddOns and C_AddOns.IsAddOnLoaded("WhatevrProfs") and not WhatevrProfsCompatibility then
         error("Install the bundled WhatevrProfs compatibility bridge or disable the standalone addon before enabling Professions.")
     end
     InitializeDatabase()
-    active=true;generation=generation+1
+    runtimePhase="active";generation=generation+1
     if not initialized then
         LoadComponents()
         initialized=true
@@ -3115,20 +3116,21 @@ local function Start()
     for _,lifecycle in ipairs(lifecycles) do lifecycle.enable() end
 end
 function module:OnEnable()
-    if active then return end
+    if runtimePhase=="active" then return end
     if InCombatLockdown() then error("Professions cannot be enabled during combat; try again after combat.") end
     if IsLoggedIn and IsLoggedIn() then Start()
-    else startup:RegisterEvent("PLAYER_LOGIN") end
+    else runtimePhase="waitingForLogin";startup:RegisterEvent("PLAYER_LOGIN") end
 end
 function module:OnDisable()
-    if not active then startup:UnregisterAllEvents();return end
+    if runtimePhase~="active" then runtimePhase="disabled";startup:UnregisterAllEvents();return end
     if InCombatLockdown() then error("Professions cannot be disabled during combat; try again after combat.") end
     startup:UnregisterAllEvents()
-    active=false;generation=generation+1
+    runtimePhase="disabled";generation=generation+1
     for index=#lifecycles,1,-1 do lifecycles[index].disable() end
 end
 startup:SetScript("OnEvent",function()
     startup:UnregisterAllEvents()
+    if runtimePhase~="waitingForLogin" then return end
     core:RunProtected("professions.startup","Professions startup",function()
         local ok,message=pcall(Start)
         if not ok then
@@ -3140,5 +3142,5 @@ end)
 core:RegisterModule(module.id,module)
 core:RegisterSlashSubcommand("profs",function(message)
     local arguments=type(message)=="string" and message:match("^%s*%S+%s*(.-)%s*$") or ""
-    if active and SlashCmdList.WHATEVRPROFS then SlashCmdList.WHATEVRPROFS(arguments or "") end
+    if Profs.IsRuntimeEnabled() and SlashCmdList.WHATEVRPROFS then SlashCmdList.WHATEVRPROFS(arguments or "") end
 end)

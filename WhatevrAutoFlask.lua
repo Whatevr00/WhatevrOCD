@@ -10,7 +10,8 @@ local macroConstants = Constants and Constants.MacroConsts or {}
 local ACCOUNT_MACROS = macroConstants.MAX_ACCOUNT_MACROS or MAX_ACCOUNT_MACROS or 120
 local CHARACTER_MACROS = macroConstants.MAX_CHARACTER_MACROS or MAX_CHARACTER_MACROS or 30
 local db, eventFrame, category, statusFrame, itemRows, editorSpecID, navigationDirty
-local pending, inventoryPending, listening, generation, retries = false, false, false, 0, 0
+local blockedOn
+local inventoryPending, listening, generation, retries = false, false, 0, 0
 local status, lastApplied, lastCounts, reportedIssue, lastKnownSpecID
 
 -- Quality and source order follows live tooltips checked on 2026-11-06;
@@ -354,7 +355,7 @@ function flask:GetMacroStatus()
 end
 
 function flask:GetMacroStatuses() return {[MACRO]=self:GetMacroStatus()} end
-function flask:HasPendingMacroUpdate() return pending end
+function flask:HasPendingMacroUpdate() return blockedOn ~= nil end
 
 local function ReconcileSelection(selection)
   local matches,account=FindMacros()
@@ -380,7 +381,7 @@ local function ReconcileSelection(selection)
   db.ownedMacros[MACRO]={body=selection.body}
   lastApplied=selection
   if not RemoveDuplicates(matches) then
-    pending=true; SetStatus("waiting","Duplicate Cleanup Deferred Until The Cursor Is Empty."); return
+    blockedOn="cursor"; SetStatus("waiting","Duplicate Cleanup Deferred Until The Cursor Is Empty."); return
   end
   SetStatus(selection.state,selection.message,selection)
 end
@@ -389,15 +390,16 @@ function flask:ReconcileMacros()
   if not self.enabled then return end
   local combat=Read(InCombatLockdown)
   if combat~=false then
-    pending=true; SetStatus("waiting","Update Deferred Until Combat Ends.")
+    blockedOn="combat"; SetStatus("waiting","Update Deferred Until Combat Ends.")
   elseif core:IsInventoryBatchActive() then
-    pending=true; inventoryPending=true; SetStatus("waiting","Waiting For Inventory Changes To Finish.")
+    blockedOn="inventoryBatch"; inventoryPending=true; SetStatus("waiting","Waiting For Inventory Changes To Finish.")
   else
-    pending=false
+    blockedOn=nil
     local selection,state,reason=self:BuildSelection()
     if not selection then
-      SetStatus(state,reason); pending=state=="waiting"
-      if pending and retries<3 then
+      SetStatus(state,reason)
+      if state=="waiting" then blockedOn="selection" end
+      if blockedOn=="selection" and retries<3 then
         retries=retries+1
         local currentGeneration=generation
         core:Defer(OWNER..".retry",0.25*2^(retries-1),function()
@@ -570,7 +572,7 @@ end
 
 local function ScheduleInventoryUpdate()
   if core:IsInventoryBatchActive() then inventoryPending=true; return end
-  if flask:HaveCatalogCountsChanged() or pending then flask:ScheduleMacroUpdate() end
+  if flask:HaveCatalogCountsChanged() or blockedOn then flask:ScheduleMacroUpdate() end
 end
 
 local function HandleInventoryBatch(active)
@@ -585,7 +587,7 @@ local function OnEvent(_,event,unit)
     if event=="PLAYER_SPECIALIZATION_CHANGED" and unit~="player" then return end
     if event=="BAG_UPDATE_DELAYED" then ScheduleInventoryUpdate()
     elseif event=="PLAYER_REGEN_ENABLED" or event=="CURSOR_CHANGED" then
-      if pending then flask:ScheduleMacroUpdate() end
+      if blockedOn then flask:ScheduleMacroUpdate() end
     else
       flask:ScheduleMacroUpdate(event=="PLAYER_SPECIALIZATION_CHANGED" and 0.1 or 0)
     end
@@ -608,7 +610,7 @@ function module:OnEnable()
 end
 function module:OnDisable()
   generation=generation+1
-  flask.enabled=false; pending=false; inventoryPending=false; retries=0; lastCounts=nil
+  flask.enabled=false; blockedOn=nil; inventoryPending=false; retries=0; lastCounts=nil
   core:CancelDeferredOwner(OWNER)
   if eventFrame then eventFrame:UnregisterAllEvents(); eventFrame:SetScript("OnEvent",nil) end
   if listening then core:UnregisterInventoryBatchListener(OWNER,HandleInventoryBatch); listening=false end

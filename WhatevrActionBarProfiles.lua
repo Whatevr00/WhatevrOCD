@@ -9,7 +9,9 @@ local OWNER, VERSION, SLOT_COUNT = "actionBarProfiles", 1, 180
 local constants = Constants and Constants.MacroConsts or {}
 local ACCOUNT_MACROS = MAX_ACCOUNT_MACROS or constants.MAX_ACCOUNT_MACROS or 120
 local CHARACTER_MACROS = MAX_CHARACTER_MACROS or constants.MAX_CHARACTER_MACROS or 30
-local db, character, frame, runtime, applying, ready, pending
+local db, character, frame, runtime, applying
+-- A settled context stays usable while it refreshes, including during an alt binding retry.
+local contextPhase = "unsettled"
 local settled, initialized, settingsRegistered
 local mainBindingsContext, altBindingsContext
 local controllerSpecs
@@ -24,6 +26,24 @@ local TALENT_NOTICE_OWNER = OWNER .. ".talentNotice"
 local cdmCallbackRegistry, cdmReloadPending
 local StartEvents
 local macroActions, resolvingMacro = {}, false
+
+local function ContextReady()
+  return contextPhase == "ready" or contextPhase == "refreshing"
+end
+
+local function ContextWorkPending()
+  return contextPhase == "settling" or contextPhase == "refreshing"
+end
+
+local function SetContextReady(value)
+  if ContextWorkPending() then contextPhase = value and "refreshing" or "settling"
+  else contextPhase = value and "ready" or "unsettled" end
+end
+
+local function SetContextWorkPending(value)
+  if ContextReady() then contextPhase = value and "refreshing" or "ready"
+  else contextPhase = value and "settling" or "unsettled" end
+end
 
 local function Integer(value, maximum)
   return type(value) == "number" and value == math.floor(value) and value > 0 and value <= maximum
@@ -703,7 +723,7 @@ local function Publish(record, candidate)
 end
 
 function Profiles:Capture(manual, noProbe)
-  if not Active() or applying or resolvingMacro or not ready then return false end
+  if not Active() or applying or resolvingMacro or not ContextReady() then return false end
   if BindingOwner() and manual ~= true then return false end
   local context = Context()
   if not SameContext(context, settled) or not Main(context) then return false end
@@ -721,7 +741,7 @@ function Profiles:Capture(manual, noProbe)
   return true
 end
 function Profiles:AssignMain()
-  if not Active() or not ready or applying or resolvingMacro then self.issues.capture = "Enable Action Bar Profiles and wait for loading to finish."; return false end
+  if not Active() or not ContextReady() or applying or resolvingMacro then self.issues.capture = "Enable Action Bar Profiles and wait for loading to finish."; return false end
   local context = Context()
   if not SameContext(context, settled) then return false end
   local candidate, reason = Snapshot(context, true)
@@ -1021,7 +1041,7 @@ function Profiles:Apply(snapshot, replaceCharacters, mode)
   if not Active() then self.issues.apply = "Enable Action Bar Profiles before applying a setup."; return false end
   if applying or resolvingMacro then return false end
   local context = Context()
-  if not ready or not SameContext(context, settled) then
+  if not ContextReady() or not SameContext(context, settled) then
     self.issues.apply = "Wait for loading to finish, then apply the setup again."
     return false
   end
@@ -1062,7 +1082,7 @@ function Profiles:Apply(snapshot, replaceCharacters, mode)
   for slot, action in pairs(plan.slots) do if not Equivalent(currentSlots[slot], action, plan.macros[action.id]) then changed = true end end
   for _ in pairs(plan.missing) do changed = true end
   if not changed then
-    self.issues = issues; pending = false
+    self.issues = issues; SetContextWorkPending(false)
     if mode == "all" and not Main(context) and not next(issues) then altBindingsContext = context end
     return not next(issues)
   end
@@ -1130,7 +1150,7 @@ function Profiles:Apply(snapshot, replaceCharacters, mode)
   end)
   applying = false
   if not ok then Call(ClearCursor); issues.apply = tostring(failure) end
-  self.issues, pending = issues, false
+  self.issues = issues; SetContextWorkPending(false)
   if mode == "all" and not Main(context) and not next(issues) then altBindingsContext = context end
   return not next(issues)
 end
@@ -1138,7 +1158,7 @@ function Profiles:RecoverMacros(previous)
   if not Active() or applying or resolvingMacro or not SafeState() then return false end
   local context = Context()
   local refreshMain = Main(context) and not SameContext(context, mainBindingsContext)
-  if not ready and not (refreshMain and self.issues.mainBindings) then return false end
+  if not ContextReady() and not (refreshMain and self.issues.mainBindings) then return false end
   local record = Record(context)
   local snapshot = record and (previous and record.history[1] or record.current)
   if not snapshot or not ValidSnapshot(snapshot, context.classID, context.specID) then
@@ -1156,7 +1176,7 @@ function Profiles:RecoverMacros(previous)
   return not next(issues)
 end
 function Profiles:PreviousMain()
-  if not Active() or not ready then return false end
+  if not Active() or not ContextReady() then return false end
   local context = Context()
   local record = Record(context)
   if not Main(context) or not record.history[1] then self.issues.apply = "No previous main version for the current source/spec."; return false end
@@ -1177,7 +1197,7 @@ local function UpdateCDMCallbacks(enabled)
     and type(EventRegistry.UnregisterCallback) == "function" then
     local ok = Call(EventRegistry.RegisterCallback, EventRegistry, "CooldownViewerSettings.OnDataChanged", function()
       if not Active() or applying or resolvingMacro then return end
-      if Main(Context()) then Profiles:Request(not ready) else RefreshSettings() end
+      if Main(Context()) then Profiles:Request(not ContextReady()) else RefreshSettings() end
     end, Profiles)
     if ok then cdmCallbackRegistry = EventRegistry end
   end
@@ -1185,7 +1205,7 @@ end
 local function Cancel()
   Profiles.generation = Profiles.generation + 1
   core:CancelDeferredOwner(OWNER)
-  pending = false
+  SetContextWorkPending(false)
   confirmation = nil
   Call(StaticPopup_Hide, POPUP); Call(StaticPopup_Hide, LEGACY_POPUP)
   Call(StaticPopup_Hide, CLEAR_POPUP)
@@ -1196,8 +1216,8 @@ function Profiles:Request(settle, attempt)
   local context = Context()
   if not context then return end
   if not SameContext(context, settled) then settle = true; self.issues = {} end
-  if settle then Cancel(); ready = false end
-  pending = true
+  if settle then Cancel(); contextPhase = "unsettled" end
+  SetContextWorkPending(true)
   local generation = self.generation
   core:Defer(OWNER .. ".work", settle and 1 or 0.35, function()
     if generation ~= self.generation or not Active() or not SameContext(context, Context()) then return end
@@ -1211,14 +1231,15 @@ function Profiles:Request(settle, attempt)
     if BindingOwner() then
       -- During migration, leave live bindings with the old addon until an
       -- explicit capture; suppress automatic binding load and publication.
-      settled, ready, mainBindingsContext, altBindingsContext, pending = context, true, nil, nil, false
+      settled, mainBindingsContext, altBindingsContext = context, nil, nil
+      contextPhase = "ready"
       self.issues.waiting, self.issues.mainBindings, self.issues.altBindings = nil, nil, nil
       RefreshSettings()
       return
     end
     if Main(context) and not SameContext(context, mainBindingsContext) then
       if not RestoreSpecBindings(context, true) then
-        ready = false
+        SetContextReady(false)
         if (attempt or 0) < 4 then self:Request(false, (attempt or 0) + 1)
         else RefreshSettings() end
         return
@@ -1234,19 +1255,21 @@ function Profiles:Request(settle, attempt)
         else
           -- Retry temporary alt binding-write failures while leaving the manual
           -- macro and bar actions usable; retrying must not publish the alt.
-          settled, ready = context, true
+          settled = context
+          SetContextReady(true)
           if (attempt or 0) < 4 then self:Request(false, (attempt or 0) + 1)
           else RefreshSettings() end
           return
         end
       end
     end
-    settled, ready = context, true
+    settled = context
+    SetContextReady(true)
     self.issues.waiting = nil
     -- Publish automatic changes only from mains. Alts load spec keybinds once
     -- per context and require a manual choice to apply bars or macros.
     if Main(context) then self:Capture() end
-    pending = false
+    SetContextWorkPending(false)
     RefreshSettings()
   end, OWNER)
   RefreshSettings()
@@ -1257,7 +1280,7 @@ local function SetEnabled(value)
   UpdateCDMCallbacks(db.enabled and runtime)
   if not db.enabled and StopTalentImport then StopTalentImport() end
   if not db.enabled and StopTalentNotice then StopTalentNotice(true) end
-  Cancel(); ready = false; mainBindingsContext, altBindingsContext = nil, nil
+  Cancel(); contextPhase = "unsettled"; mainBindingsContext, altBindingsContext = nil, nil
   if frame then frame:UnregisterAllEvents() end
   if db.enabled and runtime then StartEvents(); Profiles:Request(true) end
 end
@@ -1271,7 +1294,7 @@ end
 local function RuntimeStatus(status)
   if not db.enabled then status = "Disabled. " .. status end
   if BindingOwner() then status = status .. " Key Bind Profiles: manual backups only. Disable it and reload after copying." end
-  if pending then status = status .. " Loading bars." end
+  if ContextWorkPending() then status = status .. " Loading bars." end
   if talentImport then status = status .. " Importing talents." end
   return status
 end
@@ -1357,7 +1380,7 @@ function Profiles:SetMainForSpecs(value)
     if record.source.guid == context.guid then record.source.enabled = value == true and record.source.selected ~= false end
   end
   Cancel(); mainBindingsContext, altBindingsContext = nil, nil; self.issues = {}
-  if Active() then self:Request(true) else ready = false end
+  if Active() then self:Request(true) else SetContextReady(false) end
   return true
 end
 function Profiles:SetMainSpec(specID, value)
@@ -1383,16 +1406,16 @@ function Profiles:SetMainSpec(specID, value)
   else return true end
   Cancel(); self.issues = {}
   if specID == context.specID then mainBindingsContext, altBindingsContext = nil, nil end
-  if Active() then self:Request(true) else ready = false end
+  if Active() then self:Request(true) else SetContextReady(false) end
   return true
 end
 function Profiles:CanBackup()
   local context = Context()
-  return Active() and ready == true and SameContext(context, settled) == true and Main(context) == true
+  return Active() and ContextReady() and SameContext(context, settled) == true and Main(context) == true
 end
 function Profiles:CanApply()
   local context = Context()
-  if not Active() or not ready or not SameContext(context, settled) or Main(context) or BindingOwner() then return false end
+  if not Active() or not ContextReady() or not SameContext(context, settled) or Main(context) or BindingOwner() then return false end
   local record = Record(context)
   return record ~= nil and record.current ~= nil and record.current.guid == record.source.guid
 end
@@ -1465,13 +1488,13 @@ local function CheckTalentImport(operation, attempt)
 end
 function Profiles:CanApplyTalents()
   local context = Context()
-  return Active() and not applying and not resolvingMacro and not talentImport and ready == true
+  return Active() and not applying and not resolvingMacro and not talentImport and ContextReady()
     and SameContext(context, settled) == true and TalentSource(context) ~= nil
 end
 function Profiles:ApplyTalentsLoadout()
   local function Fail(message) self.issues.talentsApply = message; return false end
   if talentImport then return Fail("A talent import is already in progress.") end
-  if not Active() or applying or resolvingMacro or not ready then return Fail("Enable Action Bar Profiles and wait for loading to finish.") end
+  if not Active() or applying or resolvingMacro or not ContextReady() then return Fail("Enable Action Bar Profiles and wait for loading to finish.") end
   local context = Context()
   if not SameContext(context, settled) then return Fail("Wait for loading to finish, then apply talents again.") end
   local snapshot = TalentSource(context)
@@ -1527,12 +1550,12 @@ local function CDMSource(context)
 end
 function Profiles:CanApplyCDM()
   local context = Context()
-  return Active() and not applying and not resolvingMacro and not talentImport and not cdmReloadPending and ready == true
+  return Active() and not applying and not resolvingMacro and not talentImport and not cdmReloadPending and ContextReady()
     and SameContext(context, settled) == true and CDMSource(context) ~= nil
 end
 function Profiles:ApplyCDM()
   local function Fail(message) self.issues.cdmApply = message; return false end
-  if not Active() or applying or resolvingMacro or talentImport or not ready then return Fail("Enable Action Bar Profiles and wait for loading to finish.") end
+  if not Active() or applying or resolvingMacro or talentImport or not ContextReady() then return Fail("Enable Action Bar Profiles and wait for loading to finish.") end
   if cdmReloadPending then return Fail("CDM was saved; reload to finish applying it.") end
   local context = Context()
   if not SameContext(context, settled) then return Fail("Wait for loading to finish, then apply CDM again.") end
@@ -1625,7 +1648,7 @@ local function ClearContext(kind)
   if kind ~= "bars" and kind ~= "bindings" then return nil, "Unknown clear action." end
   if not Active() then return nil, "Enable Action Bar Profiles before clearing a setup." end
   local context = Context()
-  if applying or resolvingMacro or not ready or not SameContext(context, settled) then return nil, "Wait for loading to finish, then try again." end
+  if applying or resolvingMacro or not ContextReady() or not SameContext(context, settled) then return nil, "Wait for loading to finish, then try again." end
   local safe, reason = SafeState()
   if not safe then return nil, reason end
   if kind == "bindings" then
@@ -1744,7 +1767,7 @@ local function FinishConfirmation(data, replaceCharacters)
 end
 function Profiles:PromptApply(snapshot, mode)
   mode = mode or "all"
-  if not Active() or not ready or applying or resolvingMacro or not SameContext(Context(), settled) or BindingOwner() then
+  if not Active() or not ContextReady() or applying or resolvingMacro or not SameContext(Context(), settled) or BindingOwner() then
     return self:Apply(snapshot, false, mode)
   end
   if mode == "bars" then return self:Apply(snapshot, false, mode) end
@@ -1895,7 +1918,7 @@ StartEvents = function()
       QueueLoginTalentNotice()
     end
     if event == "CONFIG_COMMIT_FAILED" and talentImport then StopTalentImport("Talent import failed. Review the Talents window, then try again."); return end
-    if event == "PLAYER_LOGOUT" then if ready then Profiles:Capture(false, true) end; return end
+    if event == "PLAYER_LOGOUT" then if ContextReady() then Profiles:Capture(false, true) end; return end
     if applying then return end
     if event == "PLAYER_SPECIALIZATION_CHANGED" and unit ~= "player" then return end
     if event == "UNIT_PET" and unit ~= "player" then return end
@@ -1903,16 +1926,16 @@ StartEvents = function()
       or event == "ACTIVE_TALENT_GROUP_CHANGED" or event == "TRAIT_CONFIG_UPDATED" or event == "PLAYER_TALENT_UPDATE" then
       Profiles:Request(true)
     elseif event == "ACTIONBAR_SLOT_CHANGED" then
-      if not ready then Profiles:Request(true) elseif Main(Context()) then Profiles:Request() end
+      if not ContextReady() then Profiles:Request(true) elseif Main(Context()) then Profiles:Request() end
     elseif event == "UPDATE_BINDINGS" then
       -- Save the outgoing spec's edits before its bindings are replaced, and
       -- wait for incoming bindings before allowing that spec to publish.
-      if ready and Main(Context()) and SameContext(Context(), mainBindingsContext) then Profiles:Capture() end
-      Profiles:Request(not ready)
+      if ContextReady() and Main(Context()) and SameContext(Context(), mainBindingsContext) then Profiles:Capture() end
+      Profiles:Request(not ContextReady())
     elseif event == "UPDATE_MACROS" or event == "SPELLS_CHANGED" or event == "ADDON_LOADED" or event == "COOLDOWN_VIEWER_DATA_LOADED"
       or event == "UNIT_PET" or event == "PET_BAR_UPDATE" or event == "PET_UI_UPDATE" then
-      Profiles:Request(not ready)
-    elseif pending then Profiles:Request(not ready)
+      Profiles:Request(not ContextReady())
+    elseif ContextWorkPending() then Profiles:Request(not ContextReady())
     else RefreshSettings() end
   end)
   for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_SPECIALIZATION_CHANGED", "ACTIVE_TALENT_GROUP_CHANGED",
@@ -1921,14 +1944,15 @@ StartEvents = function()
     "UNIT_PET", "PET_BAR_UPDATE", "PET_UI_UPDATE", "CONFIG_COMMIT_FAILED", "COOLDOWN_VIEWER_DATA_LOADED" }) do Call(frame.RegisterEvent, frame, event) end
 end
 function module:OnEnable()
-  Database(); runtime = true; ready = false
+  Database(); runtime = true; SetContextReady(false)
   if db.enabled then StartEvents() end
   core:TryOptionalRegistration("settings.actionBarProfiles", SettingsPage, 30)
   if Read(IsLoggedIn) then Profiles:Request(true) end
 end
 function module:OnDisable()
   UpdateCDMCallbacks(false)
-  runtime, ready, settled = false, false, nil
+  runtime, settled = false, nil
+  SetContextReady(false)
   mainBindingsContext, altBindingsContext = nil, nil
   macroActions = {}
   StopTalentImport()
