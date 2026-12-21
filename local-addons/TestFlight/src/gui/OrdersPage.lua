@@ -59,7 +59,7 @@ end
 function Self:TrackAllOrdersBoxOnEnter(frame)
     GameTooltip:SetOwner(frame, "ANCHOR_TOP")
     GameTooltip_AddColoredLine(GameTooltip, "Track all matching orders", HIGHLIGHT_FONT_COLOR)
-    GameTooltip_AddNormalLine(GameTooltip, "Track all craftable orders with learned recipes, and that are profitable or give enough knowledge or artisan currency.")
+    GameTooltip_AddNormalLine(GameTooltip, "Track orders you can craft without concentration using learned recipes if they are profitable or give enough knowledge or artisan currency.")
     GameTooltip:Show()
 end
 
@@ -367,7 +367,10 @@ function Self:GetOrderProfit(order)
     if not cache:Has(key) then
         cache:Set(key, Promise:Create(function ()
             local operation = Optimization:GetOrderAllocation(order)
-            return operation and operation:GetProfit()
+            if not operation then return nil end
+            -- An optional quality upgrade can have a cost even when the order doesn't need it.
+            local needsConcentration = operation.applyConcentration or operation:GetQuality() < order.minQuality
+            return operation:GetProfit(), needsConcentration
         end))
     end
 
@@ -412,8 +415,8 @@ function Self:ShouldTrackOrder(order)
     local recipeInfo = C_TradeSkillUI.GetRecipeInfo(order.spellID)
     if recipeInfo and not recipeInfo.learned then return false end
 
-    local profit = self:GetOrderProfit(order):Result() --[[@as number?]]
-    if not profit then return false end
+    local profit, needsConcentration = self:GetOrderProfit(order):Result()
+    if not profit or needsConcentration then return false end
 
     local db = Addon:GetCosts()
     local knowledge, currency, payout = Orders:GetNumNpcRewards(order)

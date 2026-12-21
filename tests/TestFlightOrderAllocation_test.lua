@@ -60,7 +60,11 @@ end
 
 local unavailable = { orderID = 1, spellID = 100, minQuality = 3 }
 local valid = { orderID = 2, spellID = 200, minQuality = 3 }
-local operation = { GetProfit = function() return 20000 end }
+local operation = { GetProfit = function() return 20000 end, GetQuality = function() return 3 end }
+local concentrated = { orderID = 3, spellID = 400, minQuality = 3 }
+local belowQuality = { orderID = 4, spellID = 500, minQuality = 3 }
+allocations[400] = { [3] = { applyConcentration = true, GetProfit = operation.GetProfit, GetQuality = operation.GetQuality } }
+allocations[500] = { [3] = { GetProfit = operation.GetProfit, GetQuality = function() return 2 end } }
 local higherOperation = { GetProfit = function() return 30000 end }
 allocations[100] = {}
 allocations[200] = { [3] = operation, [5] = higherOperation }
@@ -102,7 +106,7 @@ local function Drain()
 end
 
 -- The list requests profit calculations before the user presses Track All.
-orders = { unavailable, valid }
+orders = { unavailable, valid, concentrated, belowQuality }
 page:OnOrderListUpdated()
 assert(page.trackAllOrdersBox.enabled == false)
 Drain()
@@ -116,6 +120,7 @@ for _ = 1, 12 do
     page:SetAllOrdersTracked(true)
     Drain()
     assert(tracked[2] and not tracked[1] and page.trackAllOrdersBox.checked)
+    assert(not tracked[3] and not tracked[4], "Track All must leave concentration orders unchecked")
     page:SetAllOrdersTracked(false)
     Drain()
     assert(not tracked[2] and not page.trackAllOrdersBox.checked)

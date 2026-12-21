@@ -399,13 +399,15 @@ function coordinator:ExecuteTransfer(action, callback, serial)
   if pending == operation then scheduleTimeout(operation, 2) end
 end
 
+-- Bag sorting also runs when all transfer phases are disabled.
+eventFrame:RegisterEvent("BANKFRAME_CLOSED")
+
 local function updateRuntime()
   local shouldEnable = hasEnabledPhase()
   if shouldEnable == runtimeEnabled then return end
   runtimeEnabled = shouldEnable
   if shouldEnable then
     eventFrame:RegisterEvent("BANKFRAME_OPENED")
-    eventFrame:RegisterEvent("BANKFRAME_CLOSED")
     eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
     eventFrame:RegisterEvent("ITEM_UNLOCKED")
     eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
@@ -414,6 +416,7 @@ local function updateRuntime()
   else
     bankState = "closed"
     eventFrame:UnregisterAllEvents()
+    eventFrame:RegisterEvent("BANKFRAME_CLOSED")
     coordinator:CancelCycle()
   end
 end
@@ -454,6 +457,9 @@ eventFrame:SetScript("OnEvent", function(_, event)
   elseif event == "BANKFRAME_CLOSED" then
     bankState = "closed"
     coordinator:CancelCycle()
+    if not InCombatLockdown() and cursorIsEmpty() and C_Container.SortBags then
+      C_Container.SortBags()
+    end
   elseif event == "PLAYER_REGEN_DISABLED" then
     if coordinator:IsBankOpen() then bankState = "waitingForCombat" end
     coordinator:CancelCycle()

@@ -250,4 +250,14 @@ Event("BAG_UPDATE_DELAYED")
 FlushTimers()
 Check(result == "success" and completions == 1, "the reopened cycle must receive its own acknowledgement")
 
+local sorts = 0
+C_Container.SortBags = function() sorts = sorts + 1 end
+Event("BANKFRAME_CLOSED")
+Check(sorts == 1, "closing the bank should sort player bags once")
+combat = true
+Event("BANKFRAME_CLOSED")
+combat, cursorID = false, 200
+Event("BANKFRAME_CLOSED")
+Check(sorts == 1, "skip sorting during combat or while holding an item")
+
 print("WhatevrBankCoordinator tests passed")
