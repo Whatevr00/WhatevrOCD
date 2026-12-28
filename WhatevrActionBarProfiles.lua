@@ -18,6 +18,7 @@ local controllerSpecs
 local POPUP, LEGACY_POPUP = "WHATEVROCD_APPLY_MACROS", "WHATEVROCD_APPLY_MACROS_LEGACY"
 local CLEAR_POPUP = "WHATEVROCD_CLEAR_ACTION_SETUP"
 local CDM_POPUP = "WHATEVROCD_APPLY_CDM"
+local CDM_RELOAD_POPUP = "WHATEVROCD_RELOAD_CDM"
 local confirmation
 local talentImport, StopTalentImport
 local TALENT_OWNER = OWNER .. ".talents"
@@ -1553,6 +1554,22 @@ function Profiles:CanApplyCDM()
   return Active() and not applying and not resolvingMacro and not talentImport and not cdmReloadPending and ContextReady()
     and SameContext(context, settled) == true and CDMSource(context) ~= nil
 end
+local function PromptCDMReload()
+  local function Reminder()
+    if cdmReloadPending then core:Print("CDM saved. Run /reload to finish applying it.") end
+  end
+  if type(StaticPopupDialogs) ~= "table" or type(C_UI and C_UI.Reload) ~= "function" then return Reminder() end
+  StaticPopupDialogs[CDM_RELOAD_POPUP] = {
+    text = "%s", button1 = "Reload UI", button2 = "Later",
+    OnAccept = function()
+      -- Keep the hardware click separate from the protected save callback.
+      if cdmReloadPending then C_UI.Reload() end
+    end,
+    OnCancel = Reminder, timeout = 0, whileDead = true, hideOnEscape = true,
+  }
+  local shown, popup = Call(StaticPopup_Show, CDM_RELOAD_POPUP, "CDM saved. Reload the UI to finish applying it.")
+  if not shown or not popup then Reminder() end
+end
 function Profiles:ApplyCDM()
   local function Fail(message) self.issues.cdmApply = message; return false end
   if not Active() or applying or resolvingMacro or talentImport or not ContextReady() then return Fail("Enable Action Bar Profiles and wait for loading to finish.") end
@@ -1569,8 +1586,8 @@ function Profiles:ApplyCDM()
   if Read(settings.IsShown, settings) ~= false or Read(function() return manager.hasPendingChanges end) then
     return Fail("Close Blizzard's CDM settings and wait for its changes to save, then apply again.")
   end
-  if type(ReloadUI) ~= "function" or type(C_CooldownViewer and C_CooldownViewer.SetLayoutData) ~= "function" then
-    return Fail("This client cannot safely apply CDM through a UI reload.")
+  if type(C_CooldownViewer and C_CooldownViewer.SetLayoutData) ~= "function" then
+    return Fail("This client cannot save CDM layouts.")
   end
   local current, readReason = CurrentCDM()
   if not current then return Fail(readReason or "Unable to read the current CDM layout.") end
@@ -1609,11 +1626,10 @@ function Profiles:ApplyCDM()
     assert(saved and result ~= false, "Unable to save the CDM layout.")
     assert(Read(C_CooldownViewer.GetLayoutData) == serialized, "Cooldown Manager did not retain the requested layout.")
     cdmReloadPending = true
-    local reloading, reloadResult = Call(ReloadUI)
-    assert(reloading and reloadResult ~= false, "CDM was saved. Run /reload to finish applying it.")
   end)
   applying = false
   if not ok then return Fail(tostring(failure)) end
+  if cdmReloadPending then PromptCDMReload() end
   return true
 end
 function Profiles:PromptCDM()
@@ -1625,7 +1641,7 @@ function Profiles:PromptCDM()
   local data = { context = Context(), generation = self.generation, cdm = Copy(CDMSource(Context())) }
   confirmation = data
   StaticPopupDialogs[CDM_POPUP] = {
-    text = "%s", button1 = "Apply & Reload", button2 = CANCEL or "Cancel",
+    text = "%s", button1 = "Apply CDM", button2 = CANCEL or "Cancel",
     OnAccept = function(_, accepted)
       if confirmation ~= accepted then return end
       confirmation = nil
@@ -1639,7 +1655,7 @@ function Profiles:PromptCDM()
     OnHide = function(_, hidden) if confirmation == hidden then confirmation = nil end end,
     timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
   }
-  local shown, popup = Call(StaticPopup_Show, CDM_POPUP, "Apply this spec's CDM backup?\n\nYour UI will reload to finish applying it.", nil, data)
+  local shown, popup = Call(StaticPopup_Show, CDM_POPUP, "Apply this spec's CDM backup?\n\nYou’ll be prompted to reload the UI after saving.", nil, data)
   if not shown or not popup then confirmation = nil; self.issues.cdmApply = "The confirmation dialog could not be opened."; return false end
   self.issues.cdmApply = nil
   return true
@@ -1906,7 +1922,7 @@ StartEvents = function()
   UpdateCDMCallbacks(true)
   frame = frame or CreateFrame("Frame")
   frame:SetScript("OnEvent", function(_, event, unit, isReloadingUI)
-    if event == "PLAYER_ENTERING_WORLD" then cdmReloadPending = nil end
+    if event == "PLAYER_ENTERING_WORLD" and isReloadingUI == true then cdmReloadPending = nil end
     if resolvingMacro then return end
     if event == "ACTIONBAR_SLOT_CHANGED" then
       if Integer(unit, SLOT_COUNT) then macroActions[unit] = nil else macroActions = {} end

@@ -1733,7 +1733,7 @@ do
 end
 
 -- CDM backup must not enter native Lua getters or refresh live viewers.
--- Apply writes an isolated native-format bank and reloads before using it.
+-- Apply writes an isolated native-format bank and waits for a manual reload.
 do
   local oldSettings,oldAPI,oldEncoding,oldRegistry,oldReload=CooldownViewerSettings,C_CooldownViewer,C_EncodingUtil,EventRegistry,ReloadUI
   local oldLoader,oldCompression=C_AddOns.LoadAddOn,Enum.CompressionMethod
@@ -1795,6 +1795,7 @@ do
     ReadyNative(who);Switch(who,{[1]={kind="spell",id=100}})
   end
   local function FinishReload()
+    shownPopup=nil
     -- Only the native startup, simulated here, recreates the live graph.
     local store=Store();local bank=Decode(store.saved)
     store.layouts={};store.active=Copy(bank[2])
@@ -1811,7 +1812,7 @@ do
       store.layouts[id]=layout
     end end
     store.manager.layouts=store.layouts;store.manager.lastActiveLayoutIDsPerSpec=store.active
-    ReadyNative(player);Emit("PLAYER_ENTERING_WORLD");Flush()
+    ReadyNative(player);Emit("PLAYER_ENTERING_WORLD",false,true);Flush()
   end
   local registry={callbacks={}}
   function registry:RegisterCallback(event,callback,owner) self.callbacks[event]=self.callbacks[event] or {};self.callbacks[event][owner]=callback end
@@ -1876,9 +1877,13 @@ do
   saved.layout.orderedCooldownIDs={102,101}
   local beforeBars,beforeBindings,beforeMacros=mutations,bindingWrites,creationCount
   local live=Store().layouts[10];local liveOtherSpec=Store().layouts[20]
+  local oldUI=C_UI
+  C_UI={Reload=function() reloads=reloads+1 end}
   buttons["Apply CDM"]();ChoosePopup("keep")
+  Check(shownPopup and StaticPopupDialogs[shownPopup.which].button1=="Reload UI"
+    and StaticPopupDialogs[shownPopup.which].button2=="Later","a verified save must offer a separate reload click")
   local bank=Decode(Store().saved)
-  Check(writes==1 and reloads==1 and not profiles.issues.cdmApply and bank[2][61]==10 and bank[4][10]=="Personal 10"
+  Check(writes==1 and reloads==0 and not profiles.issues.cdmApply and bank[2][61]==10 and bank[4][10]=="Personal 10"
     and bank[3][61][10][1][1]==102 and bank[3][61][10][3][101][1].soundID==99,
     "Apply must save the current layout ID/name with the main's order, categories and alerts")
   Check(bank[3][61][10][4][42] and bank[3][61][10][5][42][1].event==2,"group-buff settings must survive native serialization")
@@ -1887,13 +1892,18 @@ do
   Check(bank[3][62][20][1][1]==401 and bank[2][62]==20 and bank[4][20]=="Personal 20" and saved.layout.orderedCooldownIDs[1]==102
     and NoAltRestoreState() and mutations==beforeBars and bindingWrites==beforeBindings and creationCount==beforeMacros,
     "application must preserve other specs, source data and unrelated components without an alt backup")
+  ChoosePopup("keep")
+  Check(reloads==1,"only the second click should reload the UI")
+  Emit("PLAYER_ENTERING_WORLD",false,false);Flush()
   Check(not profiles:CanApplyCDM() and not profiles:ApplyCDM() and writes==1,"a pending reload must prevent repeated writes")
   FinishReload()
-  Check(profiles:ApplyCDM() and writes==1 and reloads==1,"an identical applied layout must not duplicate, rewrite or reload")
+  Check(profiles:ApplyCDM() and writes==1 and reloads==1 and not shownPopup,"an identical applied layout must not duplicate, rewrite or reload")
   local version4=Decode(Store().saved);version4[1]=4
   version4[3][61][10][4]=nil;version4[3][61][10][5]=nil;Store().saved=Encode(version4)
   Check(profiles:ApplyCDM() and writes==2 and Decode(Store().saved)[1]==5 and Decode(Store().saved)[3][61][10][4][42],
     "version 4 banks must upgrade safely and identical live state must not hide unsaved storage differences")
+  ChoosePopup("cancel")
+  Check(reloads==1 and not profiles:CanApplyCDM(),"Later must preserve the pending save without reloading")
   FinishReload()
   local stalePopupWrites=writes
   Check(profiles:PromptCDM(),"CDM confirmation must open before a spec change")
@@ -1917,6 +1927,8 @@ do
   Check(not profiles:ApplyCDM() and writes==beforeWrites+1 and reloads==beforeReloads and profiles.issues.cdmApply:find("did not retain",1,true),
     "failed native readback must not trigger reload or claim success")
   badReadback=false;Store().saved=Encode(full)
+  Check(not shownPopup,"failed verification must not prompt for reload")
+  C_UI=oldUI
   local sourceRevision=record.current.revision;registry:Fire();Flush()
   Check(record.current.revision==sourceRevision and Store().layouts[Store().manager.activeLayoutID].orderedCooldownIDs[1]==301,"alt CDM edits must never publish or automatically apply")
   specID=251;NativeSwitch("main")

@@ -305,7 +305,7 @@ local function CreateCooldownFrame()
 end
 
 local function ShowCooldown(spellID)
-  if not Enabled("spellCooldownIndicator") or not spellID or issecretvalue(spellID) or IGNORED_COOLDOWN_SPELLS[spellID] then return end
+  if not Enabled("spellCooldownIndicator") or issecretvalue(spellID) or not spellID or IGNORED_COOLDOWN_SPELLS[spellID] then return end
   local now = GetTime()
   if spellThrottle[spellID] and now - spellThrottle[spellID] < 0.5 then return end
   spellThrottle[spellID] = now
@@ -319,22 +319,24 @@ local function ShowCooldown(spellID)
   cooldownFrame.icon:SetTexture(info.iconID); cooldownFrame.pulseActive=true; cooldownFrame:Show()
   local duration = C_Spell.GetSpellCooldownDuration and C_Spell.GetSpellCooldownDuration(spellID)
   if duration and cooldownFrame.cooldown.SetCooldownFromDurationObject then cooldownFrame.cooldown:SetCooldownFromDurationObject(duration)
-  elseif cooldown.startTime and cooldown.duration and not issecretvalue(cooldown.startTime) and not issecretvalue(cooldown.duration) then
+  elseif not issecretvalue(cooldown.startTime) and not issecretvalue(cooldown.duration) and cooldown.startTime and cooldown.duration then
     cooldownFrame.cooldown:SetCooldown(cooldown.startTime, cooldown.duration, issecretvalue(cooldown.modRate) and 1 or cooldown.modRate or 1)
   end
   cooldownFrame.fade:Play()
 end
 
 local function DispelStartedCooldown(spellID)
-  if not C_Spell or not C_Spell.GetSpellCooldownDuration then return false end
+  if not C_Spell or not C_Spell.GetSpellCooldownDuration then return nil end
   local duration = C_Spell.GetSpellCooldownDuration(spellID, true)
-  if not duration then return false end
+  if issecretvalue(duration) or not duration then return nil end
   if not dispelCooldownProbe then
     dispelCooldownProbe = CreateFrame("Cooldown", nil, UIParent, "CooldownFrameTemplate")
     dispelCooldownProbe:SetSize(1,1); dispelCooldownProbe:SetPoint("TOPLEFT",UIParent,"BOTTOMLEFT",0,-100)
   end
   local succeeded = pcall(dispelCooldownProbe.SetCooldownFromDurationObject, dispelCooldownProbe, duration)
-  return succeeded and dispelCooldownProbe:IsShown()
+  if not succeeded then return nil end
+  local shown = dispelCooldownProbe:IsShown()
+  if not issecretvalue(shown) then return shown end
 end
 
 local function ApplyAlertFont()
@@ -386,7 +388,7 @@ local function IsTracked(collection, spellID)
 end
 
 local function HandleSuccessfulCast(unit, spellID)
-  if (unit ~= "player" and unit ~= "pet") or not spellID or issecretvalue(spellID) then return end
+  if (unit ~= "player" and unit ~= "pet") or issecretvalue(spellID) or not spellID then return end
   if Enabled("spellCooldownIndicator") then spellThrottle[spellID] = GetTime() end
   if not Enabled("failedActionAlerts") then return end
   if domains:Get("combatIndicators", "failedDispelEnabled") and IsTracked(DISPELS, spellID) then
@@ -394,7 +396,8 @@ local function HandleSuccessfulCast(unit, spellID)
     local deferKey = "combatIndicators.dispel." .. tostring(spellID)
     local function VerifyDispel()
       if not domains.active or not Enabled("failedActionAlerts") then return end
-      if DispelStartedCooldown(spellID) then return end
+      -- Only a readable false can count toward a failed dispel.
+      if DispelStartedCooldown(spellID) ~= false then return end
       attempts = attempts + 1
       if attempts < 3 then core:Defer(deferKey, 0.05, VerifyDispel, "combatIndicators"); return end
       ShowAlert("DISPEL FAILED", domains:Get("combatIndicators", "failedDispelSound"))

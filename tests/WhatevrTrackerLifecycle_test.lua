@@ -12,6 +12,7 @@ local function Widget()
   function widget:Show() self.shown = true end
   function widget:Hide() self.shown = false end
   function widget:IsShown() return self.shown end
+  function widget:SetCooldownFromDurationObject(duration) self.shown = duration.active end
   function widget:SetShown(value) self.shown = value == true end
   function widget:GetFrameLevel() return 1 end
   function widget:CreateAnimationGroup()
@@ -107,7 +108,19 @@ local combatEvents = frames[#frames]
 local function Cast()
   combatEvents.scripts.OnEvent(combatEvents, "UNIT_SPELLCAST_SUCCEEDED", "player", nil, 475)
 end
+local secret, checked, probes = {}, false, 0
+issecretvalue = function(value)
+  if value == secret then checked = true; return true end
+  return false
+end
+C_Spell = {GetSpellCooldownDuration=function()
+  probes = probes + 1
+  return {active=secret}
+end}
+Cast()
 RunUntil(1)
+Check(checked and probes == 1 and not WhatevrOCDActionAlert, "a secret cooldown must stop verification without an alert")
+C_Spell.GetSpellCooldownDuration = function() return {active=false} end
 Cast()
 RunUntil(1.3)
 Check(WhatevrOCDActionAlert and WhatevrOCDActionAlert:IsShown(), "failed dispel verification must show an alert")
