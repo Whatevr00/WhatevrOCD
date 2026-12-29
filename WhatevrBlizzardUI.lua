@@ -53,13 +53,13 @@ local function CapturePoints(frame)
   return points
 end
 
-local function CaptureLayout(frame)
+local function CaptureLayout(frame, move)
   if not IsUsableObject(frame) or layoutStates[frame] then return layoutStates[frame] ~= nil end
   local gotWidth, width = SafeMethod(frame, "GetWidth")
   local gotHeight, height = SafeMethod(frame, "GetHeight")
   local gotScale, scale = SafeMethod(frame, "GetScale")
-  local points = CapturePoints(frame)
-  if not gotWidth or not gotHeight or not gotScale or not points then return false end
+  local points = move and CapturePoints(frame) or nil
+  if not gotWidth or not gotHeight or not gotScale or (move and not points) then return false end
   layoutStates[frame] = { width=width, height=height, scale=scale, points=points }
   return true
 end
@@ -69,7 +69,7 @@ local function RestoreLayout(frame)
   if not state then return end
   SafeMethod(frame, "SetSize", state.width, state.height)
   SafeMethod(frame, "SetScale", state.scale)
-  if SafeMethod(frame, "ClearAllPoints") then
+  if state.points and SafeMethod(frame, "ClearAllPoints") then
     for _, point in ipairs(state.points) do SafeMethod(frame, "SetPoint", unpack(point)) end
   end
 end
@@ -151,35 +151,46 @@ local function ApplyEventToasts()
   SuppressEventToast(frame)
 end
 
+local statusHooks = setmetatable({}, { __mode = "k" })
 local function RestoreStatusBars()
-  for frame in pairs(layoutStates) do RestoreLayout(frame) end
+  local ticks = {}
+  for frame, state in pairs(layoutStates) do
+    if state.fillHeight then
+      SafeMethod(frame, "SetHeight", state.fillHeight)
+      ticks[#ticks + 1] = state.tick
+    else
+      RestoreLayout(frame)
+    end
+    layoutStates[frame] = nil
+  end
+  for _, tick in ipairs(ticks) do SafeMethod(tick, "UpdateTickPosition") end
 end
 
 local function ResizeStatusContainer(container)
-  if not container then return end
-  if not CaptureLayout(container) then return end
+  if not container or not CaptureLayout(container) then return end
   local width = math.max(300, math.min(600, domains:Get("blizzardUI", "xpBarWidth")))
   local height = math.max(17, math.min(50, domains:Get("blizzardUI", "xpBarHeight")))
   local scale = math.max(0.5, math.min(3, domains:Get("blizzardUI", "xpBarScale")))
-  container:SetSize(width, height)
+  if container:GetWidth() ~= width or container:GetHeight() ~= height then container:SetSize(width, height) end
   container:SetScale(scale)
 
+  -- The status texture anchors to the right of its parent. Rested XP uses
+  -- the parent's left edge and width, so both must share the same bounds.
+  local innerWidth, innerHeight = width * (565 / 571), height * (11 / 17)
   for _, child in ipairs({ container:GetChildren() }) do
-    local childCaptured = CaptureLayout(child)
-    if child.StatusBar then
-      local statusCaptured = CaptureLayout(child.StatusBar)
-      local point, relativeTo, relativePoint = child:GetPoint(1)
-      if childCaptured then child:SetSize(width, height) end
-      if statusCaptured then child.StatusBar:SetSize(width * (565 / 571), height * (11 / 17)) end
-      if point and childCaptured then child:ClearAllPoints(); child:SetPoint(point, relativeTo, relativePoint, -5 * (width / 571), (3 / 20) * height) end
-    end
-    if child.ExhaustionLevelFillBar then
+    if child.StatusBar and CaptureLayout(child, true) and CaptureLayout(child.StatusBar) then
+      child:ClearAllPoints()
+      child:SetPoint("CENTER", container, "CENTER", 0, 0)
+      child:SetSize(innerWidth, innerHeight)
+      child.StatusBar:SetSize(innerWidth, innerHeight)
       local fill = child.ExhaustionLevelFillBar
-      local fillCaptured = CaptureLayout(fill)
-      local point, relativeTo, relativePoint = fill:GetPoint(1)
-      if fillCaptured then fill:SetSize(width * (565 / 571), height * (11 / 17)) end
-      if point and fillCaptured then fill:ClearAllPoints(); fill:SetPoint(point, relativeTo, relativePoint, 5 * (width / 571), (3 / 20) * height) end
-      if child.ExhaustionTick and child.ExhaustionTick.UpdateTickPosition then child.ExhaustionTick:UpdateTickPosition() end
+      if fill and child.ExhaustionTick and IsUsableObject(fill) then
+        if not layoutStates[fill] then
+          layoutStates[fill] = { fillHeight=fill:GetHeight(), tick=child.ExhaustionTick }
+        end
+        fill:SetHeight(innerHeight)
+        SafeMethod(child.ExhaustionTick, "UpdateTickPosition")
+      end
     end
   end
 end
@@ -188,6 +199,22 @@ local function ApplyXPBars()
   if not Enabled("customizeXPBar") then RestoreStatusBars(); return end
   ResizeStatusContainer(_G.MainStatusTrackingBarContainer)
   ResizeStatusContainer(_G.SecondaryStatusTrackingBarContainer)
+end
+
+local function QueueStatusResize(container)
+  if not domains.active or not layoutStates[container] or not Enabled("customizeXPBar") then return end
+  core:Defer("blizzardUI.xpBars", 0, function()
+    if not domains.active or not layoutStates[container] or not Enabled("customizeXPBar") then return end
+    if InCombatLockdown() then pendingApply = true; return end
+    ApplyXPBars()
+  end, "blizzardUI")
+end
+
+local function WatchStatusContainer(container)
+  if not container or statusHooks[container] or not IsUsableObject(container) then return end
+  if type(container.ResizeContainerBars) == "function" then
+    statusHooks[container] = pcall(hooksecurefunc, container, "ResizeContainerBars", QueueStatusResize)
+  end
 end
 
 local function CaptureAltPower(frame)
@@ -354,6 +381,10 @@ local function ApplyAll()
   RunFeature("bagBar", ApplyBagBar)
   RunFeature("bossBanner", ApplyBossBanner)
   RunFeature("eventToasts", ApplyEventToasts)
+  if Enabled("customizeXPBar") then
+    WatchStatusContainer(_G.MainStatusTrackingBarContainer)
+    WatchStatusContainer(_G.SecondaryStatusTrackingBarContainer)
+  end
   RunFeature("xpBars", ApplyXPBars)
   RunFeature("altPower", ApplyAltPower)
   RunFeature("minimapCoordinates", ApplyMinimapCoordinates)
@@ -399,7 +430,7 @@ local function DispatchEvent(_, event, ...)
   elseif event == "ADDON_LOADED" then
     local addonName = ...
     if addonName == "Blizzard_ObjectiveTracker" or addonName == "Blizzard_ChatFrameBase"
-      or addonName == "Blizzard_PlayerFrame" or addonName == "Blizzard_ActionBar"
+      or addonName == "Blizzard_StatusTrackingBar" or addonName == "Blizzard_PlayerFrame" or addonName == "Blizzard_ActionBar"
       or (Enabled("hideBossBanner") and not hookFlags.bossBanner)
       or (Enabled("hideEventToasts") and (not _G.EventToastManagerFrame or not toastHooks[EventToastManagerFrame])) then
       core:Defer("blizzardUI.apply", 0, function() if domains.active then ApplyAll() end end, "blizzardUI")

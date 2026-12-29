@@ -100,6 +100,53 @@ blizzardFrame.OnEvent(blizzardFrame, "PLAYER_REGEN_ENABLED")
 Check(coords == "1" and not blizzardFrame.events.PLAYER_REGEN_ENABLED,
   "combat end must restore the last appearance option and release the temporary listener")
 
+-- Blizzard can resize the inner bars independently during a layout update.
+do
+  local function Region(w,h)
+    return {
+      w=w,h=h,scale=1,anchor="BOTTOMLEFT",
+      GetWidth=function(self) return self.w end, GetHeight=function(self) return self.h end,
+      GetScale=function(self) return self.scale end, SetScale=function(self,v) self.scale=v end,
+      SetSize=function(self,x,y) self.w,self.h=x,y end, SetHeight=function(self,y) self.h=y end,
+      GetNumPoints=function() return 1 end, GetPoint=function(self) return self.anchor end,
+      ClearAllPoints=function(self) self.anchor=nil end, SetPoint=function(self,a) self.anchor=a end,
+    }
+  end
+  local container,bar,fill=Region(571,17),Region(565,11),Region(0,11)
+  bar.StatusBar,bar.ExhaustionLevelFillBar=Region(565,11),fill
+  bar.ExhaustionTick={UpdateTickPosition=function() fill.w=bar.w*0.4 end}
+  function container:GetChildren() return bar end
+  function container:ResizeContainerBars() bar:SetSize(394,28); bar.StatusBar:SetSize(394,28) end
+  local previousHook, hooks=hooksecurefunc,0
+  hooksecurefunc=function(frame,key,callback)
+    hooks=hooks+1
+    local original=frame[key]
+    frame[key]=function(self) original(self); callback(self) end
+  end
+  MainStatusTrackingBarContainer=container
+  local options=domains.overrides.blizzardUI
+  options.customizeXPBar,options.xpBarWidth,options.xpBarHeight=true,400,34
+  blizzardUI.Apply()
+  blizzardUI.Apply()
+  Check(hooks==1 and bar.anchor=="CENTER" and bar.w==bar.StatusBar.w and bar.w<400,"XP layers must share the inner width")
+  Check(fill.h==22 and fill.w==bar.w*0.4 and fill.anchor=="BOTTOMLEFT","rested XP must retain its native width calculation")
+  container:ResizeContainerBars()
+  combat=true
+  deferred["blizzardUI.xpBars"]()
+  deferred["blizzardUI.xpBars"]=nil
+  Check(bar.h==28,"XP adjustments must wait for combat to end")
+  combat=false
+  blizzardFrame.OnEvent(blizzardFrame,"PLAYER_REGEN_ENABLED")
+  Check(bar.h==22 and bar.StatusBar.h==22 and fill.w==bar.w*0.4,"native resize must recover custom dimensions")
+  container:ResizeContainerBars()
+  options.customizeXPBar=false
+  blizzardUI.Apply()
+  deferred["blizzardUI.xpBars"]()
+  deferred["blizzardUI.xpBars"]=nil
+  Check(container.w==571 and bar.anchor=="BOTTOMLEFT" and fill.h==11 and fill.w==565*0.4,"disable must restore native dimensions")
+  MainStatusTrackingBarContainer,hooksecurefunc=nil,previousHook
+end
+
 -- Old interrupt settings cannot create an interrupt warning or subscribe to
 -- opponent cast events. The remaining friendly-dispel path is still usable.
 assert(loadfile("WhatevrCombatIndicators.lua"))("WhatevrOCD", core)
