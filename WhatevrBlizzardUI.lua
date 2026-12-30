@@ -174,13 +174,14 @@ local function ResizeStatusContainer(container)
   if container:GetWidth() ~= width or container:GetHeight() ~= height then container:SetSize(width, height) end
   container:SetScale(scale)
 
-  -- The status texture anchors to the right of its parent. Rested XP uses
-  -- the parent's left edge and width, so both must share the same bounds.
-  local innerWidth, innerHeight = width * (565 / 571), height * (11 / 17)
+  -- Blizzard's 571x17 frame has asymmetric padding. Scale the native
+  -- bottom-left anchor along with the shared XP and rested XP bounds.
+  local sx, sy = width / 571, height / 17
+  local innerWidth, innerHeight = 565 * sx, 11 * sy
   for _, child in ipairs({ container:GetChildren() }) do
     if child.StatusBar and CaptureLayout(child, true) and CaptureLayout(child.StatusBar) then
       child:ClearAllPoints()
-      child:SetPoint("CENTER", container, "CENTER", 0, 0)
+      child:SetPoint("BOTTOMLEFT", container, "BOTTOMLEFT", sx, 5 * sy)
       child:SetSize(innerWidth, innerHeight)
       child.StatusBar:SetSize(innerWidth, innerHeight)
       local fill = child.ExhaustionLevelFillBar

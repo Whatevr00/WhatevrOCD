@@ -2,7 +2,7 @@
 ## Title: WhatevrOCD
 ## Notes: Core addon with module pages.
 ## Author: Jeremy Batten
-## Version: 2.1217.3
+## Version: 2.1217.4
 ## SavedVariables: WhatevrOCDDB
 ## SavedVariablesPerCharacter: WhatevrOCDCharDB
 ## OptionalDeps: Baganator, Masque, TestFlight, Auctionator

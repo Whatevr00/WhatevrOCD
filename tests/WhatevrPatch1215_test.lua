@@ -108,11 +108,14 @@ do
       GetWidth=function(self) return self.w end, GetHeight=function(self) return self.h end,
       GetScale=function(self) return self.scale end, SetScale=function(self,v) self.scale=v end,
       SetSize=function(self,x,y) self.w,self.h=x,y end, SetHeight=function(self,y) self.h=y end,
-      GetNumPoints=function() return 1 end, GetPoint=function(self) return self.anchor end,
-      ClearAllPoints=function(self) self.anchor=nil end, SetPoint=function(self,a) self.anchor=a end,
+      GetNumPoints=function() return 1 end,
+      GetPoint=function(self) return self.anchor,self.relative,self.point,self.x,self.y end,
+      ClearAllPoints=function(self) self.anchor=nil end,
+      SetPoint=function(self,a,r,p,x,y) self.anchor,self.relative,self.point,self.x,self.y=a,r,p,x,y end,
     }
   end
   local container,bar,fill=Region(571,17),Region(565,11),Region(0,11)
+  bar:SetPoint("BOTTOMLEFT",container,"BOTTOMLEFT",1,5)
   bar.StatusBar,bar.ExhaustionLevelFillBar=Region(565,11),fill
   bar.ExhaustionTick={UpdateTickPosition=function() fill.w=bar.w*0.4 end}
   function container:GetChildren() return bar end
@@ -128,7 +131,9 @@ do
   options.customizeXPBar,options.xpBarWidth,options.xpBarHeight=true,400,34
   blizzardUI.Apply()
   blizzardUI.Apply()
-  Check(hooks==1 and bar.anchor=="CENTER" and bar.w==bar.StatusBar.w and bar.w<400,"XP layers must share the inner width")
+  Check(hooks==1 and bar.w==bar.StatusBar.w and bar.w<400,"XP layers must share the inner width")
+  Check(bar.anchor=="BOTTOMLEFT" and bar.relative==container and bar.point=="BOTTOMLEFT"
+    and bar.x==400/571 and bar.y==10,"the scaled XP bar must preserve the border's asymmetric insets")
   Check(fill.h==22 and fill.w==bar.w*0.4 and fill.anchor=="BOTTOMLEFT","rested XP must retain its native width calculation")
   container:ResizeContainerBars()
   combat=true
@@ -137,13 +142,15 @@ do
   Check(bar.h==28,"XP adjustments must wait for combat to end")
   combat=false
   blizzardFrame.OnEvent(blizzardFrame,"PLAYER_REGEN_ENABLED")
-  Check(bar.h==22 and bar.StatusBar.h==22 and fill.w==bar.w*0.4,"native resize must recover custom dimensions")
+  Check(bar.h==22 and bar.StatusBar.h==22 and fill.w==bar.w*0.4 and bar.y==10 and bar.x==400/571,
+    "native resize must recover custom dimensions and offsets")
   container:ResizeContainerBars()
   options.customizeXPBar=false
   blizzardUI.Apply()
   deferred["blizzardUI.xpBars"]()
   deferred["blizzardUI.xpBars"]=nil
-  Check(container.w==571 and bar.anchor=="BOTTOMLEFT" and fill.h==11 and fill.w==565*0.4,"disable must restore native dimensions")
+  Check(container.w==571 and bar.anchor=="BOTTOMLEFT" and bar.x==1 and bar.y==5 and fill.h==11 and fill.w==565*0.4,
+    "disable must restore native dimensions and offsets")
   MainStatusTrackingBarContainer,hooksecurefunc=nil,previousHook
 end
 
